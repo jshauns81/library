@@ -1,0 +1,26 @@
+# Seedbox relay: auth proxy -> this nginx -> hosted seedbox apps (LazyLibrarian, Prowlarr, Deluge).
+# The hosted provider's nginx only answers to its own hostname, so the relay rewrites Host/SNI.
+# Deploy as its own Dockhand stack "seedbox-relay" after the books stack (it joins the SSO network).
+name: seedbox-relay
+
+services:
+  seedbox-relay:
+    image: nginx:1.29.3-alpine
+    container_name: seedbox-relay
+    environment:
+      - SEEDBOX_HOST=${SEEDBOX_HOST:?SEEDBOX_HOST must be set}   # templates/*.template are envsubst'd at start
+    volumes:
+      - ./templates:/etc/nginx/templates:ro
+    networks:
+      sso:
+        ipv4_address: ${SSO_RELAY_IP}   # no host port
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/healthz"]
+      interval: 60s
+      timeout: 5s
+    restart: unless-stopped
+
+networks:
+  sso:
+    name: ${SSO_NETWORK}
+    external: true                       # created by the books stack

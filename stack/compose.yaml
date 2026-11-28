@@ -1,0 +1,104 @@
+# Book stack: Grimmory + MariaDB + Audiobookshelf + BookBridge + library hub.
+# Deploy as one Dockhand internal stack named "books". All values come from the stack env (see ../.env.example).
+name: books
+
+services:
+  grimmory:
+    image: grimmory/grimmory:v3.5.1            # tag needs the "v"
+    container_name: grimmory
+    environment:
+      - USER_ID=${PUID}
+      - GROUP_ID=${PGID}
+      - TZ=${TZ}
+      - DATABASE_URL=jdbc:mariadb://mariadb:3306/grimmory
+      - DATABASE_USERNAME=grimmory
+      - DATABASE_PASSWORD=${DB_PASSWORD:?DB_PASSWORD must be set}
+      - API_DOCS_ENABLED=false
+      - DISK_TYPE=LOCAL
+    depends_on:
+      mariadb:
+        condition: service_healthy
+    ports:
+      - "6060:6060"
+    volumes:
+      - ${APPDATA}/grimmory/data:/app/data
+      - ${CALIBRE_LIBRARY}:/books
+      - ${BOOKDROP}:/bookdrop
+    healthcheck:
+      test: wget -q -O - http://localhost:6060/api/v1/healthcheck
+      interval: 60s
+      retries: 5
+      start_period: 60s
+      timeout: 10s
+    restart: unless-stopped
+
+  mariadb:
+    image: lscr.io/linuxserver/mariadb:11.8.10-r0-ls242   # upstream README pins 11.4.5
+    container_name: grimmory-mariadb
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD must be set}
+      - MYSQL_DATABASE=grimmory
+      - MYSQL_USER=grimmory
+      - MYSQL_PASSWORD=${DB_PASSWORD:?DB_PASSWORD must be set}
+    volumes:
+      - ${APPDATA}/grimmory/mariadb:/config
+    healthcheck:
+      test: ["CMD", "mariadb-admin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  audiobookshelf:
+    image: ghcr.io/advplyr/audiobookshelf:2.38.0
+    container_name: audiobookshelf
+    environment:
+      - TZ=${TZ}
+    ports:
+      - "13378:80"
+    volumes:
+      - ${APPDATA}/audiobookshelf:/config            # adopted install: the DB sits at the appdata root
+      - ${APPDATA}/audiobookshelf/metadata:/metadata
+      - ${BOOKS_ROOT}:/audiobooks                     # existing libraries are /audiobooks/AudioBooks/...
+    restart: unless-stopped
+
+  abs-kosync-bridge:
+    image: ghcr.io/cporcellijr/bookbridge:7.14.0    # project renamed BookBridge
+    container_name: abs-kosync-bridge
+    environment:
+      - TZ=${TZ}
+      - LOG_LEVEL=INFO
+      - KOSYNC_PORT=5758
+    ports:
+      - "8081:5757"     # dashboard
+      - "5758:5758"     # KOSync-only port (split-port mode)
+    volumes:
+      - ${APPDATA}/abs-kosync-bridge/data:/data
+      - ${CALIBRE_LIBRARY}:/books:ro
+    networks:
+      default: {}
+      sso:
+        ipv4_address: ${SSO_BRIDGE_IP}   # REMOTE_AUTH trusts only ${SSO_PROXY_IP}/32 on this network
+    restart: unless-stopped
+
+  library-hub:
+    image: library-hub:0.1.0             # build from ../hub
+    container_name: library-hub
+    environment:
+      - TZ=${TZ}
+    volumes:
+      - ${APPDATA}/library-hub/app/services.json:/config/services.json:ro
+    networks:
+      sso:
+        ipv4_address: ${SSO_HUB_IP}      # no host port: only the auth proxy reaches it
+    restart: unless-stopped
+
+networks:
+  sso:
+    name: ${SSO_NETWORK}
+    ipam:
+      config:
+        - subnet: ${SSO_SUBNET}

@@ -1,0 +1,12 @@
+{
+  "title": "Library",
+  "services": [
+    {"id": "abs", "name": "Audiobookshelf", "blurb": "Audiobooks and podcasts", "url": "https://books.example.org/", "lan": "http://nas.lan:13378/", "health": "http://nas.lan:13378/healthcheck", "admin": false},
+    {"id": "grimmory", "name": "Grimmory", "blurb": "Ebook library and reader", "url": "https://read.example.org/", "lan": "http://nas.lan:6060/", "health": "http://nas.lan:6060/api/v1/healthcheck", "admin": false},
+    {"id": "bridge", "name": "BookBridge", "blurb": "Sync audiobook and ebook progress", "url": "https://sync.example.org/", "lan": "http://nas.lan:8081/", "health": "http://nas.lan:8081/", "admin": true},
+    {"id": "kosync", "name": "KOReader sync", "blurb": "Kindle progress server (LAN): http://nas.lan:5758", "url": null, "lan": null, "health": "http://nas.lan:5758/healthcheck", "admin": true},
+    {"id": "lazylibrarian", "name": "LazyLibrarian", "blurb": "Find and fetch books (seedbox)", "url": "https://seedbox.example.org/lazylibrarian/", "lan": "https://seedbox-provider.example.net/lazylibrarian/", "health": "https://seedbox-provider.example.net/lazylibrarian/", "admin": true},
+    {"id": "prowlarr", "name": "Prowlarr", "blurb": "Indexers (seedbox)", "url": "https://seedbox.example.org/prowlarr/", "lan": "https://seedbox-provider.example.net/prowlarr/", "health": "https://seedbox-provider.example.net/prowlarr/ping", "admin": true},
+    {"id": "deluge", "name": "Deluge", "blurb": "Downloads (seedbox)", "url": "https://seedbox.example.org/deluge/", "lan": "https://seedbox-provider.example.net/deluge/", "health": "https://seedbox-provider.example.net/deluge/", "admin": true}
+  ]
+}

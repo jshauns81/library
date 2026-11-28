@@ -1,0 +1,7 @@
+# Real values and secrets never live in this repo.
+.env
+*.env
+!.env.example
+hub/app/services.json
+*.bak*
+__pycache__/

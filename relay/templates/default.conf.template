@@ -1,0 +1,38 @@
+# Authentik (seedbox-proxy) -> this relay -> the seedbox provider. The provider's nginx only answers to its own hostname,
+# so rewrite Host/SNI before passing the request on.
+#
+# Redirects: LazyLibrarian/Prowlarr build absolute http://<host>:8080/... Locations. proxy_redirect did not
+# rewrite them here, so the Location header is replaced outright with its path-only form, which keeps the
+# browser on the public seedbox host.
+map $upstream_http_location $relay_location {
+    "~^https?://[^/]+(?<relay_path>/.*)$" $relay_path;
+    default $upstream_http_location;
+}
+
+server {
+    listen 8080;
+    absolute_redirect off;   # nginx-made redirects stay relative (no :8080)
+    location = /healthz { return 200 "ok\n"; }
+    location = / { return 302 /lazylibrarian/; }
+    location = /favicon.ico { return 204; }   # the seedbox provider root is basic-auth protected; a browser hit here popped a login box
+    location / {
+        proxy_pass https://${SEEDBOX_HOST};
+        proxy_set_header Host ${SEEDBOX_HOST};
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_ssl_server_name on;
+        proxy_ssl_name ${SEEDBOX_HOST};
+        proxy_ssl_verify on;
+        proxy_ssl_verify_depth 4;      # Let's Encrypt YE2 -> Root YE -> ISRG Root X2
+        proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+        proxy_redirect off;
+        proxy_hide_header Location;
+        proxy_hide_header WWW-Authenticate;   # never let the browser show a basic-auth dialog; Authentik is the login
+        add_header Location $relay_location always;   # empty (no redirect) = header omitted
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $http_connection;
+        proxy_read_timeout 300s;
+        client_max_body_size 100m;
+    }
+}

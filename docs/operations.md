@@ -1,0 +1,53 @@
+# Operations
+
+All commands take values from the private env (see `../.env.example`); nothing here is environment-specific.
+
+## Settings that live inside app databases
+
+**BookBridge header auth** (DB settings override env vars; back up `data/database.db` first):
+```sh
+docker exec -i abs-kosync-bridge python3 - <<PY
+import sqlite3; c = sqlite3.connect('/data/database.db', timeout=20)
+for k, v in [('REMOTE_AUTH_ENABLED', 'true'), ('REMOTE_AUTH_HEADER', 'X-authentik-username'),
+             ('REMOTE_AUTH_TRUSTED_PROXIES', '$SSO_PROXY_IP/32')]:
+    c.execute('update settings set value=? where key=?', (v, k))
+c.commit()
+PY
+docker restart abs-kosync-bridge
+```
+The BookBridge user name must equal the Authentik username.
+
+**Grimmory OIDC** (`app_settings` table; Grimmory caches settings, so restart it afterwards):
+
+| name | value |
+|---|---|
+| `oidc_enabled` | `true` |
+| `oidc_force_only_mode` | `false` (keeps local login and OPDS working) |
+| `oidc_provider_details` | `{"providerName":"…","clientId":"$GRIMMORY_OIDC_CLIENT_ID","issuerUri":"https://$AUTH_HOST/application/o/grimmory/","scopes":"openid profile email","claimMapping":{"username":"preferred_username","name":"name","email":"email","groups":"groups"}}` |
+| `oidc_auto_provision_details` | `{"enableAutoProvisioning":false,"allowLocalAccountLinking":true,"defaultPermissions":[],"defaultLibraryIds":[]}` |
+| `oidc_provider_client_secret` | the secret, piped (never echoed): `... convert(unhex('<hex>') using utf8mb4)` |
+
+With auto-provisioning off, each reader needs a Grimmory user whose email matches their Authentik email.
+
+## Verify
+
+```sh
+for h in $HUB_HOST $BRIDGE_HOST $SEEDBOX_PUBLIC_HOST; do curl -s -o /dev/null -w "$h %{http_code} %{redirect_url}\n" https://$h/; done
+# expect 302 -> https://<host>/outpost.goauthentik.io/start...
+curl -s https://$READER_HOST/api/v1/public-settings | head -c 200    # "oidcEnabled":true
+curl -s -o /dev/null -w '%{http_code}\n' -H 'X-authentik-username: someone' http://<nas>:8081/   # 302 to /login (spoof rejected)
+```
+
+## Gotchas (all hit for real)
+
+- Dockhand `PUT /api/stacks/<name>/compose` with `restart: true` restarts **every** service in the stack.
+- Grimmory OIDC callback is `/oauth2-callback`.
+- Authentik's proxy forwards the browser Host; hosted seedbox nginx 404s unknown hosts ("Webserver Error"). The relay
+  rewrites Host and SNI.
+- nginx needs `proxy_ssl_verify_depth 4` for the Let's Encrypt YE2 → Root YE → ISRG Root X2 chain.
+- `proxy_redirect` did not rewrite the hosted apps' absolute `http://host:8080/...` redirects; the relay hides
+  `Location` and re-adds a path-only one through a `map`. Also `absolute_redirect off` for nginx's own redirects.
+- A browser user/pass popup on the seedbox host = `/favicon.ico` hitting the provider's basic-auth root. The relay
+  answers it and strips `WWW-Authenticate`.
+- Single-file bind mounts: an editor that replaces the file (new inode) needs `docker restart`, not `nginx -s reload`.
+- LazyLibrarian (Docker) updates come from the image (`app-<name> upgrade` on the provider), never the in-app updater.
