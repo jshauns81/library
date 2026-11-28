@@ -106,8 +106,9 @@ services:
       - HARDCOVER_TOKEN=${HARDCOVER_TOKEN:-}
     volumes:
       - ${APPDATA}/library-hub/app/services.json:/config/services.json:ro
-      - ${APPDATA}/library-hub/data:/data
+      - library-hub-data:/data         # named volume: Docker seeds it with the image's 99:100 /data
     networks:
+      default: {}                      # reach grimmory and audiobookshelf by service name
       sso:
         ipv4_address: ${SSO_HUB_IP}      # no host port: only the auth proxy reaches it
     restart: unless-stopped
@@ -118,3 +119,6 @@ networks:
     ipam:
       config:
         - subnet: ${SSO_SUBNET}
+
+volumes:
+  library-hub-data:

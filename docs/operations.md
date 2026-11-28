@@ -51,3 +51,10 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'X-authentik-username: someone' http
   answers it and strips `WWW-Authenticate`.
 - Single-file bind mounts: an editor that replaces the file (new inode) needs `docker restart`, not `nginx -s reload`.
 - LazyLibrarian (Docker) updates come from the image (`app-<name> upgrade` on the provider), never the in-app updater.
+- The hub joins the stack's default network (to reach Grimmory and Audiobookshelf by service name) and the private SSO
+  network (to be reached by the auth proxy and to reach BookBridge and the seedbox relay). It still publishes no port.
+- Dockhand pulls `ghcr.io` images with the single registry login configured for that host. A login whose token cannot
+  read the hub package makes GitHub answer "denied" even though the package is public; give that login a token with
+  `read:packages`.
+- Saving the `books` stack compose in Dockhand restarts every service in it. The hub's first fetch can land while
+  Grimmory and Audiobookshelf are still starting; those tiles show Unavailable until the next library refresh (5 min).

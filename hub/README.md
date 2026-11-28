@@ -76,8 +76,9 @@ in-memory snapshot. A failed refresh or data older than three polling intervals
 turns the badge red and displays the last data with a stale timestamp. A restart
 loads the saved snapshot as stale until the next successful refresh.
 
-Create the host directory mounted at `/data` with owner 99:100 and mode 0700
-before deploying. SQLite uses WAL and one writer. The database contains household
+The stack mounts a named volume at `/data`; Docker seeds it from the image, where
+`/data` is owned by 99:100 with mode 0700, so no host directory is needed. If you
+use a bind mount instead, create it with that owner and mode before deploying. SQLite uses WAL and one writer. The database contains household
 book metadata, service identities and reading progress, so keep the directory
 private. The journey table is reserved for the next shipping step.
 
