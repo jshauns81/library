@@ -28,16 +28,43 @@ counts underneath.
 Server-rendered `html/template` with a small amount of hand-written JavaScript, all embedded with `go:embed`. No
 frontend build step. Phone-first layout, keeping the current dark palette.
 
+Series first (decided 2026-11-28): the hub is built around the series the household follows. It never lists or
+reconciles the whole library; Grimmory and Audiobookshelf stay the places to browse thousands of books.
+
 1. **Continue** (everyone): the viewer's own reading and listening progress, matched from their Authentik
    identity, where each API allows it. Otherwise household-wide recently added.
-2. **On the way** (admins): journey cards for ebooks (wanted → downloading → syncing → inbox → in Grimmory) and
-   audiobooks (wanted → downloading → syncing → audiobook inbox → in Audiobookshelf). Each card opens a page for that
-   book with timestamps and deep links into each service.
-3. **Needs attention** (admins): stalled or rejected downloads, mover failures, books stuck at one step past a set
+2. **Next in your series** (everyone): for each followed series, the next unread book and whether it is owned.
+3. **On the way** (admins): journey cards for ebooks (wanted → downloading → syncing → inbox → in Grimmory) and
+   audiobooks (wanted → downloading → syncing → audiobook inbox → in Audiobookshelf).
+4. **Needs attention** (admins): stalled or rejected downloads, mover failures, books stuck at one step past a set
    limit, and items that couldn't be matched. No new notifications; ntfy already alerts.
-4. **Services**: the existing tiles with health and count badges.
+5. **Services**: the existing tiles with health and count badges.
 
-Version 1 only displays information. Every action is a link into the owning service.
+**Series pages** (everyone): every book in the series' reading order, each with an ebook and an audiobook marker
+(owned, wanted, on the way, missing) and the viewer's progress. Book pages are a step down from a series or a
+Continue card, never a catalogue.
+
+- Series membership, reading order (fractional positions), and novella/short-story/omnibus flags come from the
+  Hardcover API (token in the stack env), cached in SQLite and refreshed daily. LazyLibrarian's API cannot list
+  series, their status or stored positions.
+- The hub keeps its own **followed** list (admins follow or unfollow on a series page). LazyLibrarian keeps its
+  own Active setting for downloading.
+- Only books in followed series (plus anything in progress or on the way) are matched across services: Hardcover
+  ID first (LazyLibrarian `hc_id`, Grimmory `hardcover_book_id`), then ISBN/ASIN, then title plus author surname.
+- Novellas and short stories sit in order as smaller cards, with a "novels only" toggle. A book in several series
+  appears in each and shares its state. Omnibuses are their own card at their position, labelled with their range,
+  and don't count as owning the books inside unless linked by hand (no source lists their contents).
+- Reading order is the order the series data gives (normally publication order). Alternative orders come later.
+- "Read" combines Audiobookshelf's per-user finished state (admin token), BookBridge positions where available,
+  and a per-user **mark as read** stored only in the hub's database. Grimmory exposes read status only to the
+  signed-in reader.
+
+**Actions.** Two only, each confirmed: **mark as read** (any viewer, own records, hub database only) and **want
+this** (admins: one book or one format sent to LazyLibrarian as Wanted via `queueBook`). Everything else is a
+link into the owning service.
+
+**Look.** A deliberate design pass (cover art, shelf-like reading order, typography with character) chosen from
+two or three clickable prototypes before the series interface is built.
 
 Outside the hub: `ebook-mover` delivers into Grimmory's bookdrop folder, so the ebook journey ends in Grimmory.
 
@@ -55,5 +82,7 @@ Outside the hub: `ebook-mover` delivers into Grimmory's bookdrop folder, so the 
 
 1. Repository cleanup and the 0.2.0 Go port.
 2. Adapters, poller, SQLite, tile badges and Continue.
-3. The `ebook-mover` bookdrop change, then the journey row and the per-book page.
-4. Needs attention and manual linking.
+3. Design prototypes, then the series slice: Hardcover series data, matching for followed series, series and book
+   pages, Next in your series, follow and mark as read.
+4. The `ebook-mover` bookdrop change, the On the way journey row and want this.
+5. Needs attention and manual linking.
