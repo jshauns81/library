@@ -1,0 +1,129 @@
+package app
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/jshauns81/library/hub/adapters"
+	_ "modernc.org/sqlite"
+)
+
+const databaseTimeout = 5 * time.Second
+
+var migrations = []string{`
+	CREATE TABLE adapter_snapshots (
+		adapter TEXT PRIMARY KEY,
+		source TEXT NOT NULL,
+		updated_at TEXT NOT NULL,
+		payload TEXT NOT NULL
+	);
+	CREATE TABLE book_journeys (
+		id TEXT PRIMARY KEY,
+		kind TEXT NOT NULL,
+		title TEXT NOT NULL,
+		stage TEXT NOT NULL,
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL,
+		arrived_at TEXT,
+		details TEXT NOT NULL DEFAULT '{}'
+	);
+	CREATE INDEX book_journeys_arrived ON book_journeys(arrived_at);
+`}
+
+type snapshotDB struct{ db *sql.DB }
+
+func openSnapshotDB(ctx context.Context, path string) (*snapshotDB, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	// Create the database with private permissions before SQLite creates its sidecars.
+	f, err := os.OpenFile(absolute, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err == nil {
+		if err := f.Close(); err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+
+	pragmas := url.Values{"_pragma": {"busy_timeout(4000)", "journal_mode(WAL)"}}
+	dsn := url.URL{Scheme: "file", Path: absolute, RawQuery: pragmas.Encode()}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if err := migrate(ctx, db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &snapshotDB{db}, nil
+}
+
+func migrate(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var version int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version > len(migrations) {
+		return errors.New("snapshot database schema is newer than this hub")
+	}
+	for i := version; i < len(migrations); i++ {
+		if _, err := tx.ExecContext(ctx, migrations[i]); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", i+1)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *snapshotDB) save(ctx context.Context, job adapterJob, value snapshot) error {
+	payload, err := json.Marshal(value.data)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `
+		INSERT INTO adapter_snapshots(adapter, source, updated_at, payload) VALUES (?, ?, ?, ?)
+		ON CONFLICT(adapter) DO UPDATE SET
+			source=excluded.source, updated_at=excluded.updated_at, payload=excluded.payload
+	`, job.id, job.sourceKey, value.updatedAt.Format(time.RFC3339Nano), string(payload))
+	return err
+}
+
+func (s *snapshotDB) load(ctx context.Context, job adapterJob) (snapshot, error) {
+	var updatedAt, payload string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT updated_at, payload FROM adapter_snapshots WHERE adapter = ? AND source = ?
+	`, job.id, job.sourceKey).Scan(&updatedAt, &payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return snapshot{}, nil
+	}
+	if err != nil {
+		return snapshot{}, err
+	}
+	var data adapters.Data
+	if err := json.Unmarshal([]byte(payload), &data); err != nil {
+		return snapshot{}, err
+	}
+	when, err := time.Parse(time.RFC3339Nano, updatedAt)
+	if err != nil {
+		return snapshot{}, err
+	}
+	return snapshot{data: data, updatedAt: when, staleSince: when}, nil
+}

@@ -1,0 +1,152 @@
+package app
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/jshauns81/library/hub/adapters"
+)
+
+type tick struct {
+	delay time.Duration
+	fire  chan time.Time
+}
+
+type fakeClock struct {
+	now   time.Time
+	ticks chan tick
+}
+
+func (c *fakeClock) Now() time.Time { return c.now }
+func (c *fakeClock) After(delay time.Duration) <-chan time.Time {
+	timer := tick{delay: delay, fire: make(chan time.Time, 1)}
+	c.ticks <- timer
+	return timer.fire
+}
+
+func await[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case value := <-ch:
+		return value
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for test goroutine")
+		var zero T
+		return zero
+	}
+}
+
+func TestScheduleIntervalsAndNoOverlap(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	now := time.Date(2024, 8, 1, 12, 0, 0, 0, time.UTC)
+	for _, every := range []time.Duration{30 * time.Second, 5 * time.Minute} {
+		t.Run(every.String(), func(t *testing.T) {
+			clock := &fakeClock{now: now, ticks: make(chan tick, 2)}
+			started := make(chan struct{}, 2)
+			unblock := make(chan struct{}, 2)
+			done := make(chan struct{})
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			go func() {
+				defer close(done)
+				schedule(ctx, clock, every, func(ctx context.Context) {
+					started <- struct{}{}
+					select {
+					case <-unblock:
+					case <-ctx.Done():
+					}
+				})
+			}()
+			await(t, started)
+			select {
+			case <-clock.ticks:
+				t.Fatal("an interval was scheduled while its adapter was running")
+			case <-started:
+				t.Fatal("overlapping run")
+			default:
+			}
+			unblock <- struct{}{}
+			for range 2 {
+				timer := await(t, clock.ticks)
+				if timer.delay < 9*every/10 || timer.delay > 11*every/10 {
+					t.Fatalf("delay %v outside jitter window around %v", timer.delay, every)
+				}
+				timer.fire <- now.Add(timer.delay)
+				await(t, started)
+				unblock <- struct{}{}
+			}
+			cancel()
+			await(t, done)
+		})
+	}
+}
+
+func TestPollerStalenessAndRetainedData(t *testing.T) {
+	clock := &fakeClock{now: time.Date(2024, 8, 1, 12, 0, 0, 0, time.UTC)}
+	p := &poller{clock: clock, data: map[string]snapshot{}, db: testDB(t, filepath.Join(t.TempDir(), "hub.db"))}
+	fetchErr := error(nil)
+	job := adapterJob{id: absID, sourceKey: "fixture", interval: 5 * time.Minute, fetch: func(context.Context) (adapters.Data, error) {
+		if fetchErr != nil {
+			return adapters.Data{}, fetchErr
+		}
+		return adapters.Data{Counts: []adapters.Count{{Label: "Books", Value: 12}}}, nil
+	}}
+	first := clock.Now()
+	p.refresh(t.Context(), job)
+	check := func(updated, stale time.Time, failure bool) {
+		t.Helper()
+		s := p.get(job.id, job.interval)
+		if !s.updatedAt.Equal(updated) || !s.staleSince.Equal(stale) ||
+			(s.failure != nil) != failure || len(s.data.Counts) != 1 || s.data.Counts[0].Value != 12 {
+			t.Fatalf("unexpected snapshot %+v", s)
+		}
+	}
+	check(first, time.Time{}, false)
+
+	clock.now = first.Add(time.Minute)
+	fetchErr = adapters.Failure{Code: "timeout"}
+	p.refresh(t.Context(), job)
+	check(first, clock.Now(), true)
+	stored, err := p.db.load(t.Context(), job)
+	if err != nil || !stored.updatedAt.Equal(first) || stored.failure != nil || stored.data.Counts[0].Value != 12 {
+		t.Fatalf("failed refresh overwrote saved snapshot: %+v, %v", stored, err)
+	}
+
+	clock.now = first.Add(2 * time.Minute)
+	fetchErr = nil
+	p.refresh(t.Context(), job)
+	second := clock.Now()
+	check(second, time.Time{}, false)
+	expiry := second.Add(3 * job.interval)
+	clock.now = expiry
+	check(second, time.Time{}, false)
+	clock.now = expiry.Add(time.Nanosecond)
+	check(second, expiry, false)
+}
+
+func TestConfiguredAdapterIntervals(t *testing.T) {
+	u := Upstreams{
+		ABSURL: "https://audio.example.org", GrimmoryURL: "https://read.example.org",
+		LazyLibrarianURL: "https://downloads.example.org", BookBridgeURL: "https://sync.example.org",
+		LibraryInterval: 5 * time.Minute, DownloadInterval: 30 * time.Second,
+	}
+	jobs := u.jobs()
+	if len(jobs) != 4 {
+		t.Fatalf("made %d jobs, want 4", len(jobs))
+	}
+	for _, job := range jobs {
+		want := u.DownloadInterval
+		if job.id == absID || job.id == grimmoryID {
+			want = u.LibraryInterval
+		}
+		if job.interval != want {
+			t.Errorf("%s interval = %v, want %v", job.id, job.interval, want)
+		}
+	}
+	if jobs := (Upstreams{}).jobs(); len(jobs) != 0 {
+		t.Fatalf("empty URLs made %d jobs", len(jobs))
+	}
+}

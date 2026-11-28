@@ -1,0 +1,7 @@
+{
+  "libraries": [
+    {"id": "audio", "mediaType": "book"},
+    {"id": "spoken", "mediaType": "book"},
+    {"id": "podcasts", "mediaType": "podcast"}
+  ]
+}

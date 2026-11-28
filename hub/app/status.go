@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"io"
 	"math"
@@ -24,20 +25,18 @@ type status struct {
 }
 
 type statusCache struct {
-	client *http.Client
-
-	mu        sync.Mutex
-	expiresAt time.Time
+	mu        sync.RWMutex
 	data      map[string]status
+	updatedAt time.Time
 }
 
-func (c *statusCache) statuses(services []service) map[string]status {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if time.Now().Before(c.expiresAt) {
-		return c.data
-	}
+func (c *statusCache) get() (map[string]status, time.Time) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.data, c.updatedAt
+}
 
+func (c *statusCache) refresh(ctx context.Context, client *http.Client, services []service) {
 	results := make([]status, len(services))
 	slots := make(chan struct{}, probeWorkers)
 	var probes sync.WaitGroup
@@ -46,12 +45,10 @@ func (c *statusCache) statuses(services []service) map[string]status {
 			continue
 		}
 		slots <- struct{}{}
-		probes.Add(1)
-		go func() {
-			defer probes.Done()
+		probes.Go(func() {
 			defer func() { <-slots }()
-			results[i] = probe(c.client, tile.Health)
-		}()
+			results[i] = probe(ctx, client, tile.Health)
+		})
 	}
 	probes.Wait()
 
@@ -61,9 +58,9 @@ func (c *statusCache) statuses(services []service) map[string]status {
 			data[tile.ID] = results[i]
 		}
 	}
-	c.data = data
-	c.expiresAt = time.Now().Add(cacheTTL)
-	return data
+	c.mu.Lock()
+	c.data, c.updatedAt = data, time.Now().UTC()
+	c.mu.Unlock()
 }
 
 func checkRedirect(req *http.Request, via []*http.Request) error {
@@ -74,9 +71,9 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-func probe(client *http.Client, target string) status {
+func probe(ctx context.Context, client *http.Client, target string) status {
 	started := time.Now()
-	req, err := http.NewRequest(http.MethodGet, target, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return status{Error: "ValueError"}
 	}

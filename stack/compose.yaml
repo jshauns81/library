@@ -85,12 +85,25 @@ services:
     restart: unless-stopped
 
   library-hub:
-    image: library-hub:0.2.0             # build from ../hub
+    image: ghcr.io/jshauns81/library-hub:0.3.0   # published by .github/workflows/release.yml
     container_name: library-hub
     environment:
       - TZ=${TZ}
+      - HUB_DB=${HUB_DB:-/data/hub.db}
+      - HUB_LIBRARY_INTERVAL=${HUB_LIBRARY_INTERVAL:-5m}
+      - HUB_DOWNLOAD_INTERVAL=${HUB_DOWNLOAD_INTERVAL:-30s}
+      - HUB_ADAPTER_TIMEOUT=${HUB_ADAPTER_TIMEOUT:-20s}
+      - ABS_URL=${ABS_URL:-}
+      - ABS_TOKEN=${ABS_TOKEN:-}
+      - GRIMMORY_URL=${GRIMMORY_URL:-}
+      - GRIMMORY_USERNAME=${GRIMMORY_USERNAME:-}
+      - GRIMMORY_PASSWORD=${GRIMMORY_PASSWORD:-}
+      - LAZYLIBRARIAN_URL=${LAZYLIBRARIAN_URL:-}
+      - LAZYLIBRARIAN_API_KEY=${LAZYLIBRARIAN_API_KEY:-}
+      - BOOKBRIDGE_URL=${BOOKBRIDGE_URL:-}
     volumes:
       - ${APPDATA}/library-hub/app/services.json:/config/services.json:ro
+      - ${APPDATA}/library-hub/data:/data
     networks:
       sso:
         ipv4_address: ${SSO_HUB_IP}      # no host port: only the auth proxy reaches it

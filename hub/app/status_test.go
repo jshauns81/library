@@ -29,7 +29,7 @@ func TestProbe(t *testing.T) {
 				w.WriteHeader(test.code)
 			}))
 			defer server.Close()
-			result := probe(server.Client(), server.URL)
+			result := probe(t.Context(), server.Client(), server.URL)
 			if result.Up != test.up || result.Code == nil || *result.Code != test.code ||
 				result.MS == nil || *result.MS < 0 || result.Error != "" {
 				t.Errorf("unexpected probe result: %+v", result)
@@ -50,7 +50,7 @@ func TestProbeFollowsRedirect(t *testing.T) {
 
 	client := server.Client()
 	client.CheckRedirect = checkRedirect
-	result := probe(client, server.URL)
+	result := probe(t.Context(), client, server.URL)
 	if result.Up || result.Code == nil || *result.Code != http.StatusServiceUnavailable {
 		t.Errorf("unexpected redirect result: %+v", result)
 	}
@@ -64,7 +64,7 @@ func TestProbeTimeout(t *testing.T) {
 	client := server.Client()
 	client.Timeout = 50 * time.Millisecond
 
-	if result := probe(client, server.URL); result != (status{Error: "TimeoutError"}) {
+	if result := probe(t.Context(), client, server.URL); result != (status{Error: "TimeoutError"}) {
 		t.Errorf("unexpected timeout result: %+v", result)
 	}
 }

@@ -51,7 +51,12 @@ func TestStatusFiltersSharedCache(t *testing.T) {
 		{ID: "hidden", Health: target.URL, Admin: true},
 		{ID: "no-health"},
 	}})
-	handler := New(path, "", "authentik Admins")
+	handler := &Server{configPath: path, adminGroup: "authentik Admins"}
+	cfg, err := loadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler.cache.refresh(t.Context(), target.Client(), cfg.Services)
 	for _, admin := range []bool{false, true, false} {
 		request := httptest.NewRequest(http.MethodGet, "/api/status?refresh=1", nil)
 		request.Header.Set("X-authentik-username", "test-reader")
@@ -95,7 +100,7 @@ func TestPageEscapesFieldsAndFiltersTiles(t *testing.T) {
 		},
 		{ID: "hidden", Name: "Admin Only", Admin: true},
 	}})
-	handler := New(path, "<Override>", "authentik Admins")
+	handler := &Server{configPath: path, title: "<Override>", adminGroup: "authentik Admins"}
 	for _, admin := range []bool{false, true} {
 		request := httptest.NewRequest(http.MethodGet, "/", nil)
 		request.Header.Set("X-authentik-name", "<Reader>")
@@ -125,7 +130,7 @@ func TestPageEscapesFieldsAndFiltersTiles(t *testing.T) {
 }
 
 func TestRoutes(t *testing.T) {
-	handler := New(filepath.Join(t.TempDir(), "missing.json"), "", "authentik Admins")
+	handler := &Server{configPath: filepath.Join(t.TempDir(), "missing.json"), adminGroup: "authentik Admins"}
 	tests := []struct {
 		path string
 		code int

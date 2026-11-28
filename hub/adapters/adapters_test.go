@@ -1,0 +1,254 @@
+package adapters
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func fixtures(t *testing.T, w http.ResponseWriter, name string) {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Error(err)
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	_, _ = w.Write(body)
+}
+
+func TestAudiobookshelf(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer fixture-token" {
+			t.Error("wrong ABS token")
+		}
+		switch r.URL.Path {
+		case "/abs/api/libraries":
+			fixtures(t, w, "abs-libraries.json")
+		case "/abs/api/libraries/audio/items", "/abs/api/libraries/spoken/items":
+			query := r.URL.Query()
+			if query.Get("sort") != "addedAt" || query.Get("desc") != "1" || query.Get("limit") != "6" || query.Get("minified") != "1" {
+				t.Errorf("unexpected item query %v", query)
+			}
+			if strings.Contains(r.URL.Path, "/spoken/") {
+				fixtures(t, w, "abs-spoken.json")
+			} else {
+				fixtures(t, w, "abs-items.json")
+			}
+		case "/abs/api/libraries/podcasts/items":
+			fmt.Fprint(w, `{"total":4,"results":[]}`)
+		case "/abs/api/users":
+			fixtures(t, w, "abs-users.json")
+		case "/abs/api/users/alpha":
+			fixtures(t, w, "abs-progress.json")
+		case "/abs/api/users/bravo":
+			fmt.Fprint(w, `{"mediaProgress":[]}`)
+		default:
+			t.Errorf("unexpected request for %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer upstream.Close()
+	a, err := NewAudiobookshelf(upstream.URL+"/abs/", "fixture-token", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := a.Fetch(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(data.Counts, []Count{{"Books", 20}, {"Podcasts", 4}}) ||
+		len(data.Recent) != 2 || data.Recent[0].ID != "treasure-audio" || data.Recent[1].Kind != "Ebook" {
+		t.Fatalf("unexpected ABS catalog: %+v", data)
+	}
+	if len(data.Readers) != 2 || data.Readers[0].Email != "alpha@example.org" || len(data.Readers[0].Items) != 2 ||
+		len(data.Readers[1].Items) != 0 {
+		t.Fatalf("unexpected ABS readers: %+v", data.Readers)
+	}
+	books := data.Readers[0].Items
+	if books[0].Kind != "Ebook" || *books[0].Progress != .42 || books[1].Kind != "Audiobook" || *books[1].Progress != .27 {
+		t.Errorf("unexpected progress: %+v", books)
+	}
+}
+
+func TestGrimmory(t *testing.T) {
+	var logins, pages atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/auth/login":
+			logins.Add(1)
+			var login map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&login); err != nil || r.Method != http.MethodPost ||
+				login["username"] != "fixture-reader" || login["password"] != "fixture-password" {
+				t.Error("wrong Grimmory login request")
+			}
+			fixtures(t, w, "grimmory-login.json")
+		case "/api/v1/books/page":
+			query := r.URL.Query()
+			if query.Get("sort") != "-addedOn" || query.Get("size") != "6" ||
+				r.Header.Get("Authorization") != "Bearer fixture-access" {
+				t.Error("wrong Grimmory library request")
+			}
+			if pages.Add(1) == 3 {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			fixtures(t, w, "grimmory-page.json")
+		default:
+			t.Errorf("unexpected request for %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer upstream.Close()
+	g, err := NewGrimmory(upstream.URL, "fixture-reader", "fixture-password", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		data, err := g.Fetch(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(data.Counts, []Count{{"Books", 12}}) || len(data.Recent) != 2 ||
+			data.Recent[0].ID != "12" || data.Recent[0].Author != "Example Fiction Author" || data.Recent[1].Title != "The Secret Garden" ||
+			len(data.Readers) != 0 || data.Recent[0].Progress != nil {
+			t.Fatalf("unexpected Grimmory data: %+v", data)
+		}
+	}
+	if logins.Load() != 2 || pages.Load() != 4 {
+		t.Errorf("saw %d logins and %d page requests", logins.Load(), pages.Load())
+	}
+}
+
+func TestLazyLibrarian(t *testing.T) {
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		q := r.URL.Query()
+		if r.URL.Path != "/lazylibrarian/api" || q.Get("apikey") != "test+key&?" || q.Get("cmd") != "getAllBooks" {
+			t.Error("wrong LazyLibrarian API request")
+		}
+		switch {
+		case q.Get("status") == "Wanted":
+			fixtures(t, w, "lazylibrarian-wanted.json")
+		case q.Get("audiostatus") == "Wanted":
+			fixtures(t, w, "lazylibrarian-wanted-audio.json")
+		case q.Get("status") == "Snatched":
+			fixtures(t, w, "lazylibrarian-snatched.json")
+		case q.Get("audiostatus") == "Snatched":
+			fmt.Fprint(w, `[]`)
+		default:
+			t.Error("unexpected LazyLibrarian status filter")
+		}
+	}))
+	defer upstream.Close()
+	l, err := NewLazyLibrarian(upstream.URL+"/lazylibrarian", "test+key&?", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := l.Fetch(t.Context())
+	if err != nil || !slices.Equal(data.Counts, []Count{{"Wanted", 3}, {"Snatched", 1}}) || calls.Load() != 4 {
+		t.Fatalf("unexpected LazyLibrarian data: %+v (%v), %d calls", data, err, calls.Load())
+	}
+}
+
+func TestBookBridge(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthcheck" || r.Method != http.MethodGet {
+			t.Error("unexpected BookBridge health request")
+		}
+		fixtures(t, w, "bookbridge-health.txt")
+	}))
+	defer upstream.Close()
+	b, err := NewBookBridge(upstream.URL, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Fetch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAdapterFailures(t *testing.T) {
+	factories := map[string]func(string, time.Duration) (Source, error){
+		"abs": func(base string, timeout time.Duration) (Source, error) {
+			return NewAudiobookshelf(base, "test-token", timeout)
+		},
+		"grimmory": func(base string, timeout time.Duration) (Source, error) {
+			return NewGrimmory(base, "test-reader", "test-password", timeout)
+		},
+		"lazylibrarian": func(base string, timeout time.Duration) (Source, error) {
+			return NewLazyLibrarian(base, "test-api-key", timeout)
+		},
+		"bookbridge": func(base string, timeout time.Duration) (Source, error) {
+			return NewBookBridge(base, timeout)
+		},
+	}
+	cases := []struct {
+		name    string
+		handler http.HandlerFunc
+		want    Failure
+	}{
+		{"HTTP error", func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "fixture-private-error", http.StatusForbidden)
+		}, Failure{"http_error", http.StatusForbidden}},
+		{"invalid response", func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `{"fixture-private-error":"credential"}`)
+		}, Failure{"invalid_response", 0}},
+		{"timeout", func(_ http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			<-r.Context().Done()
+		}, Failure{"timeout", 0}},
+	}
+	for name, create := range factories {
+		for _, tc := range cases {
+			t.Run(name+"/"+tc.name, func(t *testing.T) {
+				upstream := httptest.NewServer(tc.handler)
+				defer upstream.Close()
+				timeout := time.Second
+				if tc.want.Code == "timeout" {
+					timeout = 40 * time.Millisecond
+				}
+				s, err := create(upstream.URL, timeout)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = s.Fetch(t.Context())
+				var got Failure
+				if !errors.As(err, &got) || got != tc.want || err.Error() != tc.want.Code {
+					t.Fatalf("failure = %v, want %+v", err, tc.want)
+				}
+			})
+		}
+	}
+}
+
+func TestAdapterDoesNotFollowRedirect(t *testing.T) {
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("adapter followed redirect to another server")
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer sink.Close()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, sink.URL+r.URL.RequestURI(), http.StatusFound)
+	}))
+	defer upstream.Close()
+	l, err := NewLazyLibrarian(upstream.URL, "fixture-private-key", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Fetch(context.Background()); !statusIs(err, http.StatusFound) || strings.Contains(err.Error(), "fixture-private-key") {
+		t.Fatalf("unexpected failure: %v", err)
+	}
+}
