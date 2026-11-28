@@ -117,7 +117,7 @@ The final Journey stage, observed when a Format has a fresh Match in Grimmory or
 Use Owned to describe the Format outside the Journey.
 
 **Stuck**:
-A Journey that remains Wanted or Downloading past its wait limit.
+A Journey whose Format remains Wanted, Downloading or pending in Bookdrop past its wait limit.
 
 **Failed**:
 A Journey whose latest download attempt failed or was rejected by LazyLibrarian.

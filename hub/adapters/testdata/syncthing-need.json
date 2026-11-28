@@ -1,0 +1,7 @@
+{
+  "progress": [{"name": "Example Writer/Harbor of Lanterns/harbor.m4b", "size": 123456}],
+  "queued": [{"name": "Example Writer/A Different Harbor/queued.epub"}],
+  "rest": [{"name": "Example Writer/A Third Harbor/later.epub"}],
+  "page": 1,
+  "perpage": 100
+}

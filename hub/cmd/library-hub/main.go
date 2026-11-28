@@ -61,6 +61,17 @@ func serve(ctx context.Context, port string) error {
 	if err != nil {
 		return err
 	}
+	bookdropLimit, err := durationEnv("HUB_BOOKDROP_LIMIT", app.DefaultBookdropLimit)
+	if err != nil {
+		return err
+	}
+	var bookdrop bool
+	if raw := strings.TrimSpace(os.Getenv("GRIMMORY_BOOKDROP")); raw != "" {
+		bookdrop, err = strconv.ParseBool(raw)
+		if err != nil {
+			return errors.New("GRIMMORY_BOOKDROP must be true or false")
+		}
+	}
 	trusted, err := parseTrustedProxies(os.Getenv("HUB_TRUSTED_PROXIES"))
 	if err != nil {
 		return err
@@ -71,11 +82,14 @@ func serve(ctx context.Context, port string) error {
 		AdminGroup:     env("HUB_ADMIN_GROUP", "authentik Admins"),
 		DBPath:         env("HUB_DB", "/data/hub.db"),
 		TrustedProxies: trusted,
-		WantedLimit:    wantedLimit, DownloadingLimit: downloadingLimit,
+		WantedLimit:    wantedLimit, DownloadingLimit: downloadingLimit, BookdropLimit: bookdropLimit,
 		Upstreams: app.Upstreams{
 			ABSURL: os.Getenv("ABS_URL"), ABSToken: os.Getenv("ABS_TOKEN"),
 			GrimmoryURL: os.Getenv("GRIMMORY_URL"), GrimmoryUsername: os.Getenv("GRIMMORY_USERNAME"),
 			GrimmoryPassword: os.Getenv("GRIMMORY_PASSWORD"),
+			GrimmoryBookdrop: bookdrop,
+			SyncthingURL:     os.Getenv("SYNCTHING_URL"), SyncthingAPIKey: os.Getenv("SYNCTHING_API_KEY"),
+			SyncthingFolders: os.Getenv("SYNCTHING_FOLDERS"),
 			LazyLibrarianURL: os.Getenv("LAZYLIBRARIAN_URL"), LazyAPIKey: os.Getenv("LAZYLIBRARIAN_API_KEY"),
 			BookBridgeURL:              os.Getenv("BOOKBRIDGE_URL"),
 			BookBridgeProgressReaders:  os.Getenv("BOOKBRIDGE_PROGRESS_READERS"),

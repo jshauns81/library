@@ -75,6 +75,7 @@
 {{if .Admin}}
 <section id="on-the-way" aria-labelledby="journeys-title">
 <h2 id="journeys-title" class="section-title">On the way <span class="tag">Admin</span></h2>
+{{range .SyncingFolders}}<p class="detail">Syncthing is syncing folder {{.}}.</p>{{end}}
 {{if .Journeys}}<div class="shelf"><ul class="journey-grid" role="list">
 {{range .Journeys}}
 <li class="panel journey-card">

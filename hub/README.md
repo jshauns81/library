@@ -41,12 +41,15 @@ and places recents in a disclosure when that shelf has Books.
 | `HUB_TRUSTED_PROXIES` | Empty (trust every peer) | Comma-separated IPs or CIDR prefixes allowed to send requests. Set it to the auth proxy's address; other peers get 403, except loopback `/healthz` |
 | `HUB_DB` | `/data/hub.db` | Persistent SQLite file inside the container |
 | `HUB_LIBRARY_INTERVAL` | `5m` | Audiobookshelf and Grimmory refresh interval |
-| `HUB_DOWNLOAD_INTERVAL` | `30s` | LazyLibrarian and BookBridge refresh interval |
+| `HUB_DOWNLOAD_INTERVAL` | `30s` | LazyLibrarian, BookBridge, Bookdrop and Syncthing refresh interval |
 | `HUB_WANTED_LIMIT` | `72h` | Time in Wanted before a Journey needs attention |
 | `HUB_DOWNLOADING_LIMIT` | `24h` | Time in Downloading before a Journey needs attention |
+| `HUB_BOOKDROP_LIMIT` | `1h` | Time pending in Bookdrop before an ebook Journey needs attention |
 | `HUB_ADAPTER_TIMEOUT` | `20s` | Deadline for one full library or download fetch |
 | `ABS_URL`, `ABS_TOKEN` | Empty | Direct Audiobookshelf URL and an admin API token with access to the household libraries |
 | `GRIMMORY_URL`, `GRIMMORY_USERNAME`, `GRIMMORY_PASSWORD` | Empty | Direct Grimmory URL and a local service account with access to the household libraries |
+| `GRIMMORY_BOOKDROP` | `false` | Enable pending-file polling when the Grimmory service account has **Access Bookdrop** (`canAccessBookdrop`) |
+| `SYNCTHING_URL`, `SYNCTHING_API_KEY`, `SYNCTHING_FOLDERS` | Empty | Optional receiving Syncthing base URL, REST API key and comma-separated folder IDs. Set all three to enable polling |
 | `LAZYLIBRARIAN_URL`, `LAZYLIBRARIAN_API_KEY` | Empty | Direct LazyLibrarian URL and API key. A read-only key supports status and matching. A full API key enables requests |
 | `BOOKBRIDGE_URL` | Empty | Direct BookBridge dashboard URL |
 | `HARDCOVER_TOKEN` | Empty | Hardcover access token for series search and refresh |
@@ -125,21 +128,40 @@ that it forwards over HTTP so the hub can verify the form origin.
 
 ## Journeys and Needs attention
 
-On the way shows one card per tracked Format while it is Wanted or Downloading.
+On the way shows one card per active Format.
 LazyLibrarian reports ebook and audiobook states through `getAllBooks`. Book Hoard
 uses cached `getBook` lookups for identifiers. A Snatched Format appears as
-Downloading. When a Format leaves LazyLibrarian's active lists, it leaves On the
-way. A successful library refresh can still record its arrival in Grimmory or
-Audiobookshelf.
+Downloading. A Format leaves On the way when it reaches the library or the hub
+can no longer observe it in the acquisition services. A later library refresh
+can still record its arrival in Grimmory or Audiobookshelf.
+
+- **Bookdrop** uses Grimmory v3.5.1's
+  [pending files API](https://github.com/grimmory-tools/grimmory/blob/v3.5.1/backend/src/main/java/org/booklore/controller/BookdropFileController.java).
+  Grant the local Grimmory account **Access Bookdrop** and set `GRIMMORY_BOOKDROP=true`.
+  The permission also lets that account manage Bookdrop in Grimmory. The hub
+  only reads pending files and matches by ISBN or normalized title and author
+  surname. It uses Grimmory's creation time when available and keeps Journey
+  timestamps in order. Needs attention uses the age of a currently pending file
+  and links to the review page.
+- **Syncing** uses [folder status](https://docs.syncthing.net/rest/db-status-get.html) and
+  the [active downloads list](https://docs.syncthing.net/rest/db-need-get.html) on the
+  receiving device. The hub requires a unique Book matching the first two
+  path components (`Author/Title/`) and a recognizable file extension for its
+  Format. Other active transfers appear as a folder-level notice for Admins.
+  Transfer paths stay in memory during polling.
+- **Audiobook inbox** stays unobserved. Audiobookshelf exposes library items and
+  scan operations. The inbox is outside that API.
+
+Failed library and Match refreshes retry after 30 seconds, 60 seconds and 2 minutes,
+bounded by their normal interval. A success resets the retry schedule.
 
 Book pages give Readers their read state and links into Services that hold their
 Books. Admins can also see acquisition states and the Journey timeline. The
 timeline displays relative age with the Reader’s local time, or the hub’s local time without JavaScript.
-The exact UTC value is in the time element. On the way and
-Book pages show Stuck and Failed warnings with a link to LazyLibrarian. Syncing, Bookdrop and
-Audiobook inbox stay unobserved until Book Hoard can read Syncthing and mover
-signals. SQLite keeps Journey history across restarts and expires it 90 days
-after arrival or after the Format leaves LazyLibrarian's active lists.
+The exact UTC value is in the time element. On the way and Book pages link
+warnings to the Service where an Admin can act. SQLite keeps Journey history
+across restarts and expires it 90 days after arrival or after the Format leaves
+the observed acquisition stages.
 
 Needs attention lists stages past their wait limits, failures from the latest
 LazyLibrarian attempt for a Wanted Format when `getHistory` is accessible, and

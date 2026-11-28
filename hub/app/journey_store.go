@@ -145,6 +145,15 @@ func observeJourneys(ctx context.Context, tx *sql.Tx, source string, now time.Ti
 		}
 		if owned {
 			stage, book.Failed = stageLibrary, false
+		} else if last.Stage == stageSyncing || last.Stage == stageInbox {
+			if !last.Hidden || seenBefore[id] != "" || stage != stageWanted {
+				// LazyLibrarian may keep reporting a Book as Snatched after
+				// another Service has observed the next stage.
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, "DELETE FROM book_journey_stages WHERE journey_id = ?", id); err != nil {
+				return err
+			}
 		} else if last.Stage == stageLibrary {
 			if stage == stageDownloading && seenBefore[id] == stageDownloading {
 				continue
@@ -298,7 +307,7 @@ func recordArrivals(ctx context.Context, tx *sql.Tx, serviceID string, matches m
 			ebook, audio = ebook || copy.Ebook, audio || copy.Audiobook
 		}
 		result, err := tx.ExecContext(ctx, `
-			UPDATE book_journeys SET stage = ?, arrived_at = ?, updated_at = ?, hidden_at = NULL, failed = 0
+			UPDATE book_journeys SET stage = ?, arrived_at = MAX(updated_at, ?), updated_at = MAX(updated_at, ?), hidden_at = NULL, failed = 0
 			WHERE id = ? AND arrived_at IS NULL AND ((kind = 'ebook' AND ?) OR (kind = 'audiobook' AND ?))
 		`, stageLibrary, at, at, id, ebook, audio)
 		if err != nil {
@@ -307,8 +316,10 @@ func recordArrivals(ctx context.Context, tx *sql.Tx, serviceID string, matches m
 		if count, err := result.RowsAffected(); err != nil {
 			return err
 		} else if count != 0 {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO book_journey_stages (journey_id, stage, observed_at) VALUES (?, ?, ?)",
-				id, stageLibrary, at); err != nil {
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO book_journey_stages (journey_id, stage, observed_at)
+				SELECT id, stage, arrived_at FROM book_journeys WHERE id = ?
+			`, id); err != nil {
 				return err
 			}
 		}

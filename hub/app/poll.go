@@ -29,6 +29,9 @@ type Upstreams struct {
 	ABSURL, ABSToken                           string
 	GrimmoryURL, GrimmoryUsername              string
 	GrimmoryPassword                           string
+	GrimmoryBookdrop                           bool
+	SyncthingURL, SyncthingAPIKey              string
+	SyncthingFolders                           string
 	LazyLibrarianURL, LazyAPIKey               string
 	BookBridgeURL, BookBridgeProgressReaders   string
 	BookBridgeRemoteAuthHeader, HardcoverToken string
@@ -100,18 +103,30 @@ func jitter(interval time.Duration) time.Duration {
 }
 
 // Each job owns its loop, so a refresh always finishes before another begins.
-func schedule(ctx context.Context, clock pollClock, interval time.Duration, run func(context.Context)) {
+func schedule(ctx context.Context, clock pollClock, interval time.Duration, wake <-chan struct{}, run func(context.Context) error) {
+	retries := [...]time.Duration{30 * time.Second, time.Minute, 2 * time.Minute}
+	failures := 0
 	for ctx.Err() == nil {
 		started := clock.Now()
-		run(ctx)
+		err := run(ctx)
 		delay := jitter(interval)
 		if elapsed := clock.Now().Sub(started); elapsed > 0 {
 			delay -= elapsed % delay
+		}
+		if err == nil {
+			failures = 0
+		} else if failures < len(retries) {
+			delay = min(delay, retries[failures])
+			failures++
+		}
+		if ctx.Err() != nil {
+			return
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-clock.After(delay):
+		case <-wake:
 		}
 	}
 }
@@ -130,23 +145,24 @@ type poller struct {
 	data  map[string]snapshot
 }
 
-func (p *poller) refresh(ctx context.Context, job adapterJob) {
+func (p *poller) refresh(ctx context.Context, job adapterJob) error {
 	data, err := job.fetch(ctx)
 	now := p.clock.Now().UTC()
 	if ctx.Err() != nil {
-		return
+		return ctx.Err()
 	}
 	if err == nil {
 		value := snapshot{data: data, updatedAt: now}
 		saveCtx, cancel := context.WithTimeout(ctx, databaseTimeout)
 		defer cancel()
-		if err := p.db.save(saveCtx, job, value); err != nil {
+		err := p.db.save(saveCtx, job, value)
+		if err != nil {
 			log.Printf("could not save snapshot for %s", job.id)
 		}
 		p.mu.Lock()
 		p.data[job.id] = value
 		p.mu.Unlock()
-		return
+		return err
 	}
 
 	failure := adapters.Failure{Code: "adapter_error"}
@@ -163,6 +179,7 @@ func (p *poller) refresh(ctx context.Context, job adapterJob) {
 	value.failure = &failure
 	p.data[job.id] = value
 	p.mu.Unlock()
+	return err
 }
 
 func (s snapshot) withAge(now time.Time, interval time.Duration) snapshot {

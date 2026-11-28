@@ -71,4 +71,5 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'X-authentik-username: someone' http
   read the hub package makes GitHub answer "denied" even though the package is public; give that login a token with
   `read:packages`.
 - Saving the `books` stack compose in Dockhand restarts every service in it. The hub's first fetch can land while
-  Grimmory and Audiobookshelf are still starting; those tiles show Unavailable until the next library refresh (5 min).
+  Grimmory and Audiobookshelf are still starting. Failed library and Match refreshes retry after 30 seconds,
+  60 seconds and 2 minutes, bounded by the normal refresh schedule.

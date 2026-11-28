@@ -1,0 +1,261 @@
+package app
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jshauns81/library/hub/adapters"
+)
+
+type journeyObservations struct {
+	bookdrop  func(context.Context) ([]adapters.BookdropFile, error)
+	syncthing func(context.Context) ([]adapters.FolderTransfer, error)
+
+	mu      sync.RWMutex
+	pending map[string]time.Time
+	folders []string
+}
+
+func (o *journeyObservations) pendingSince(id string) (time.Time, bool) {
+	o.mu.RLock()
+	defer o.mu.RUnlock()
+	since, ok := o.pending[id]
+	return since, ok
+}
+
+func (o *journeyObservations) syncingFolders() []string {
+	o.mu.RLock()
+	defer o.mu.RUnlock()
+	return o.folders
+}
+
+func (h *seriesHub) refreshBookdrop(ctx context.Context, clock pollClock) error {
+	files, err := h.observations.bookdrop(ctx)
+	var pending map[string]time.Time
+	if err == nil {
+		pending, err = h.recordJourneyObservations(ctx, stageInbox, clock.Now(), true, func(journeys []journey) map[string]time.Time {
+			return matchBookdrop(journeys, files)
+		})
+	}
+	h.observations.mu.Lock()
+	h.observations.pending = pending
+	h.observations.mu.Unlock()
+	return err
+}
+
+func (h *seriesHub) refreshSyncthing(ctx context.Context, clock pollClock) error {
+	transfers, fetchErr := h.observations.syncthing(ctx)
+	now := clock.Now()
+	var folders []string
+	_, err := h.recordJourneyObservations(ctx, stageSyncing, now, fetchErr == nil, func(journeys []journey) map[string]time.Time {
+		var matches map[string]time.Time
+		matches, folders = matchTransfers(journeys, transfers, now)
+		return matches
+	})
+	h.observations.mu.Lock()
+	h.observations.folders = folders
+	h.observations.mu.Unlock()
+	return errors.Join(fetchErr, err)
+}
+
+func matchBookdrop(journeys []journey, files []adapters.BookdropFile) map[string]time.Time {
+	index := newMatchIndex()
+	ebooks := make(map[int]string)
+	for i, j := range journeys {
+		if j.Format == "ebook" {
+			index.add(i+1, j.Book)
+			ebooks[i+1] = j.ID
+		}
+	}
+	pending := make(map[string]time.Time)
+	for _, file := range files {
+		// Prefer an ISBN Match across original and fetched metadata. Abstain
+		// when equally strong metadata identifies different Books.
+		candidates := make(map[int]bool)
+		for _, metadata := range file.Metadata {
+			for _, isbn := range metadata.ISBNs {
+				for id := range index.byEdition[isbnKey(isbn)] {
+					candidates[id] = true
+				}
+			}
+		}
+		if len(candidates) == 0 {
+			for _, metadata := range file.Metadata {
+				for _, author := range metadata.Authors {
+					for id := range index.byTitle[titleNameKey(metadata.Title, surname(author))] {
+						candidates[id] = true
+					}
+				}
+			}
+		}
+		if len(candidates) != 1 {
+			continue
+		}
+		for candidate := range candidates {
+			id := ebooks[candidate]
+			if previous := pending[id]; previous.IsZero() || (!file.CreatedAt.IsZero() && file.CreatedAt.Before(previous)) {
+				pending[id] = file.CreatedAt
+			}
+		}
+	}
+	return pending
+}
+
+func matchTransfers(journeys []journey, transfers []adapters.FolderTransfer, now time.Time) (map[string]time.Time, []string) {
+	type pathKey struct{ format, author, title string }
+	index := make(map[pathKey]string)
+	for _, j := range journeys {
+		title := strings.Join(normalizedWords(j.Book.Title), " ")
+		for _, author := range j.Book.Authors {
+			key := pathKey{j.Format, pathAuthor(author), title}
+			if key.title == "" || key.author == "" {
+				continue
+			}
+			if previous, exists := index[key]; exists && previous != j.ID {
+				index[key] = ""
+			} else {
+				index[key] = j.ID
+			}
+		}
+	}
+	matches := make(map[string]time.Time)
+	var folders []string
+	for _, transfer := range transfers {
+		unmatched := len(transfer.Paths) == 0
+		for _, name := range transfer.Paths {
+			parts := strings.Split(strings.ReplaceAll(name, "\\", "/"), "/")
+			format := transferFormat(path.Ext(name))
+			var id string
+			if format != "" && len(parts) >= 3 {
+				key := pathKey{format, pathAuthor(parts[0]), strings.Join(normalizedWords(parts[1]), " ")}
+				id = index[key]
+			}
+			if id == "" {
+				unmatched = true
+			} else {
+				matches[id] = now
+			}
+		}
+		if unmatched {
+			folders = append(folders, transfer.Folder)
+		}
+	}
+	return matches, folders
+}
+
+func pathAuthor(name string) string {
+	words := normalizedWords(name)
+	slices.Sort(words)
+	return strings.Join(words, " ")
+}
+
+func transferFormat(ext string) string {
+	switch strings.ToLower(ext) {
+	case ".epub", ".mobi", ".azw", ".azw3", ".pdf", ".fb2", ".kepub", ".cbz", ".cbr":
+		return "ebook"
+	case ".m4b", ".mp3", ".m4a", ".flac", ".opus", ".ogg", ".aac", ".wav":
+		return "audiobook"
+	}
+	return ""
+}
+
+func (h *seriesHub) recordJourneyObservations(ctx context.Context, stage string, now time.Time, complete bool,
+	match func([]journey) map[string]time.Time) (map[string]time.Time, error) {
+	ctx, cancel := context.WithTimeout(ctx, databaseTimeout)
+	defer cancel()
+	tx, err := h.db.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	journeys, err := readJourneys(ctx, tx, h.journeySource, "")
+	if err != nil {
+		return nil, err
+	}
+	open := slices.DeleteFunc(journeys, func(j journey) bool { return j.Stage == stageLibrary })
+	matches := match(open)
+	var active map[string]bool
+	for _, j := range open {
+		if j.Stage == stageInbox && stage == stageSyncing {
+			continue
+		}
+		observed, found := matches[j.ID]
+		switch {
+		case found:
+			if err := recordJourneyObservation(ctx, tx, j, stage, now, observed); err != nil {
+				return nil, err
+			}
+		case complete && j.Stage == stage && !j.Hidden:
+			if active == nil {
+				active, err = activeAcquisitions(ctx, tx, h.journeySource)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if !active[j.ID] {
+				if _, err := tx.ExecContext(ctx, "UPDATE book_journeys SET hidden_at = ? WHERE id = ?",
+					now.UTC().Format(time.RFC3339), j.ID); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return matches, nil
+}
+
+func recordJourneyObservation(ctx context.Context, tx *sql.Tx, j journey, stage string, now, observed time.Time) error {
+	if j.Stage == stage {
+		if j.Hidden {
+			_, err := tx.ExecContext(ctx, "UPDATE book_journeys SET hidden_at = NULL WHERE id = ?", j.ID)
+			return err
+		}
+		return nil
+	}
+	if observed.IsZero() || observed.After(now) {
+		observed = now
+	}
+	if observed.Before(j.Since) {
+		observed = j.Since
+	}
+	at := observed.UTC().Format(time.RFC3339)
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE book_journeys SET stage = ?, updated_at = ?, hidden_at = NULL, failed = 0 WHERE id = ?
+	`, stage, at, j.ID); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "INSERT INTO book_journey_stages (journey_id, stage, observed_at) VALUES (?, ?, ?)", j.ID, stage, at)
+	return err
+}
+
+func activeAcquisitions(ctx context.Context, tx *sql.Tx, source string) (map[string]bool, error) {
+	active := make(map[string]bool)
+	var raw string
+	err := tx.QueryRowContext(ctx, "SELECT payload FROM adapter_snapshots WHERE adapter = ? AND source = ?",
+		lazyLibrarianID, source).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return active, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var data adapters.Data
+	if err := json.Unmarshal([]byte(raw), &data); err != nil {
+		return nil, err
+	}
+	for _, wanted := range data.WantedBooks {
+		if journeyStage(wanted.State) != "" {
+			active[journeyBookKey(source, wanted.Book.ID)+":"+wanted.Format] = true
+		}
+	}
+	return active, nil
+}

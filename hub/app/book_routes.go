@@ -77,7 +77,7 @@ func journeyAvailability(matches []bookMatch, journeys []journey, format string)
 			continue
 		}
 		switch j.Stage {
-		case stageDownloading:
+		case stageDownloading, stageSyncing, stageInbox:
 			return "transit"
 		case stageWanted:
 			wanted = true

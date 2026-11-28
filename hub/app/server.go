@@ -38,12 +38,12 @@ var page = template.Must(template.Must(template.New("hub").Funcs(template.FuncMa
 }).Parse(pageHTML)).Parse(seriesHTML))
 
 type Options struct {
-	ConfigPath                    string
-	Title                         string
-	AdminGroup                    string
-	DBPath                        string
-	Upstreams                     Upstreams
-	WantedLimit, DownloadingLimit time.Duration
+	ConfigPath                                   string
+	Title                                        string
+	AdminGroup                                   string
+	DBPath                                       string
+	Upstreams                                    Upstreams
+	WantedLimit, DownloadingLimit, BookdropLimit time.Duration
 	// TrustedProxies limits which peers may send requests (and so the
 	// X-authentik-* identity headers). Empty trusts every peer, which is only
 	// safe when nothing but the auth proxy can reach the hub.
@@ -76,7 +76,7 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 		configPath: opts.ConfigPath, title: opts.Title, adminGroup: opts.AdminGroup, trusted: opts.TrustedProxies,
 		poller:        &poller{clock: wallClock{}, db: db, data: make(map[string]snapshot)},
 		intervals:     make(map[string]time.Duration),
-		journeyLimits: journeyLimits{opts.WantedLimit, opts.DownloadingLimit},
+		journeyLimits: journeyLimits{opts.WantedLimit, opts.DownloadingLimit, opts.BookdropLimit},
 	}
 	h.series, err = newSeriesHub(startup, db, opts.Upstreams)
 	if err != nil {
@@ -96,26 +96,48 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 
 	runCtx, stop := context.WithCancel(ctx)
 	h.stop = stop
-	h.workers.Go(func() { h.series.run(runCtx, opts.Upstreams.LibraryInterval) })
+	h.workers.Go(func() { h.series.run(runCtx, h.poller.clock, opts.Upstreams.LibraryInterval) })
 	if h.series.source != nil {
 		h.workers.Go(func() { h.series.loadPreviews(runCtx) })
 	}
 	for _, job := range jobs {
 		h.workers.Go(func() {
-			schedule(runCtx, h.poller.clock, job.interval, func(ctx context.Context) {
-				h.poller.refresh(ctx, job)
+			schedule(runCtx, h.poller.clock, job.interval, nil, func(ctx context.Context) error {
+				return h.poller.refresh(ctx, job)
 			})
 		})
 	}
 	h.workers.Go(func() {
 		client := &http.Client{Timeout: probeTimeout, CheckRedirect: checkRedirect}
-		schedule(runCtx, h.poller.clock, cacheTTL, func(ctx context.Context) {
+		schedule(runCtx, h.poller.clock, cacheTTL, nil, func(ctx context.Context) error {
 			cfg, err := loadConfig(h.configPath)
 			if err == nil {
 				h.cache.refresh(ctx, client, cfg.Services)
 			}
+			return err
 		})
 	})
+	interval := opts.Upstreams.DownloadInterval
+	if interval <= 0 {
+		interval = DefaultDownloadInterval
+	}
+	startObserver := func(name string, refresh func(context.Context, pollClock) error) {
+		h.workers.Go(func() {
+			schedule(runCtx, h.poller.clock, interval, nil, func(ctx context.Context) error {
+				err := refresh(ctx, h.poller.clock)
+				if err != nil && ctx.Err() == nil {
+					log.Printf("could not observe %s", name)
+				}
+				return err
+			})
+		})
+	}
+	if h.series.journeySource != "" && h.series.observations.bookdrop != nil {
+		startObserver("Bookdrop", h.series.refreshBookdrop)
+	}
+	if h.series.observations.syncthing != nil {
+		startObserver("Syncthing", h.series.refreshSyncthing)
+	}
 	return h, nil
 }
 
@@ -230,9 +252,11 @@ func (h *Server) render(w http.ResponseWriter, r *http.Request, cfg config, who 
 	tiles := h.dashboardTiles(who, services)
 	var journeys []journeyCard
 	var attention []attentionItem
+	var syncingFolders []string
 	var acquisitionErr error
 	admin := who.Admin && strings.TrimSpace(who.Username) != "" && h.series != nil
 	if admin {
+		syncingFolders = h.series.observations.syncingFolders()
 		journeys, attention, acquisitionErr = h.journeyOverview(r.Context(), tiles)
 		if acquisitionErr != nil {
 			log.Print("could not load Journeys and Needs attention")
@@ -242,6 +266,7 @@ func (h *Server) render(w http.ResponseWriter, r *http.Request, cfg config, who 
 		pageIdentity
 		Admin            bool
 		Journeys         []journeyCard
+		SyncingFolders   []string
 		Attention        []attentionItem
 		AcquisitionError bool
 		Continue         continueShelf
@@ -253,7 +278,7 @@ func (h *Server) render(w http.ResponseWriter, r *http.Request, cfg config, who 
 	}{
 		pageIdentity: pageIdentity{title, who.Name, int(cacheTTL / time.Second)},
 		Admin:        admin, Continue: homeContinue(continueReading), Services: tiles, Next: next,
-		Journeys: journeys, Attention: attention, AcquisitionError: acquisitionErr != nil,
+		Journeys: journeys, SyncingFolders: syncingFolders, Attention: attention, AcquisitionError: acquisitionErr != nil,
 		SeriesSearch: who.Admin && strings.TrimSpace(who.Username) != "" && h.series != nil && h.series.source != nil,
 		SeriesError:  err != nil, RefreshMillis: cacheTTL.Milliseconds(),
 	}

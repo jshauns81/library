@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jshauns81/library/hub/adapters"
@@ -47,6 +48,7 @@ type seriesHub struct {
 	bridge        *adapters.BookBridgeProgress
 	wake          chan struct{}
 	lazySlot      chan struct{}
+	observations  journeyObservations
 
 	loads     chan int
 	loadMutex sync.Mutex
@@ -86,10 +88,20 @@ func newSeriesHub(ctx context.Context, db *snapshotDB, u Upstreams) (*seriesHub,
 	if u.GrimmoryURL != "" {
 		g, err := adapters.NewGrimmory(u.GrimmoryURL, u.GrimmoryUsername, u.GrimmoryPassword, timeout)
 		if err == nil {
+			if u.GrimmoryBookdrop {
+				h.observations.bookdrop = g.PendingBookdrop
+			}
 			register(grimmoryID, u.GrimmoryURL+"\x00"+u.GrimmoryUsername, func(ctx context.Context, _ matchIndex, emit func(adapters.CatalogBook)) error {
 				return g.Catalog(ctx, emit)
 			})
 		}
+	}
+	if u.SyncthingURL != "" && u.SyncthingAPIKey != "" && u.SyncthingFolders != "" {
+		s, err := adapters.NewSyncthing(u.SyncthingURL, u.SyncthingAPIKey, u.SyncthingFolders, timeout)
+		if err != nil {
+			return nil, fmt.Errorf("configure Syncthing: %w", err)
+		}
+		h.observations.syncthing = s.Transfers
 	}
 	if u.LazyLibrarianURL != "" {
 		h.journeySource = sourceFingerprint(u.LazyLibrarianURL)
@@ -122,24 +134,18 @@ func newSeriesHub(ctx context.Context, db *snapshotDB, u Upstreams) (*seriesHub,
 	return h, nil
 }
 
-func (h *seriesHub) run(ctx context.Context, interval time.Duration) {
+func (h *seriesHub) run(ctx context.Context, clock pollClock, interval time.Duration) {
 	if interval <= 0 {
 		interval = DefaultLibraryInterval
 	}
-	ticker := time.NewTicker(min(interval, time.Hour))
-	defer ticker.Stop()
 	attempts := make(map[int]time.Time)
-	for ctx.Err() == nil {
-		if err := h.refresh(ctx, time.Now(), attempts); err != nil && ctx.Err() == nil {
+	schedule(ctx, clock, min(interval, time.Hour), h.wake, func(ctx context.Context) error {
+		err := h.refresh(ctx, clock.Now, attempts)
+		if err != nil && ctx.Err() == nil {
 			log.Print("could not refresh followed series")
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		case <-h.wake:
-		}
-	}
+		return err
+	})
 }
 
 func (h *seriesHub) signal() {
@@ -207,7 +213,8 @@ func (h *seriesHub) loadPreview(ctx context.Context, id int) error {
 	return h.db.saveSeries(ctx, value, time.Now())
 }
 
-func (h *seriesHub) refresh(ctx context.Context, now time.Time, attempts map[int]time.Time) error {
+func (h *seriesHub) refresh(ctx context.Context, observedAt func() time.Time, attempts map[int]time.Time) error {
+	now := observedAt()
 	if err := h.db.expireJourneys(ctx, now); err != nil {
 		return err
 	}
@@ -244,18 +251,24 @@ func (h *seriesHub) refresh(ctx context.Context, now time.Time, attempts map[int
 		return err
 	}
 	var workers sync.WaitGroup
+	var failed atomic.Bool
 	for _, catalog := range h.catalogs {
 		workers.Go(func() {
-			if err := h.refreshMatches(ctx, catalog, index, targets, time.Now); err != nil && ctx.Err() == nil {
+			if err := h.refreshMatches(ctx, catalog, index, targets, observedAt); err != nil && ctx.Err() == nil {
 				log.Printf("could not match followed series for %s", catalog.id)
+				failed.Store(true)
 			}
 		})
 	}
 	workers.Wait()
-	if h.bridge != nil && ctx.Err() == nil {
-		return h.refreshBridge(ctx, index)
+	var matchErr error
+	if failed.Load() {
+		matchErr = errors.New("could not refresh Matches")
 	}
-	return ctx.Err()
+	if h.bridge != nil && ctx.Err() == nil {
+		return errors.Join(matchErr, h.refreshBridge(ctx, index))
+	}
+	return errors.Join(matchErr, ctx.Err())
 }
 
 func (h *seriesHub) refreshMatches(ctx context.Context, catalog seriesCatalog, index matchIndex, targets journeyTargets, observedAt func() time.Time) error {

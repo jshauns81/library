@@ -87,7 +87,7 @@ services:
     restart: unless-stopped
 
   library-hub:
-    image: ghcr.io/jshauns81/library-hub:0.7.1   # published by .github/workflows/release.yml
+    image: ghcr.io/jshauns81/library-hub:0.8.0   # published by .github/workflows/release.yml
     container_name: library-hub
     environment:
       - TZ=${TZ}
@@ -97,12 +97,17 @@ services:
       - HUB_DOWNLOAD_INTERVAL=${HUB_DOWNLOAD_INTERVAL:-30s}
       - HUB_WANTED_LIMIT=${HUB_WANTED_LIMIT:-72h}
       - HUB_DOWNLOADING_LIMIT=${HUB_DOWNLOADING_LIMIT:-24h}
+      - HUB_BOOKDROP_LIMIT=${HUB_BOOKDROP_LIMIT:-1h}
       - HUB_ADAPTER_TIMEOUT=${HUB_ADAPTER_TIMEOUT:-20s}
       - ABS_URL=${ABS_URL:-}
       - ABS_TOKEN=${ABS_TOKEN:-}
       - GRIMMORY_URL=${GRIMMORY_URL:-}
       - GRIMMORY_USERNAME=${GRIMMORY_USERNAME:-}
       - GRIMMORY_PASSWORD=${GRIMMORY_PASSWORD:-}
+      - GRIMMORY_BOOKDROP=${GRIMMORY_BOOKDROP:-false}
+      - SYNCTHING_URL=${SYNCTHING_URL:-}
+      - SYNCTHING_API_KEY=${SYNCTHING_API_KEY:-}
+      - SYNCTHING_FOLDERS=${SYNCTHING_FOLDERS:-}
       - LAZYLIBRARIAN_URL=${LAZYLIBRARIAN_URL:-}
       - LAZYLIBRARIAN_API_KEY=${LAZYLIBRARIAN_API_KEY:-}
       - BOOKBRIDGE_URL=${BOOKBRIDGE_URL:-}

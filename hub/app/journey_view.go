@@ -9,10 +9,11 @@ import (
 const (
 	DefaultWantedLimit      = 72 * time.Hour
 	DefaultDownloadingLimit = 24 * time.Hour
+	DefaultBookdropLimit    = time.Hour
 )
 
 type journeyLimits struct {
-	wanted, downloading time.Duration
+	wanted, downloading, bookdrop time.Duration
 }
 
 func (l journeyLimits) stuck(j journey, now time.Time) bool {
@@ -27,6 +28,13 @@ func (l journeyLimits) stuck(j journey, now time.Time) bool {
 		limit = l.downloading
 		if limit <= 0 {
 			limit = DefaultDownloadingLimit
+		}
+	case stageInbox:
+		if j.Format == "ebook" {
+			limit = l.bookdrop
+			if limit <= 0 {
+				limit = DefaultBookdropLimit
+			}
 		}
 	}
 	return !j.Hidden && limit > 0 && now.Sub(j.Since) > limit
@@ -147,14 +155,20 @@ func (h *Server) journeyOverview(ctx context.Context, services []dashboardTile) 
 			title = "Untitled Book"
 		}
 		format, stage := formatName(j.Format), stageLabel(j.Stage, j.Format)
-		warning := h.journeyWarning(j, now, tiles[lazyLibrarianID])
-		cards = append(cards, journeyCard{title, format, stage, path, j.Since, journeyRail(j), warning})
+		warning := h.journeyWarning(j, now, tiles[lazyLibrarianID], tiles[grimmoryID])
+		steps, err := h.series.db.journeySteps(ctx, j.ID)
+		if err != nil {
+			return cards, attention, err
+		}
+		cards = append(cards, journeyCard{title, format, stage, path, j.Since, journeyRail(j, steps), warning})
 		problem := ""
 		switch {
 		case j.Failed:
 			problem = "LazyLibrarian’s latest download attempt for the " + strings.ToLower(format) + " failed or was rejected."
 		case warning.Label == "Stuck" && j.Stage == stageWanted:
 			problem = "The " + strings.ToLower(format) + " has been Wanted past the wait limit."
+		case warning.Label == "Stuck" && j.Stage == stageInbox:
+			problem = "Waiting in Bookdrop. Open Grimmory to review it."
 		case warning.Label == "Stuck":
 			problem = "The " + strings.ToLower(format) + " has been Downloading past the wait limit without a Match in the library."
 		}
@@ -215,11 +229,13 @@ func (h *seriesHub) bookJourneys(ctx context.Context, followed []cachedSeries) (
 }
 
 func (h *Server) journeyTimelines(ctx context.Context, journeys []journey, services []service) ([]journeyTimeline, error) {
-	var lazy service
+	var lazy, grimmory service
 	for _, tile := range services {
 		if tile.ID == lazyLibrarianID {
 			lazy = tile
-			break
+		}
+		if tile.ID == grimmoryID {
+			grimmory = tile
 		}
 	}
 	now := h.poller.clock.Now()
@@ -229,9 +245,10 @@ func (h *Server) journeyTimelines(ctx context.Context, journeys []journey, servi
 		if err != nil {
 			return nil, err
 		}
-		timeline := journeyTimeline{Format: formatName(j.Format), Current: stageLabel(j.Stage, j.Format), Steps: steps, Warning: h.journeyWarning(j, now, lazy)}
+		timeline := journeyTimeline{Format: formatName(j.Format), Current: stageLabel(j.Stage, j.Format), Steps: steps,
+			Warning: h.journeyWarning(j, now, lazy, grimmory)}
 		if j.Hidden {
-			timeline.Current = "No longer Wanted or Downloading"
+			timeline.Current = "Last observed stage was " + timeline.Current
 		}
 		for _, stage := range []string{stageSyncing, stageInbox} {
 			observed := false
@@ -250,8 +267,21 @@ func (h *Server) journeyTimelines(ctx context.Context, journeys []journey, servi
 	return timelines, nil
 }
 
-func (h *Server) journeyWarning(j journey, now time.Time, lazy service) journeyWarning {
+func (h *Server) journeyWarning(j journey, now time.Time, lazy, grimmory service) journeyWarning {
 	if j.Hidden || j.Stage == stageLibrary {
+		return journeyWarning{}
+	}
+	if j.Stage == stageInbox {
+		since, pending := h.series.observations.pendingSince(j.ID)
+		if !pending {
+			return journeyWarning{}
+		}
+		if !since.IsZero() && !since.After(now) {
+			j.Since = since
+		}
+		if h.journeyLimits.stuck(j, now) {
+			return journeyWarning{Label: "Stuck", Class: "waiting", Fix: serviceFix(grimmory, "/bookdrop")}
+		}
 		return journeyWarning{}
 	}
 	var warning journeyWarning
@@ -270,19 +300,24 @@ func (h *Server) journeyWarning(j journey, now time.Time, lazy service) journeyW
 	return warning
 }
 
-func journeyRail(j journey) []journeyRailStep {
-	rail := make([]journeyRailStep, 0, 4)
+func journeyRail(j journey, steps []journeyStep) []journeyRailStep {
+	stages := []string{stageWanted, stageDownloading, stageSyncing, stageInbox, stageLibrary}
+	rail := make([]journeyRailStep, 0, len(stages))
+	observed := make(map[string]bool, len(steps))
+	for _, step := range steps {
+		observed[step.Stage] = true
+	}
 	current := false
-	for _, stage := range []string{stageWanted, stageDownloading, stageSyncing, stageLibrary} {
+	for _, stage := range stages {
 		step := journeyRailStep{Label: stageLabel(stage, j.Format), State: "next", Marker: "Next"}
 		switch {
 		case stage == j.Stage:
 			step.State, step.Marker = "current", "Current"
 			current = true
-		case stage == stageSyncing:
-			step.State, step.Marker = "unobserved", "Unobserved"
-		case !current:
+		case !current && observed[stage]:
 			step.State, step.Marker = "done", "Passed"
+		case !current || stage == stageSyncing || stage == stageInbox:
+			step.State, step.Marker = "unobserved", "Unobserved"
 		}
 		rail = append(rail, step)
 	}

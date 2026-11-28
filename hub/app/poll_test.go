@@ -52,12 +52,13 @@ func TestScheduleIntervalsAndNoOverlap(t *testing.T) {
 			defer cancel()
 			go func() {
 				defer close(done)
-				schedule(ctx, clock, every, func(ctx context.Context) {
+				schedule(ctx, clock, every, nil, func(ctx context.Context) error {
 					started <- struct{}{}
 					select {
 					case <-unblock:
 					case <-ctx.Done():
 					}
+					return nil
 				})
 			}()
 			await(t, started)
@@ -77,6 +78,58 @@ func TestScheduleIntervalsAndNoOverlap(t *testing.T) {
 				timer.fire <- now.Add(timer.delay)
 				await(t, started)
 				unblock <- struct{}{}
+			}
+			cancel()
+			await(t, done)
+		})
+	}
+}
+
+func TestLibraryAndMatchRefreshBackoff(t *testing.T) {
+	for _, job := range []string{"library", "matches"} {
+		t.Run(job, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			clock := &fakeClock{now: journeyTestTime, ticks: make(chan tick, 1)}
+			h, db := setupSeries(t)
+			h.series.journeySource = "synthetic-source"
+			saveWantedBooks(t, db, clock.Now(), h.series.journeySource, adapters.WantedBook{State: "wanted", Format: "ebook",
+				Book: adapters.CatalogBook{ID: "harbor", Title: "Harbor of Lanterns"}})
+			calls := 0
+			refresh := func() error {
+				calls++
+				if calls <= 4 || calls == 6 {
+					return adapters.Failure{Code: "connection_error"}
+				}
+				return nil
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				if job == "matches" {
+					h.series.catalogs = []seriesCatalog{{id: grimmoryID, fetch: func(context.Context, matchIndex, func(adapters.CatalogBook)) error {
+						return refresh()
+					}}}
+					h.series.run(ctx, clock, DefaultLibraryInterval)
+					return
+				}
+				p := &poller{clock: clock, db: db, data: make(map[string]snapshot)}
+				job := adapterJob{id: grimmoryID, sourceKey: "fixture", interval: DefaultLibraryInterval,
+					fetch: func(context.Context) (adapters.Data, error) { return adapters.Data{}, refresh() }}
+				schedule(ctx, clock, job.interval, nil, func(ctx context.Context) error {
+					return p.refresh(ctx, job)
+				})
+			}()
+			for _, want := range []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 0, 0, 30 * time.Second} {
+				timer := await(t, clock.ticks)
+				if want == 0 {
+					if timer.delay < 9*DefaultLibraryInterval/10 || timer.delay > 11*DefaultLibraryInterval/10 {
+						t.Fatalf("delay = %v, want normal interval", timer.delay)
+					}
+				} else if timer.delay != want {
+					t.Fatalf("delay = %v, want %v", timer.delay, want)
+				}
+				timer.fire <- clock.now.Add(timer.delay)
 			}
 			cancel()
 			await(t, done)

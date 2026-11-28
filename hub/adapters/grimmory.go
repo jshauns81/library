@@ -63,12 +63,15 @@ func (g *Grimmory) Fetch(ctx context.Context) (Data, error) {
 }
 
 func (g *Grimmory) fetchPage(ctx context.Context, query url.Values, page *grimmoryPage) error {
+	return g.get(ctx, "/api/v1/books/page?"+query.Encode(), page)
+}
+
+func (g *Grimmory) get(ctx context.Context, path string, dst any) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	path := "/api/v1/books/page?" + query.Encode()
 	if g.token != "" {
-		err := g.json(ctx, http.MethodGet, path, g.token, nil, page)
+		err := g.json(ctx, http.MethodGet, path, g.token, nil, dst)
 		if !statusIs(err, http.StatusUnauthorized) {
 			return err
 		}
@@ -89,7 +92,7 @@ func (g *Grimmory) fetchPage(ctx context.Context, query url.Values, page *grimmo
 		return invalidResponse()
 	}
 	g.token = login.Token
-	return g.json(ctx, http.MethodGet, path, g.token, nil, page)
+	return g.json(ctx, http.MethodGet, path, g.token, nil, dst)
 }
 
 func (p *grimmoryPage) data(err error) (Data, error) {

@@ -96,7 +96,7 @@ func TestFollowedCacheRefresh(t *testing.T) {
 	}
 	attempts := make(map[int]time.Time)
 	source.err = errors.New("synthetic failure")
-	if err := h.series.refresh(t.Context(), now, attempts); err != nil {
+	if err := h.series.refresh(t.Context(), func() time.Time { return now }, attempts); err != nil {
 		t.Fatal(err)
 	}
 	got, err := db.getSeries(t.Context(), entry.ID)
@@ -106,7 +106,7 @@ func TestFollowedCacheRefresh(t *testing.T) {
 	source.err = nil
 	source.result.Name = "The Oz Books"
 	for _, elapsed := range []time.Duration{time.Minute, time.Hour, 2 * time.Hour} {
-		if err := h.series.refresh(t.Context(), now.Add(elapsed), attempts); err != nil {
+		if err := h.series.refresh(t.Context(), func() time.Time { return now.Add(elapsed) }, attempts); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -226,7 +226,7 @@ func TestSeriesPreviewExpiry(t *testing.T) {
 	if err := db.setFollowed(t.Context(), 18, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.series.refresh(t.Context(), now, make(map[int]time.Time)); err != nil {
+	if err := h.series.refresh(t.Context(), func() time.Time { return now }, make(map[int]time.Time)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.getSeries(t.Context(), 17); !errors.Is(err, sql.ErrNoRows) {
