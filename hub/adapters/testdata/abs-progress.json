@@ -1,0 +1,10 @@
+{
+  "id": "alpha",
+  "mediaProgress": [
+    {"libraryItemId": "treasure-audio", "mediaItemType": "book", "displayTitle": "Treasure Island", "progress": 0.27, "lastUpdate": 1722679200000},
+    {"libraryItemId": "sherlock-ebook", "mediaItemType": "book", "displayTitle": "The Adventures of Sherlock Holmes", "ebookProgress": 0.42, "lastUpdate": 1722765600000},
+    {"libraryItemId": "poems-audio", "mediaItemType": "book", "displayTitle": "Poems", "progress": 0.77, "isFinished": true, "lastUpdate": 1722679200000},
+    {"libraryItemId": "poems-ebook", "mediaItemType": "book", "displayTitle": "Poems", "ebookProgress": 0.77, "hideFromContinueListening": true, "lastUpdate": 1722679200000},
+    {"libraryItemId": "podcast", "episodeId": "episode", "mediaItemType": "podcastEpisode", "displayTitle": "Poems", "progress": 0.2, "lastUpdate": 1722679200000}
+  ]
+}

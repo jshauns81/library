@@ -22,8 +22,9 @@ type service struct {
 }
 
 type config struct {
-	Title    string    `json:"title"`
-	Services []service `json:"services"`
+	Title            string                       `json:"title"`
+	Services         []service                    `json:"services"`
+	IdentityMappings map[string]map[string]string `json:"identity_mappings,omitempty"`
 }
 
 func loadConfig(path string) (config, error) {

@@ -1,0 +1,8 @@
+{
+  "users": [
+    {"id": "alpha", "username": "test-alpha", "email": "alpha@example.org", "isActive": true, "token": "fixture-ignored"},
+    {"id": "bravo", "username": "test-bravo", "isActive": true},
+    {"id": "inactive", "username": "test-inactive", "isActive": false},
+    {"id": "locked", "username": "test-locked", "isActive": true, "isLocked": true}
+  ]
+}

@@ -1,11 +1,16 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/jshauns81/library/hub/app"
@@ -26,17 +31,78 @@ func main() {
 		return
 	}
 
-	handler := app.New(env("HUB_CONFIG", "/config/services.json"), os.Getenv("HUB_TITLE"), env("HUB_ADMIN_GROUP", "authentik Admins"))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := serve(ctx, port); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func serve(ctx context.Context, port string) error {
+	libraryInterval, err := durationEnv("HUB_LIBRARY_INTERVAL", app.DefaultLibraryInterval)
+	if err != nil {
+		return err
+	}
+	downloadInterval, err := durationEnv("HUB_DOWNLOAD_INTERVAL", app.DefaultDownloadInterval)
+	if err != nil {
+		return err
+	}
+	timeout, err := durationEnv("HUB_ADAPTER_TIMEOUT", app.DefaultAdapterTimeout)
+	if err != nil {
+		return err
+	}
+	handler, err := app.Open(ctx, app.Options{
+		ConfigPath: env("HUB_CONFIG", "/config/services.json"),
+		Title:      os.Getenv("HUB_TITLE"),
+		AdminGroup: env("HUB_ADMIN_GROUP", "authentik Admins"),
+		DBPath:     env("HUB_DB", "/data/hub.db"),
+		Upstreams: app.Upstreams{
+			ABSURL: os.Getenv("ABS_URL"), ABSToken: os.Getenv("ABS_TOKEN"),
+			GrimmoryURL: os.Getenv("GRIMMORY_URL"), GrimmoryUsername: os.Getenv("GRIMMORY_USERNAME"),
+			GrimmoryPassword: os.Getenv("GRIMMORY_PASSWORD"),
+			LazyLibrarianURL: os.Getenv("LAZYLIBRARIAN_URL"), LazyAPIKey: os.Getenv("LAZYLIBRARIAN_API_KEY"),
+			BookBridgeURL:   os.Getenv("BOOKBRIDGE_URL"),
+			LibraryInterval: libraryInterval, DownloadInterval: downloadInterval, Timeout: timeout,
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("open hub database: %w", err)
+	}
+	defer handler.Close()
 	srv := &http.Server{
 		Addr:              net.JoinHostPort("0.0.0.0", port),
 		Handler:           accessLog(handler),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
-		// /api/status may wait for a full probe round (4 s per batch of 8).
-		WriteTimeout: 60 * time.Second,
-		IdleTimeout:  60 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
-	log.Fatal(srv.ListenAndServe())
+	stopped := make(chan error, 1)
+	go func() { stopped <- srv.ListenAndServe() }()
+	select {
+	case err := <-stopped:
+		return err
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutdown); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+		return nil
+	}
+}
+
+func durationEnv(name string, fallback time.Duration) (time.Duration, error) {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return fallback, nil
+	}
+	d, err := time.ParseDuration(raw)
+	const maxInterval = 365 * 24 * time.Hour
+	if err != nil || d <= 0 || d > maxInterval {
+		return 0, fmt.Errorf("%s must be a positive Go duration up to 365 days", name)
+	}
+	return d, nil
 }
 
 func validPort(port string) bool {
@@ -48,7 +114,7 @@ func validPort(port string) bool {
 func accessLog(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/healthz" {
-			log.Printf("%s %s %s", r.RemoteAddr, r.Method, r.URL.RequestURI())
+			log.Printf("%s %s %s", r.RemoteAddr, r.Method, r.URL.EscapedPath())
 		}
 		next.ServeHTTP(w, r)
 	})

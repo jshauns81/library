@@ -1,0 +1,197 @@
+package adapters
+
+import (
+	"context"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Audiobookshelf struct {
+	client
+	token string
+}
+
+func NewAudiobookshelf(base, token string, timeout time.Duration) (*Audiobookshelf, error) {
+	c, err := newClient(base, timeout)
+	return &Audiobookshelf{client: c, token: token}, err
+}
+
+type absItem struct {
+	ID      string `json:"id"`
+	AddedAt int64  `json:"addedAt"`
+	Media   struct {
+		NumTracks   int    `json:"numTracks"`
+		EbookFormat string `json:"ebookFormat"`
+		Metadata    struct {
+			Title      string `json:"title"`
+			AuthorName string `json:"authorName"`
+		} `json:"metadata"`
+	} `json:"media"`
+}
+
+func (a *Audiobookshelf) Fetch(ctx context.Context) (Data, error) {
+	if a.token == "" {
+		return Data{}, Failure{Code: "missing_credentials"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, a.timeout)
+	defer cancel()
+
+	recent, counts, err := a.libraryItems(ctx)
+	if err != nil {
+		return Data{}, err
+	}
+	readers, err := a.readers(ctx)
+	if err != nil {
+		return Data{}, err
+	}
+	return Data{Counts: counts, Recent: recent, Readers: readers}, nil
+}
+
+func (a *Audiobookshelf) libraryItems(ctx context.Context) ([]Item, []Count, error) {
+	var catalog struct {
+		Libraries []struct {
+			ID        string `json:"id"`
+			MediaType string `json:"mediaType"`
+		} `json:"libraries"`
+	}
+	if err := a.json(ctx, http.MethodGet, "/api/libraries", a.token, nil, &catalog); err != nil {
+		return nil, nil, err
+	}
+	if catalog.Libraries == nil {
+		return nil, nil, invalidResponse()
+	}
+	var recent []Item
+	bookCount, podcastCount := 0, 0
+	var hasPodcasts bool
+	for _, library := range catalog.Libraries {
+		if !validABSID(library.ID) {
+			return nil, nil, invalidResponse()
+		}
+		var items struct {
+			Total   *int      `json:"total"`
+			Results []absItem `json:"results"`
+		}
+		query := "?limit=" + strconv.Itoa(recentLimit) + "&sort=addedAt&desc=1&minified=1"
+		if library.MediaType != "book" {
+			query = "?limit=1&minified=1"
+		}
+		if err := a.json(ctx, http.MethodGet, "/api/libraries/"+library.ID+"/items"+query, a.token, nil, &items); err != nil {
+			return nil, nil, err
+		}
+		if items.Total == nil || *items.Total < 0 || items.Results == nil {
+			return nil, nil, invalidResponse()
+		}
+		switch library.MediaType {
+		case "podcast":
+			hasPodcasts = true
+			podcastCount += *items.Total
+		case "book":
+			bookCount += *items.Total
+			for _, entry := range items.Results {
+				if !validABSID(entry.ID) || entry.Media.Metadata.Title == "" {
+					continue
+				}
+				kind := "Audiobook"
+				if entry.Media.NumTracks == 0 && entry.Media.EbookFormat != "" {
+					kind = "Ebook"
+				}
+				recent = append(recent, Item{
+					ID: entry.ID, Title: entry.Media.Metadata.Title, Author: entry.Media.Metadata.AuthorName,
+					Kind: kind, Time: time.UnixMilli(entry.AddedAt).UTC(),
+				})
+			}
+		}
+	}
+	sortItems(recent)
+	recent = recent[:min(len(recent), recentLimit)]
+	counts := []Count{{Label: "Books", Value: bookCount}}
+	if hasPodcasts {
+		counts = append(counts, Count{Label: "Podcasts", Value: podcastCount})
+	}
+	return recent, counts, nil
+}
+
+type absProgress struct {
+	LibraryItemID string  `json:"libraryItemId"`
+	EpisodeID     string  `json:"episodeId"`
+	MediaItemType string  `json:"mediaItemType"`
+	DisplayTitle  string  `json:"displayTitle"`
+	Progress      float64 `json:"progress"`
+	EbookProgress float64 `json:"ebookProgress"`
+	Finished      bool    `json:"isFinished"`
+	Hidden        bool    `json:"hideFromContinueListening"`
+	LastUpdate    int64   `json:"lastUpdate"`
+}
+
+func (a *Audiobookshelf) readers(ctx context.Context) ([]Reader, error) {
+	var accounts struct {
+		Users []struct {
+			ID       string `json:"id"`
+			Username string `json:"username"`
+			Email    string `json:"email"`
+			Active   bool   `json:"isActive"`
+			Locked   bool   `json:"isLocked"`
+		} `json:"users"`
+	}
+	if err := a.json(ctx, http.MethodGet, "/api/users", a.token, nil, &accounts); err != nil {
+		return nil, err
+	}
+	if accounts.Users == nil {
+		return nil, invalidResponse()
+	}
+	readers := make([]Reader, 0, len(accounts.Users))
+	for _, user := range accounts.Users {
+		if !user.Active || user.Locked {
+			continue
+		}
+		if !validABSID(user.ID) || user.Username == "" {
+			return nil, invalidResponse()
+		}
+		var detail struct {
+			MediaProgress []absProgress `json:"mediaProgress"`
+		}
+		if err := a.json(ctx, http.MethodGet, "/api/users/"+user.ID, a.token, nil, &detail); err != nil {
+			// The account may have been removed between the two requests.
+			if statusIs(err, http.StatusNotFound) {
+				continue
+			}
+			return nil, err
+		}
+		if detail.MediaProgress == nil {
+			return nil, invalidResponse()
+		}
+		reader := Reader{Username: user.Username, Email: user.Email}
+		for _, progress := range detail.MediaProgress {
+			if progress.Finished || progress.Hidden || progress.EpisodeID != "" ||
+				progress.MediaItemType != "book" || !validABSID(progress.LibraryItemID) || progress.DisplayTitle == "" {
+				continue
+			}
+			appendProgress := func(kind string, fraction float64) {
+				if fraction > 0 && fraction < 1 {
+					reader.Items = append(reader.Items, Item{
+						ID: progress.LibraryItemID, Title: progress.DisplayTitle, Kind: kind,
+						Time: time.UnixMilli(progress.LastUpdate).UTC(), Progress: &fraction,
+					})
+				}
+			}
+			appendProgress("Audiobook", progress.Progress)
+			appendProgress("Ebook", progress.EbookProgress)
+		}
+		sortItems(reader.Items)
+		readers = append(readers, reader)
+	}
+	return readers, nil
+}
+
+func validABSID(id string) bool {
+	return id != "" && !strings.ContainsFunc(id, func(c rune) bool {
+		return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_')
+	})
+}
+
+func sortItems(items []Item) {
+	slices.SortStableFunc(items, func(a, b Item) int { return b.Time.Compare(a.Time) })
+}

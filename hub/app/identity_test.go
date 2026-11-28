@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+
+	"github.com/jshauns81/library/hub/adapters"
 )
 
 func TestReadVisitor(t *testing.T) {
@@ -48,5 +50,40 @@ func TestVisibleServices(t *testing.T) {
 	}
 	if got := visibleServices(services, visitor{Admin: true}); !slices.Equal(got, services) {
 		t.Errorf("admin sees %v, want both services", got)
+	}
+}
+
+func TestMatchReader(t *testing.T) {
+	readers := []adapters.Reader{
+		{Username: "test-alpha", Email: "alpha@example.org"},
+		{Username: "test-bravo", Email: "bravo@example.org"},
+		{Username: "test-shared-one", Email: "shared@example.org"},
+		{Username: "test-shared-two", Email: "shared@example.org"},
+	}
+	cases := []struct {
+		name    string
+		who     visitor
+		aliases map[string]string
+		want    string
+	}{
+		{name: "username before email", who: visitor{Username: "TEST-ALPHA", Email: "bravo@example.org"}, want: "test-alpha"},
+		{name: "email fallback", who: visitor{Username: "unmatched", Email: "BRAVO@example.org"}, want: "test-bravo"},
+		{name: "configured alias", who: visitor{Username: "auth-alpha"}, aliases: map[string]string{"auth-alpha": "test-alpha"}, want: "test-alpha"},
+		{name: "case colliding aliases", who: visitor{Username: "auth-alpha"}, aliases: map[string]string{"auth-alpha": "test-alpha", "AUTH-ALPHA": "test-bravo"}},
+		{name: "ambiguous email", who: visitor{Email: "shared@example.org"}},
+		{name: "no match", who: visitor{Username: "unmatched"}},
+		{name: "empty headers"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			user := matchReader(readers, tc.who, tc.aliases)
+			got := ""
+			if user != nil {
+				got = user.Username
+			}
+			if got != tc.want {
+				t.Errorf("matched %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

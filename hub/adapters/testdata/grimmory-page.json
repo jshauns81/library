@@ -1,0 +1,17 @@
+{
+  "content": [
+    {
+      "id": 12,
+      "metadata": {"title": "The Time Machine", "authors": ["Example Fiction Author"]},
+      "addedOn": "2024-08-01T12:00:00Z",
+      "epubProgress": {"percentage": 50}
+    },
+    {
+      "id": 11,
+      "title": "The Secret Garden",
+      "addedOn": "2024-07-01T12:00:00Z"
+    }
+  ],
+  "page": {"number": 0, "size": 6, "totalElements": 12, "totalPages": 2},
+  "links": []
+}

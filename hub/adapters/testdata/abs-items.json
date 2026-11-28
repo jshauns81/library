@@ -1,0 +1,14 @@
+{
+  "total": 12,
+  "results": [
+    {
+      "id": "sherlock-ebook",
+      "addedAt": 1719835200000,
+      "media": {
+        "numTracks": 0,
+        "ebookFormat": "epub",
+        "metadata": {"title": "The Adventures of Sherlock Holmes", "authorName": "Example Mystery Author"}
+      }
+    }
+  ]
+}

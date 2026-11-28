@@ -1,0 +1,13 @@
+{
+  "total": 8,
+  "results": [
+    {
+      "id": "treasure-audio",
+      "addedAt": 1722513600000,
+      "media": {
+        "numTracks": 34,
+        "metadata": {"title": "Treasure Island", "authorName": "Example Adventure Author"}
+      }
+    }
+  ]
+}
