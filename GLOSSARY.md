@@ -126,6 +126,9 @@ A Journey whose latest download attempt failed or was rejected by LazyLibrarian.
 The staging folder Grimmory imports ebooks from.
 _Avoid_: Inbox (for ebooks), import folder
 
+**Bookdrop queue**:
+All files waiting for review in Grimmory's Bookdrop, including files without a Journey.
+
 **Audiobook inbox**:
 The staging area new audiobooks pass through before Audiobookshelf.
 _Avoid_: Bookdrop (for audiobooks)
@@ -141,7 +144,7 @@ The home section showing, for each Followed series, the first Book the Reader ha
 _Avoid_: Up next, queue
 
 **Needs attention**:
-The Admin section listing Journeys, Matches and Services that need a person to look at them.
+The Admin section listing Journeys, Matches, the Bookdrop queue and Services that need a person to look at them.
 _Avoid_: Errors, alerts, problems
 
 **Stale**:

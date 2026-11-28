@@ -83,7 +83,7 @@ Run `docker logs library-hub 2>&1 | grep 'library-hub started'` and compare the
 version with the footer. With all sources configured, the line looks like this.
 
 ```text
-library-hub started version="0.10.0" port=8080 db_path="/data/hub.db" sources="abs, grimmory, lazylibrarian, bridge, Bookdrop, Syncthing, Hardcover, BookBridge progress" trusted_proxies=restricted
+library-hub started version="0.11.0" port=8080 db_path="/data/hub.db" sources="abs, grimmory, lazylibrarian, bridge, Bookdrop, Syncthing, Hardcover, BookBridge progress" trusted_proxies=restricted
 ```
 
 The source list shows which jobs were enabled. Check **Needs attention** to see
@@ -116,19 +116,24 @@ every peer.
 
 ### Grimmory Bookdrop
 
-1. Set `GRIMMORY_BOOKDROP=true`, configure both Grimmory and LazyLibrarian in
-   the hub environment, and grant **Access Bookdrop** to the local Grimmory
+1. Set `GRIMMORY_BOOKDROP=true`, configure Grimmory in the hub environment,
+   and grant **Access Bookdrop** to the local Grimmory
    account the hub uses. Confirm that account can open Grimmory's Bookdrop review
    page and that the startup source list includes `Bookdrop`.
-2. With a known pending ebook that matches an active LazyLibrarian Journey,
-   refresh Book Hoard after a download polling interval. As an Admin, check
+2. After a download polling interval, open Home as an Admin and compare the
+   Grimmory tile's pending count with Grimmory's Bookdrop queue. If the oldest
+   pending file is older than `HUB_BOOKDROP_LIMIT`, check for one queue item
+   in **Needs attention** with a link to Grimmory's review page.
+3. With LazyLibrarian configured and a pending ebook that matches an active
+   Journey, refresh Book Hoard after a download polling interval. As an Admin, check
    **On the way** or the Book's Journey timeline for **Bookdrop**. A pending
    Journey past `HUB_BOOKDROP_LIMIT` appears in **Needs attention** with a link
    to Grimmory's review page.
-3. If a **Bookdrop** refresh hint appears, check the Grimmory account and its
+4. If a **Bookdrop** refresh hint appears, check the Grimmory account and its
    permission for HTTP 401 or 403, and make sure the hub can reach Grimmory's
-   `GET /api/v1/bookdrop/files` endpoint. Unmatched pending files can still be
-   reviewed in Grimmory.
+   `GET /api/v1/bookdrop/files` endpoint. The count comes from
+   `GET /api/v1/bookdrop/notification` when available and falls back to the
+   pending files returned by the list.
 
 ### Syncthing
 

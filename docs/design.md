@@ -48,8 +48,10 @@ reconciles the whole library; Grimmory and Audiobookshelf stay the places to bro
    Bookdrop by default),
    failed or rejected LazyLibrarian attempts for Wanted Formats, possible copies with conflicting or ambiguous
    identity evidence for Books in Followed series, and Stale or Unavailable Services.
+   One Bookdrop queue item links to Grimmory when the oldest pending file exceeds the Bookdrop wait limit.
+   The count covers the entire queue, including files without a Journey.
    Service and observer refresh failures include recovery hints. Existing notifications continue through ntfy.
-5. **Services**: the existing tiles with health and count badges.
+5. **Services**: tiles with health and count badges. The Grimmory tile shows the Bookdrop queue count to Admins.
 
 **Series and Book pages.** Readers see Reading order, Owned Formats, links to Services that hold the Book and their
 own read state. Admins also see acquisition states and Journey history. The same Hardcover Book ID is used from
@@ -107,10 +109,10 @@ before they reach Audiobookshelf.
 - **0.9.x** added the trusted-proxy allowlist, startup and refresh diagnostics, container hardening, and consistent
   UTC storage and polling clocks.
 - **0.10.0** consolidated Match rules and separated polling and SQLite storage into their own packages.
+- **0.11.0** added the Bookdrop queue count and review link for Admins and improved contrast on generated covers.
 
 ## What's next
 
-- Add a Bookdrop queue summary in Needs attention so Admins can see pending review files without a matched Journey.
 - Observe Audiobook inbox via a status file written by the inbox process. Use it to show the stage and add a Needs
   attention hint when the process reports a failure.
 - Where the receiving Syncthing instance is configured, verify Syncing observations with the

@@ -22,6 +22,13 @@ type journeyLimits struct {
 	wanted, downloading, bookdrop time.Duration
 }
 
+func (l journeyLimits) bookdropLimit() time.Duration {
+	if l.bookdrop > 0 {
+		return l.bookdrop
+	}
+	return DefaultBookdropLimit
+}
+
 func (l journeyLimits) stuck(j store.Journey, now time.Time) bool {
 	var limit time.Duration
 	switch j.Stage {
@@ -37,10 +44,7 @@ func (l journeyLimits) stuck(j store.Journey, now time.Time) bool {
 		}
 	case store.StageBookdrop:
 		if j.Format == "ebook" {
-			limit = l.bookdrop
-			if limit <= 0 {
-				limit = DefaultBookdropLimit
-			}
+			limit = l.bookdropLimit()
 		}
 	}
 	return !j.Hidden && limit > 0 && now.Sub(j.Since) > limit
@@ -154,7 +158,7 @@ func failureHint(id, name string, failure adapters.Failure) string {
 	case "invalid_bridge_remote_auth_header":
 		return "Check BOOKBRIDGE_REMOTE_AUTH_HEADER."
 	case "bookdrop_configuration":
-		return "Set GRIMMORY_URL and LAZYLIBRARIAN_URL to observe Bookdrop."
+		return "Set GRIMMORY_URL to observe Bookdrop."
 	case "missing_credentials_or_folders":
 		return "Check SYNCTHING_API_KEY and SYNCTHING_FOLDERS."
 	case "missing_credentials":
@@ -214,8 +218,22 @@ func (h *Server) journeyOverview(ctx context.Context, services []dashboardTile) 
 			Problem: "HUB_TRUSTED_PROXIES is unset. Book Hoard accepts sign-in headers from any peer. Set it to the sign-in proxy’s address."})
 	}
 	tiles := make(map[string]service, len(services))
+	now := h.pageNow()
 	for _, tile := range services {
 		tiles[tile.ID] = tile.service
+		queue := tile.bookdropQueue
+		if queue.Count > 0 && !queue.OldestAt.IsZero() && now.Sub(queue.OldestAt) > h.journeyLimits.bookdropLimit() {
+			books := "books"
+			if queue.Count == 1 {
+				books = "book"
+			}
+			fix := serviceFix(tile.service, "/bookdrop")
+			fix.Name = "Review in Grimmory"
+			attention = append(attention, attentionItem{
+				Title:    fmt.Sprintf("%d %s waiting in Bookdrop", queue.Count, books),
+				Category: "Bookdrop queue", Class: "waiting", Fix: fix,
+			})
+		}
 		switch tile.State {
 		case "Unavailable", "Stale", "Unreachable":
 			item := attentionItem{Title: tile.Name, Category: tile.State, Class: "stale", Fix: serviceFix(tile.service, "")}
@@ -240,7 +258,6 @@ func (h *Server) journeyOverview(ctx context.Context, services []dashboardTile) 
 	if err != nil {
 		return cards, attention, err
 	}
-	now := h.pageNow()
 	for _, j := range journeys {
 		if j.Hidden || j.Stage == store.StageLibrary {
 			continue

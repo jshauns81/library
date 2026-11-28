@@ -194,7 +194,7 @@ main > section + section { margin-top: 26px; }
 }
 .cover::after {
   content: ""; position: absolute; inset: auto 0 15px; height: 2px;
-  background: #e8af448c; pointer-events: none;
+  background: #ae782e66; pointer-events: none;
 }
 .book:nth-child(4n+2) .cover, .timeline-item:nth-child(4n+2) .cover,
 .next-card:nth-child(4n+2) .cover, .cover.oxblood { background: linear-gradient(155deg, #79313f, #411a24); }

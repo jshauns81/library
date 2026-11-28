@@ -39,6 +39,8 @@ func TestOpenAndCloseWithAllObservers(t *testing.T) {
 		case "/api/v1/bookdrop/files":
 			started <- poll.BookdropObserver
 			fmt.Fprint(w, `{"page":{"totalPages":0},"content":[]}`)
+		case "/api/v1/bookdrop/notification":
+			fmt.Fprint(w, `{"pendingCount":0,"totalCount":0,"lastUpdatedAt":"2026-01-04T12:00:00Z"}`)
 		case "/api":
 			fmt.Fprint(w, "[]")
 		case "/healthcheck":

@@ -1,14 +1,15 @@
 # Book Hoard hub
 
 The hub serves Book Hoard as a single Go binary with SQLite and embedded pages.
-The Compose stack uses hub **0.10.0**. Local development requires Go 1.26 or newer.
+The Compose stack uses hub **0.11.0**. Local development requires Go 1.26 or newer.
 
 The hub trusts `X-authentik-username`, `X-authentik-email`, `X-authentik-name` and
 pipe-separated `X-authentik-groups` from the Authentik proxy. Keep it on the private
 SSO network without a published host port. Tiles marked `"admin": true` are visible to
 the configured admin group. On the way, Journey timelines and Needs attention
 require a signed-in Admin.
-LazyLibrarian counts and BookBridge adapter details always require that group.
+LazyLibrarian counts, the Bookdrop queue count and BookBridge adapter details
+require that group.
 
 Copy [app/services.example.json](app/services.example.json) for your own tiles. The
 embedded example is used when the configured file is absent. The `abs`,
@@ -47,8 +48,9 @@ never follows API redirects.
 - Grimmory 3.5 uses `POST /api/v1/auth/login` and
   `GET /api/v1/books/page?sort=-addedOn&size=6`. The book API returns progress for
   the credential's own account. The hub uses book totals, recently added Books,
-  and catalogue metadata for Matches. The optional `GET /api/v1/bookdrop/files`
-  feed supplies pending Bookdrop files. Give the Service account access to the libraries whose Books
+  and catalogue metadata for Matches. The optional `GET /api/v1/bookdrop/notification`
+  and `GET /api/v1/bookdrop/files` feeds supply the Bookdrop queue count and pending files.
+  Give the Service account access to the libraries whose Books
   should appear in the household view. A server in OIDC-only mode allows local
   password login for admin accounts only.
 - LazyLibrarian uses `GET /api?cmd=getAllBooks` filtered by `status` and
@@ -124,13 +126,16 @@ can no longer observe it in the acquisition services. A later library refresh
 can still record its arrival in Grimmory or Audiobookshelf.
 
 - **Bookdrop** uses Grimmory v3.5.1's
-  [pending files API](https://github.com/grimmory-tools/grimmory/blob/v3.5.1/backend/src/main/java/org/booklore/controller/BookdropFileController.java).
+  [notification and pending files APIs](https://github.com/grimmory-tools/grimmory/blob/v3.5.1/backend/src/main/java/org/booklore/controller/BookdropFileController.java).
   Grant the local Grimmory account **Access Bookdrop** and set `GRIMMORY_BOOKDROP=true`.
   The permission also lets that account manage Bookdrop in Grimmory. The hub
-  only reads pending files and uses Hardcover IDs, ISBNs, or normalized title and
-  author names to match them to Journeys. It uses Grimmory's creation time when available and keeps Journey
-  timestamps in order. Needs attention uses the age of a currently pending file
-  and links to the review page.
+  reads the pending count and file list. Admins see the count on the Grimmory
+  tile. Once the oldest pending file passes `HUB_BOOKDROP_LIMIT` (1 hour by
+  default), one Bookdrop queue item in Needs attention links to Grimmory's
+  review page. The count includes files without a Journey. If the notification
+  endpoint is unavailable, the hub counts the files in the pending list.
+  With LazyLibrarian configured, the hub also matches pending files to Journeys
+  using Hardcover IDs, ISBNs, or normalized title and author names.
 - **Syncing** uses [folder status](https://docs.syncthing.net/rest/db-status-get.html) and
   the [active downloads list](https://docs.syncthing.net/rest/db-need-get.html) on the
   receiving device. The hub requires a unique Book matching the first two
@@ -206,10 +211,10 @@ from any peer in that mode and warns at startup and in the Admin’s Needs
 attention. Set the address or CIDR of the sign-in proxy for deployed instances.
 
 ```sh
-docker build --build-arg VERSION=0.10.0 -t library-hub:0.10.0 hub/
+docker build --build-arg VERSION=0.11.0 -t library-hub:0.11.0 hub/
 docker run -d --rm --name library-hub-smoke --read-only --cap-drop=ALL \
   --security-opt=no-new-privileges:true --tmpfs /tmp:rw,noexec,nosuid,nodev \
-  -v /data -p 127.0.0.1:8080:8080 library-hub:0.10.0
+  -v /data -p 127.0.0.1:8080:8080 library-hub:0.11.0
 curl -fsS -H 'X-authentik-username: test-reader' http://localhost:8080/
 curl -fsS -H 'X-authentik-username: test-admin' \
   -H 'X-authentik-groups: readers|authentik Admins' http://localhost:8080/api/services

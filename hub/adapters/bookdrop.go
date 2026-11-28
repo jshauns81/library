@@ -23,6 +23,24 @@ type bookdropMetadata struct {
 	HardcoverBookID string   `json:"hardcoverBookId"`
 }
 
+func (g *Grimmory) BookdropPendingCount(ctx context.Context) (int, error) {
+	if g.username == "" || g.password == "" {
+		return 0, Failure{Code: "missing_credentials"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, g.timeout)
+	defer cancel()
+	var notification struct {
+		PendingCount *int `json:"pendingCount"`
+	}
+	if err := g.get(ctx, "/api/v1/bookdrop/notification", &notification); err != nil {
+		return 0, err
+	}
+	if notification.PendingCount == nil || *notification.PendingCount < 0 {
+		return 0, invalidResponse()
+	}
+	return *notification.PendingCount, nil
+}
+
 func (g *Grimmory) PendingBookdrop(ctx context.Context) ([]BookdropFile, error) {
 	if g.username == "" || g.password == "" {
 		return nil, Failure{Code: "missing_credentials"}

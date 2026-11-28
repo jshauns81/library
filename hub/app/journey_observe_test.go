@@ -2,10 +2,12 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +16,119 @@ import (
 	"github.com/jshauns81/library/hub/poll"
 	"github.com/jshauns81/library/hub/store"
 )
+
+func TestBookdropQueue(t *testing.T) {
+	h, db := setupSeries(t)
+	h.configPath = writeConfig(t, config{Services: []service{{
+		ID: grimmoryID, Name: "Grimmory", URL: "https://read.example.org/",
+	}}})
+	clock := &fakeClock{now: journeyTestTime}
+	h.poller = poll.New(clock)
+	const limit = 30 * time.Minute
+	h.journeyLimits.bookdrop = limit
+	var empty, notificationUnavailable atomic.Bool
+	var notificationRequests atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/auth/login":
+			fmt.Fprint(w, `{"accessToken":"fixture-token"}`)
+		case "/api/v1/bookdrop/files":
+			if empty.Load() {
+				fmt.Fprint(w, `{"content":[],"page":{"totalPages":0,"totalElements":0}}`)
+			} else if r.URL.Query().Get("page") == "0" {
+				fmt.Fprintf(w, `{"content":[{"status":"PENDING_REVIEW","fileName":"recent.epub","createdAt":%q},
+					{"status":"PENDING_REVIEW","fileName":"undated.epub"}],"page":{"totalPages":2,"totalElements":3}}`,
+					journeyTestTime.Add(limit-5*time.Minute).Format(time.RFC3339))
+			} else {
+				fmt.Fprintf(w, `{"content":[{"status":"PENDING_REVIEW","fileName":"oldest.epub","createdAt":%q}],
+					"page":{"totalPages":2,"totalElements":3}}`, journeyTestTime.Format(time.RFC3339))
+			}
+		case "/api/v1/bookdrop/notification":
+			notificationRequests.Add(1)
+			if notificationUnavailable.Load() {
+				http.NotFound(w, r)
+				return
+			}
+			count := 3
+			if empty.Load() {
+				count = 0
+			}
+			fmt.Fprintf(w, `{"pendingCount":%d,"totalCount":7,"lastUpdatedAt":%q}`, count, journeyTestTime.Add(limit).Format(time.RFC3339))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	clients := Upstreams{GrimmoryURL: upstream.URL, GrimmoryUsername: "fixture-reader",
+		GrimmoryPassword: "fixture-password", GrimmoryBookdrop: true}.connect()
+	var err error
+	h.series, err = newSeriesHub(t.Context(), db, clients, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refresh := func() {
+		t.Helper()
+		if err := h.series.refreshBookdrop(t.Context(), clock); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(path, username, group string) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "https://hub.example.org"+path, nil)
+		req.Header.Set("X-authentik-username", username)
+		req.Header.Set("X-authentik-groups", group)
+		out := httptest.NewRecorder()
+		h.ServeHTTP(out, req)
+		if out.Code != http.StatusOK {
+			t.Fatalf("page %s returned %d", path, out.Code)
+		}
+		return out.Body.String()
+	}
+	const title = "3 books waiting in Bookdrop"
+	const count = "Pending in Bookdrop 3"
+	refresh()
+	if notificationRequests.Load() != 1 {
+		t.Fatal("the Bookdrop observer should request the notification count")
+	}
+	clock.now = journeyTestTime.Add(limit)
+	home := get("/", "fixture-reader", "test-admins")
+	if strings.Contains(home, title) || !strings.Contains(home, count) {
+		t.Fatal("at the wait limit, the tile should show the count without an attention item")
+	}
+	clock.now = clock.now.Add(time.Second)
+	home = get("/", "fixture-reader", "test-admins")
+	if strings.Count(home, title) != 1 || !strings.Contains(home, count) ||
+		!strings.Contains(home, `href="https://read.example.org/bookdrop">Review in Grimmory`) {
+		t.Fatal("admin home should show one overdue queue item, its review link, and the tile count")
+	}
+	if services := get("/api/services", "fixture-reader", "test-admins"); !strings.Contains(services, `"label":"Pending in Bookdrop","value":3`) {
+		t.Fatal("admin services API should show the count")
+	}
+	for _, path := range []string{"/", "/api/services"} {
+		for _, who := range []reader{{Username: "fixture-reader"}, {Admin: true}} {
+			group := ""
+			if who.Admin {
+				group = "test-admins"
+			}
+			body := get(path, who.Username, group)
+			if strings.Contains(body, title) || strings.Contains(body, "Pending in Bookdrop") {
+				t.Errorf("Bookdrop queue visible to a viewer without signed-in Admin access at %s", path)
+			}
+		}
+	}
+	notificationUnavailable.Store(true)
+	refresh()
+	if home := get("/", "fixture-reader", "test-admins"); !strings.Contains(home, title) || !strings.Contains(home, count) {
+		t.Fatal("pending file pages should supply the count when the notification endpoint is unavailable")
+	}
+	empty.Store(true)
+	notificationUnavailable.Store(false)
+	refresh()
+	if home := get("/", "fixture-reader", "test-admins"); strings.Contains(home, "waiting in Bookdrop") ||
+		!strings.Contains(home, "Pending in Bookdrop 0") {
+		t.Fatal("clearing the queue should remove the item and reset the tile count")
+	}
+}
 
 func TestJourneyObserversAndBookdropAttention(t *testing.T) {
 	h, db := setupSeries(t)

@@ -2,6 +2,7 @@ package app
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,6 +52,7 @@ type dashboardTile struct {
 	Badge   string           `json:"badge"`
 	State   string           `json:"state,omitempty"`
 	freshness
+	bookdropQueue poll.BookdropQueue
 }
 
 func (h *Server) continueSections(cfg config, who reader, services []service) []continueSection {
@@ -145,6 +147,12 @@ func (h *Server) dashboardTiles(who reader, services []service) []dashboardTile 
 				entry.Badge, entry.State = "up", "Up to date"
 			case entry.UpdatedAt == nil && entry.Badge != "down":
 				entry.Badge, entry.State = "neutral", "Waiting for data"
+			}
+		}
+		if tile.ID == grimmoryID && who.Admin && strings.TrimSpace(who.Username) != "" && h.series != nil {
+			if queue, ok := h.series.observations.BookdropQueue(); ok {
+				entry.bookdropQueue = queue
+				entry.Counts = append(slices.Clone(entry.Counts), adapters.Count{Label: "Pending in Bookdrop", Value: queue.Count})
 			}
 		}
 		tiles = append(tiles, entry)

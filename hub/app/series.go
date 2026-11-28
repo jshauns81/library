@@ -92,12 +92,13 @@ func newSeriesHub(ctx context.Context, db *store.Store, clients upstreamClients,
 	h.journeySource = keys[lazyLibrarianID]
 	if u.GrimmoryBookdrop {
 		switch {
-		case u.GrimmoryURL == "" || h.journeySource == "":
+		case u.GrimmoryURL == "":
 			h.observerHealth.Record(poll.BookdropObserver, adapters.Failure{Code: "bookdrop_configuration"})
 		case clients.grimmory == nil:
 			h.observerHealth.Record(poll.BookdropObserver, adapters.Failure{Code: "invalid_base_url"})
 		default:
 			h.observations.Bookdrop = clients.grimmory.PendingBookdrop
+			h.observations.BookdropCount = clients.grimmory.BookdropPendingCount
 		}
 	}
 	if u.SyncthingURL != "" {

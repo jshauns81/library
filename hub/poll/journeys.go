@@ -52,16 +52,32 @@ type ObservationStore interface {
 		func([]store.Journey) map[string]time.Time) (map[string]time.Time, error)
 }
 
+type BookdropQueue struct {
+	Count    int
+	OldestAt time.Time
+}
+
 type JourneyObservers struct {
-	Bookdrop  func(context.Context) ([]adapters.BookdropFile, error)
-	Syncthing func(context.Context) ([]adapters.FolderTransfer, error)
+	Bookdrop      func(context.Context) ([]adapters.BookdropFile, error)
+	BookdropCount func(context.Context) (int, error)
+	Syncthing     func(context.Context) ([]adapters.FolderTransfer, error)
 
 	mu                sync.RWMutex
+	bookdropQueue     *BookdropQueue
 	pending           map[string]time.Time
 	syncing           map[string]time.Time
 	folders           []string
 	bookdropFailures  int
 	syncthingFailures int
+}
+
+func (o *JourneyObservers) BookdropQueue() (BookdropQueue, bool) {
+	o.mu.RLock()
+	defer o.mu.RUnlock()
+	if o.bookdropQueue == nil {
+		return BookdropQueue{}, false
+	}
+	return *o.bookdropQueue, true
 }
 
 func (o *JourneyObservers) PendingSince(id string) (time.Time, bool) {
@@ -93,8 +109,23 @@ func (o *JourneyObservers) SyncingFolders() []string {
 
 func (o *JourneyObservers) RefreshBookdrop(ctx context.Context, clock Clock, db ObservationStore, source string) error {
 	files, err := o.Bookdrop(ctx)
-	var pending map[string]time.Time
+	var queue *BookdropQueue
 	if err == nil {
+		queue = &BookdropQueue{Count: len(files)}
+		for _, file := range files {
+			if !file.CreatedAt.IsZero() && (queue.OldestAt.IsZero() || file.CreatedAt.Before(queue.OldestAt)) {
+				queue.OldestAt = file.CreatedAt
+			}
+		}
+		if o.BookdropCount != nil {
+			// The complete pending list also supplies a count if the notification endpoint is unavailable.
+			if count, countErr := o.BookdropCount(ctx); countErr == nil {
+				queue.Count = count
+			}
+		}
+	}
+	var pending map[string]time.Time
+	if err == nil && source != "" {
 		pending, err = db.RecordJourneyObservations(ctx, source, store.StageBookdrop, NowUTC(clock), true, func(journeys []store.Journey) map[string]time.Time {
 			return matchBookdrop(journeys, files)
 		})
@@ -103,6 +134,7 @@ func (o *JourneyObservers) RefreshBookdrop(ctx context.Context, clock Clock, db 
 		return ctx.Err()
 	}
 	o.mu.Lock()
+	o.bookdropQueue = queue
 	if err == nil {
 		o.pending, o.bookdropFailures = pending, 0
 	} else {

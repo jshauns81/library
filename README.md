@@ -50,14 +50,14 @@ Defaults below are for the hub process. The supplied Compose stack sets `HUB_TRU
 | `HUB_DOWNLOAD_INTERVAL` | Optional | `30s` | Refresh interval for LazyLibrarian, BookBridge health, Bookdrop, and Syncthing. |
 | `HUB_WANTED_LIMIT` | Optional | `72h` | Time in Wanted before a Journey needs attention. |
 | `HUB_DOWNLOADING_LIMIT` | Optional | `24h` | Time in Downloading before a Journey needs attention. |
-| `HUB_BOOKDROP_LIMIT` | Optional | `1h` | Time pending in Bookdrop before a Journey needs attention. |
+| `HUB_BOOKDROP_LIMIT` | Optional | `1h` | Time pending in Bookdrop before the queue or a Journey needs attention. |
 | `HUB_ADAPTER_TIMEOUT` | Optional | `20s` | Request budget used by library and acquisition adapters. Health probes have their own timeout. |
 | `ABS_URL` | Required for Audiobookshelf | Empty | Audiobookshelf base URL reachable from the hub. |
 | `ABS_TOKEN` | Required for Audiobookshelf | Empty | Admin API token with access to the household libraries and Reader progress. |
 | `GRIMMORY_URL` | Required for Grimmory | Empty | Grimmory base URL reachable from the hub. |
 | `GRIMMORY_USERNAME` | Required for Grimmory | Empty | Local Service account with access to the household libraries. |
 | `GRIMMORY_PASSWORD` | Required for Grimmory | Empty | Password for the local Service account. |
-| `GRIMMORY_BOOKDROP` | Optional | `false` | Reads Grimmory's pending-file list. Requires Grimmory and LazyLibrarian plus **Access Bookdrop** for the Grimmory account. |
+| `GRIMMORY_BOOKDROP` | Optional | `false` | Reads the Bookdrop queue. Requires Grimmory and **Access Bookdrop** for the Grimmory account. Configure LazyLibrarian to match pending files to Journeys. |
 | `SYNCTHING_URL` | Required for Syncthing | Empty | Base URL of the receiving Syncthing instance. |
 | `SYNCTHING_API_KEY` | Required for Syncthing | Empty | REST API key for the receiving instance. |
 | `SYNCTHING_FOLDERS` | Required for Syncthing | Empty | Comma-separated folder IDs to observe. |
@@ -82,4 +82,4 @@ Defaults below are for the hub process. The supplied Compose stack sets `HUB_TRU
 - [Architecture](docs/architecture.md) and [operations](docs/operations.md)
 - [Hub development, API connections, and smoke test](hub/README.md)
 
-GitHub-hosted CI runs Go formatting, vet, staticcheck, race tests, both Compose config checks, a hub image build, and the leak scan. Annotated `vX.Y.Z` tags publish hub images to GHCR. The supplied Compose stack uses hub `0.10.0`.
+GitHub-hosted CI runs Go formatting, vet, staticcheck, race tests, both Compose config checks, a hub image build, and the leak scan. Annotated `vX.Y.Z` tags publish hub images to GHCR. The supplied Compose stack uses hub `0.11.0`.
