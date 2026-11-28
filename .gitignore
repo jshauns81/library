@@ -5,3 +5,6 @@
 hub/app/services.json
 *.bak*
 __pycache__/
+
+# Local tooling output (contains machine-local paths).
+graphify-out/
