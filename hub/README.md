@@ -107,6 +107,6 @@ docker stop library-hub-smoke
 ```
 
 Run `go test -race ./...` and `go vet ./...` from `hub/`. After merging a release,
-an annotated `vX.Y.Z` tag publishes `ghcr.io/<owner>/library-hub:X.Y.Z`. Deploy
-with the pinned tag in `stack/compose.yaml`. Roll back by restoring the previous
-image tag.
+an annotated `vX.Y.Z` tag publishes `ghcr.io/<owner>/library-hub:X.Y.Z` (and `X.Y`). Deploy
+by setting the pinned tag in `stack/compose.yaml` and redeploying the `books` stack. Roll back
+by restoring the previous image tag.
