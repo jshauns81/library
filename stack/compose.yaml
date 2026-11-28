@@ -4,7 +4,7 @@ name: books
 
 services:
   grimmory:
-    image: grimmory/grimmory:v3.5.1            # tag needs the "v"
+    image: grimmory/grimmory:v3.5.1@sha256:678d8e8af92f3587d4cfae28ffbe44854105ea56fed6b9590fc56b454f512585
     container_name: grimmory
     environment:
       - USER_ID=${PUID}
@@ -33,7 +33,7 @@ services:
     restart: unless-stopped
 
   mariadb:
-    image: lscr.io/linuxserver/mariadb:11.8.10-r0-ls242   # upstream README pins 11.4.5
+    image: lscr.io/linuxserver/mariadb:11.8.10-r0-ls242@sha256:080593de5277bcd9264e0b4e374657a019fdf77e2688996d05269548e0cef3bd
     container_name: grimmory-mariadb
     environment:
       - PUID=${PUID}
@@ -53,7 +53,7 @@ services:
     restart: unless-stopped
 
   audiobookshelf:
-    image: ghcr.io/advplyr/audiobookshelf:2.38.0
+    image: ghcr.io/advplyr/audiobookshelf:2.38.0@sha256:60064c23f32fd9099fd39e82c5132c51701d1221135bbca04cd099b589e1edc3
     container_name: audiobookshelf
     environment:
       - TZ=${TZ}
@@ -66,7 +66,7 @@ services:
     restart: unless-stopped
 
   abs-kosync-bridge:
-    image: ghcr.io/cporcellijr/bookbridge:7.14.0    # project renamed BookBridge
+    image: ghcr.io/cporcellijr/bookbridge:7.14.0@sha256:ebb72f97ead8f6c0d88e0553728d07a0e8ef1b54f82c85134f109c2404c65e2c
     container_name: abs-kosync-bridge
     environment:
       - TZ=${TZ}
@@ -87,7 +87,7 @@ services:
     restart: unless-stopped
 
   library-hub:
-    image: ghcr.io/jshauns81/library-hub:0.11.0   # published by .github/workflows/release.yml
+    image: ghcr.io/jshauns81/library-hub:0.11.1   # pin the digest once the release workflow publishes it
     container_name: library-hub
     read_only: true
     cap_drop: [ALL]
@@ -99,7 +99,8 @@ services:
       - "HUB_TITLE=${HUB_TITLE:-}"
       - "HUB_ADMIN_GROUP=${HUB_ADMIN_GROUP:-authentik Admins}"
       - HUB_DB=${HUB_DB:-/data/hub.db}
-      - HUB_TRUSTED_PROXIES=${SSO_PROXY_IP}/32   # only the auth proxy may send identity headers
+      - HUB_TRUSTED_PROXIES=${HUB_TRUSTED_PROXIES:-${SSO_PROXY_IP}/32}
+      - HUB_ALLOW_ANY_PEER=${HUB_ALLOW_ANY_PEER:-false}
       - HUB_LIBRARY_INTERVAL=${HUB_LIBRARY_INTERVAL:-5m}
       - HUB_DOWNLOAD_INTERVAL=${HUB_DOWNLOAD_INTERVAL:-30s}
       - HUB_WANTED_LIMIT=${HUB_WANTED_LIMIT:-72h}

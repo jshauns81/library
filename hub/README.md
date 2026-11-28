@@ -1,10 +1,11 @@
 # Book Hoard hub
 
 The hub serves Book Hoard as a single Go binary with SQLite and embedded pages.
-The Compose stack uses hub **0.11.0**. Local development requires Go 1.26 or newer.
+The Compose stack uses hub **0.11.1**. Local development requires Go 1.26 or newer.
 
 The hub trusts `X-authentik-username`, `X-authentik-email`, `X-authentik-name` and
-pipe-separated `X-authentik-groups` from the Authentik proxy. Keep it on the private
+pipe-separated `X-authentik-groups` from the Authentik proxy. Pages and APIs require
+a username. The healthcheck and static assets are exempt. Keep the hub on the private
 SSO network without a published host port. Tiles marked `"admin": true` are visible to
 the configured admin group. On the way, Journey timelines and Needs attention
 require a signed-in Admin.
@@ -205,19 +206,22 @@ BookBridge progress checks.
 
 ## Local checks and release
 
-From the repository root, try the image with synthetic identity headers. This
-loopback-only smoke run leaves `HUB_TRUSTED_PROXIES` unset. The hub accepts headers
-from any peer in that mode and warns at startup and in the Admin’s Needs
-attention. Set the address or CIDR of the sign-in proxy for deployed instances.
+From the repository root, try the image with synthetic identity headers. The
+hub process defaults to trusting only `127.0.0.1` and `::1`. This smoke run
+publishes the port on host loopback and uses `HUB_ALLOW_ANY_PEER=true` because
+Docker may forward requests from a non-loopback peer inside the container.
+Expect a warning at startup and in the Admin’s Needs attention. In a deployment,
+leave `HUB_ALLOW_ANY_PEER` disabled and set the sign-in proxy’s address or CIDR.
 
 ```sh
-docker build --build-arg VERSION=0.11.0 -t library-hub:0.11.0 hub/
+docker build --build-arg VERSION=0.11.1 -t library-hub:0.11.1 hub/
 docker run -d --rm --name library-hub-smoke --read-only --cap-drop=ALL \
   --security-opt=no-new-privileges:true --tmpfs /tmp:rw,noexec,nosuid,nodev \
-  -v /data -p 127.0.0.1:8080:8080 library-hub:0.11.0
-curl -fsS -H 'X-authentik-username: test-reader' http://localhost:8080/
+  -e HUB_ALLOW_ANY_PEER=true -v /data -p 127.0.0.1:8080:8080 library-hub:0.11.1
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/ # expect 401
+curl -fsS -H 'X-authentik-username: test-reader' http://127.0.0.1:8080/
 curl -fsS -H 'X-authentik-username: test-admin' \
-  -H 'X-authentik-groups: readers|authentik Admins' http://localhost:8080/api/services
+  -H 'X-authentik-groups: readers|authentik Admins' http://127.0.0.1:8080/api/services
 docker exec library-hub-smoke /library-hub healthcheck
 docker logs library-hub-smoke
 docker stop library-hub-smoke
@@ -225,4 +229,4 @@ docker stop library-hub-smoke
 
 Run `go test -race ./...` and `go vet ./...` from `hub/`. After merging a release,
 an annotated `vX.Y.Z` tag publishes `ghcr.io/<owner>/library-hub:X.Y.Z` (and `X.Y`). Deploy
-by setting the pinned tag in `stack/compose.yaml` and redeploying the `books` stack.
+by pinning the published tag and digest in `stack/compose.yaml` and redeploying the `books` stack.

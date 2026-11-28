@@ -236,13 +236,46 @@ func readMatches(ctx context.Context, db journeyQuery) (map[int][]BookMatch, err
 	return matches, rows.Err()
 }
 
-func (s *Store) RecordWanted(ctx context.Context, bookID int, itemID, format string) error {
+func (s *Store) RecordWanted(ctx context.Context, source string, want adapters.WantedBook, now time.Time) error {
 	query := "UPDATE series_matches SET ebook = 'wanted' WHERE source = ? AND book_id = ? AND item_id = ?"
-	if format == "audiobook" {
+	switch want.Format {
+	case "ebook":
+	case "audiobook":
 		query = "UPDATE series_matches SET audiobook = 'wanted' WHERE source = ? AND book_id = ? AND item_id = ?"
+	default:
+		return errors.New("invalid format")
 	}
-	_, err := s.db.ExecContext(ctx, query, LazyLibrarianID, bookID, itemID)
-	return err
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, query, LazyLibrarianID, want.Book.HardcoverID, want.Book.ID); err != nil {
+		return err
+	}
+	bookKey := JourneyBookKey(source, want.Book.ID)
+	journeys, err := readJourneys(ctx, tx, source, bookKey)
+	if err != nil {
+		return err
+	}
+	for _, j := range journeys {
+		if j.Format != want.Format {
+			continue
+		}
+		if j.Stage == StageWanted && !j.Hidden && !j.Failed {
+			return tx.Commit()
+		}
+		if j.Stage == StageLibrary || (j.Hidden && (j.Stage == StageSyncing || j.Stage == StageBookdrop)) {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM book_journey_stages WHERE journey_id = ?", j.ID); err != nil {
+				return err
+			}
+		}
+		break
+	}
+	if err := insertJourneyStep(ctx, tx, bookKey+":"+want.Format, StageWanted, now.UTC().Format(time.RFC3339), want, source); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) ManualReads(ctx context.Context, reader string) (map[int]bool, error) {

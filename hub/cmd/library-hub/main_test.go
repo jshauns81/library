@@ -70,11 +70,11 @@ func TestDurationEnv(t *testing.T) {
 
 func TestLoadOptions(t *testing.T) {
 	for _, name := range []string{"HUB_LIBRARY_INTERVAL", "HUB_DOWNLOAD_INTERVAL", "HUB_ADAPTER_TIMEOUT",
-		"HUB_WANTED_LIMIT", "HUB_DOWNLOADING_LIMIT", "HUB_BOOKDROP_LIMIT", "GRIMMORY_BOOKDROP", "HUB_TRUSTED_PROXIES"} {
+		"HUB_WANTED_LIMIT", "HUB_DOWNLOADING_LIMIT", "HUB_BOOKDROP_LIMIT", "GRIMMORY_BOOKDROP", "HUB_TRUSTED_PROXIES", "HUB_ALLOW_ANY_PEER"} {
 		t.Setenv(name, "")
 	}
 	opts, err := loadOptions()
-	if err != nil || opts.Version != version || opts.Upstreams.GrimmoryBookdrop || len(opts.TrustedProxies) != 0 ||
+	if err != nil || opts.Version != version || opts.Upstreams.GrimmoryBookdrop || opts.AllowAnyPeer || len(opts.TrustedProxies) != 0 ||
 		opts.Upstreams.LibraryInterval != app.DefaultLibraryInterval || opts.Upstreams.Timeout != app.DefaultAdapterTimeout ||
 		opts.BookdropLimit != app.DefaultBookdropLimit {
 		t.Fatalf("default options were not loaded, error: %v", err)
@@ -96,8 +96,16 @@ func TestLoadOptions(t *testing.T) {
 			t.Fatalf("environment overrides were not loaded, error: %v", err)
 		}
 	})
+	t.Run("explicit trust-all override", func(t *testing.T) {
+		t.Setenv("HUB_TRUSTED_PROXIES", "192.0.2.1/32")
+		t.Setenv("HUB_ALLOW_ANY_PEER", "true")
+		opts, err := loadOptions()
+		if err != nil || !opts.AllowAnyPeer {
+			t.Fatalf("trust-all override was not loaded, error: %v", err)
+		}
+	})
 	for _, name := range []string{"HUB_LIBRARY_INTERVAL", "HUB_DOWNLOAD_INTERVAL", "HUB_ADAPTER_TIMEOUT",
-		"HUB_WANTED_LIMIT", "HUB_DOWNLOADING_LIMIT", "HUB_BOOKDROP_LIMIT", "GRIMMORY_BOOKDROP", "HUB_TRUSTED_PROXIES"} {
+		"HUB_WANTED_LIMIT", "HUB_DOWNLOADING_LIMIT", "HUB_BOOKDROP_LIMIT", "GRIMMORY_BOOKDROP", "HUB_TRUSTED_PROXIES", "HUB_ALLOW_ANY_PEER"} {
 		t.Run(name, func(t *testing.T) {
 			const value = "fixture-invalid-value"
 			t.Setenv(name, value)
@@ -134,15 +142,16 @@ func TestAccessLogSkipsHealthAndOmitsRequestDetails(t *testing.T) {
 func TestStartupLog(t *testing.T) {
 	var output bytes.Buffer
 	logger := log.New(&output, "", 0)
-	opts := app.Options{Version: "0.9.0", DBPath: "/data/hub.db"}
+	opts := app.Options{Version: "0.9.0", DBPath: "/data/hub.db", AllowAnyPeer: true}
 	logStartup(logger, "8080", opts, []string{"grimmory", "Bookdrop"})
-	for _, part := range []string{"WARNING: HUB_TRUSTED_PROXIES is unset", `version="0.9.0"`,
+	for _, part := range []string{"WARNING: HUB_ALLOW_ANY_PEER=true", `version="0.9.0"`,
 		"port=8080", `db_path="/data/hub.db"`, `sources="grimmory, Bookdrop"`, "trusted_proxies=trust-all"} {
 		if !strings.Contains(output.String(), part) {
 			t.Errorf("startup log missing %q", part)
 		}
 	}
 	output.Reset()
+	opts.AllowAnyPeer = false
 	opts.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")}
 	opts.DBPath = "https://fixture.example.org/?token=fixture-credential"
 	logStartup(logger, "8080", opts, nil)

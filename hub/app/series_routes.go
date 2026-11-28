@@ -98,7 +98,11 @@ func (h *Server) serveSeries(w http.ResponseWriter, r *http.Request, who reader)
 		}
 	}
 	if r.Method == http.MethodPost {
-		h.seriesAction(w, r, who, id, bookID, followed)
+		var book adapters.CatalogBook
+		if member != nil {
+			book = seriesCatalogBook(*member, result.SeriesInfo)
+		}
+		h.seriesAction(w, r, who, id, book, followed)
 		return
 	}
 	h.renderSeries(w, r, who, result, member, followed)
@@ -238,9 +242,10 @@ func (h *Server) renderSeries(w http.ResponseWriter, r *http.Request, who reader
 	renderTemplate(w, http.StatusOK, "series", view)
 }
 
-func (h *Server) seriesAction(w http.ResponseWriter, r *http.Request, who reader, seriesID, bookID int, followed bool) {
+func (h *Server) seriesAction(w http.ResponseWriter, r *http.Request, who reader, seriesID int, book adapters.CatalogBook, followed bool) {
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
+	bookID := book.HardcoverID
 	action := r.PostForm.Get("action")
 	switch action {
 	case "follow", "unfollow":
@@ -281,7 +286,7 @@ func (h *Server) seriesAction(w http.ResponseWriter, r *http.Request, who reader
 				http.Error(w, "invalid book format", http.StatusBadRequest)
 				return
 			}
-			if code, err := h.series.want(ctx, seriesID, bookID, format); err != nil {
+			if code, err := h.series.want(ctx, seriesID, book, format); err != nil {
 				http.Error(w, err.Error(), code)
 				return
 			}
@@ -308,6 +313,8 @@ func renderTemplate(w http.ResponseWriter, code int, name string, data any) {
 func (h *Server) renderPageError(w http.ResponseWriter, who reader, code int) {
 	title, message := "Page unavailable", "Try opening the page again in a moment."
 	switch code {
+	case http.StatusUnauthorized:
+		title, message = "Sign in to continue", "Sign in through Authentik to open Book Hoard."
 	case http.StatusNotFound:
 		title, message = "Page not found", "This Book or Series may have moved or may be unavailable to you."
 	case http.StatusBadGateway:

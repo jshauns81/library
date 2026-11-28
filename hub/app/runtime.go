@@ -20,9 +20,9 @@ type Options struct {
 	Upstreams                                    Upstreams
 	WantedLimit, DownloadingLimit, BookdropLimit time.Duration
 	// TrustedProxies limits which peers may send requests (and so the
-	// X-authentik-* identity headers). Empty trusts every peer, which is only
-	// safe when nothing but the auth proxy can reach the hub.
+	// X-authentik-* identity headers). Empty allows only 127.0.0.1 and ::1.
 	TrustedProxies []netip.Prefix
+	AllowAnyPeer   bool
 }
 
 func Open(ctx context.Context, opts Options) (*Server, error) {
@@ -38,6 +38,7 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 	clock := poll.WallClock{}
 	h := &Server{
 		configPath: opts.ConfigPath, title: opts.Title, version: opts.Version, adminGroup: opts.AdminGroup, trusted: opts.TrustedProxies,
+		allowAnyPeer:  opts.AllowAnyPeer,
 		poller:        poll.New(clock),
 		db:            db,
 		intervals:     make(map[string]time.Duration),
@@ -67,8 +68,19 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 		h.workers.Go(func() { h.series.loadPreviews(runCtx) })
 	}
 	for _, job := range jobs {
+		var wake <-chan struct{}
+		if job.id == lazyLibrarianID {
+			wake = h.series.lazyWake
+		}
 		h.workers.Go(func() {
-			poll.Schedule(runCtx, clock, job.interval, nil, func(ctx context.Context) error {
+			poll.Schedule(runCtx, clock, job.interval, wake, func(ctx context.Context) error {
+				if job.id == lazyLibrarianID && h.series.lazy != nil {
+					// Keep an in-flight observation from hiding a newly queued Journey.
+					if err := h.series.acquireLazy(ctx); err != nil {
+						return err
+					}
+					defer h.series.releaseLazy()
+				}
 				return h.poller.Refresh(ctx, job.id, job.interval, job.fetch, func(ctx context.Context, data adapters.Data, at time.Time) error {
 					ctx, cancel := context.WithTimeout(ctx, store.Timeout)
 					defer cancel()

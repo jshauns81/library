@@ -3,7 +3,6 @@ package app
 import (
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -25,11 +24,10 @@ func TestOnboarding(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _ := setupSeries(t)
-			h.trusted = []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")}
 			if tc.hardcover {
 				h.series.source = &fixtureDirectory{}
 			}
-			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req := testRequest(http.MethodGet, "/", nil)
 			req.Header.Set("X-authentik-username", "test-reader")
 			if tc.admin {
 				req.Header.Set("X-authentik-groups", "test-admins")
@@ -82,7 +80,9 @@ func TestHomeRendersRelativeTimeFromClock(t *testing.T) {
 	h.poller = poll.New(&fakeClock{now: at.Add(2 * time.Minute)})
 	h.poller.Seed(absID, poll.Snapshot{UpdatedAt: at.UTC()})
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+	req := testRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	req.Header.Set("X-authentik-username", "test-reader")
+	h.ServeHTTP(w, req)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `datetime="2026-01-02T00:04:05Z" title="2026-01-02T00:04:05Z"><span>2m ago</span>`) {
 		t.Errorf("home page did not use the injected time: %d %s", w.Code, w.Body)
 	}
@@ -123,7 +123,7 @@ func TestNovellaOnlySeriesFilter(t *testing.T) {
 	if err := db.SetFollowed(t.Context(), entry.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/series/17?novels=1", nil)
+	req := testRequest(http.MethodGet, "/series/17?novels=1", nil)
 	req.Header.Set("X-authentik-username", "test-reader")
 	res := httptest.NewRecorder()
 	h.ServeHTTP(res, req)
@@ -152,7 +152,7 @@ func TestStyledSeriesErrors(t *testing.T) {
 		{http.StatusBadGateway, "/series/17", "Hardcover unavailable", true},
 		{http.StatusServiceUnavailable, "/series/18", "Book Hoard is busy", true},
 	} {
-		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req := testRequest(http.MethodGet, tc.path, nil)
 		req.Header.Set("X-authentik-username", "test-reader")
 		if tc.admin {
 			req.Header.Set("X-authentik-groups", "test-admins")

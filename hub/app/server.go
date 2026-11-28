@@ -44,6 +44,7 @@ type Server struct {
 	version       string
 	adminGroup    string
 	trusted       []netip.Prefix
+	allowAnyPeer  bool
 	cache         poll.Probes
 	poller        *poll.Poller
 	db            *store.Store
@@ -60,17 +61,26 @@ func (h *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", contentSecurityPolicy)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	if r.Method != http.MethodGet && r.Method != http.MethodPost {
-		send(w, http.StatusNotImplemented, "text/plain", []byte("unsupported method"))
-		return
-	}
 	path := r.URL.EscapedPath()
 	if !h.trustedPeer(r.RemoteAddr, path) {
 		send(w, http.StatusForbidden, "text/plain", []byte("forbidden"))
 		return
 	}
 	who := readReader(r.Header, h.adminGroup)
-	if r.Method == http.MethodPost && !h.validPost(w, r, who) {
+	publicPath := path == "/healthz" || strings.HasPrefix(path, "/assets/")
+	if who.Username == "" && !publicPath {
+		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
+			send(w, http.StatusUnauthorized, "text/plain", []byte("sign in to continue"))
+		} else {
+			h.renderPageError(w, who, http.StatusUnauthorized)
+		}
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		send(w, http.StatusNotImplemented, "text/plain", []byte("unsupported method"))
+		return
+	}
+	if r.Method == http.MethodPost && !publicPath && !h.validPost(w, r, who) {
 		return
 	}
 	if strings.HasPrefix(path, "/books/reading/") {
@@ -241,7 +251,7 @@ func send(w http.ResponseWriter, code int, contentType string, body []byte) {
 // other peer is refused; the container healthcheck may still reach /healthz
 // over loopback.
 func (h *Server) trustedPeer(remoteAddr, path string) bool {
-	if len(h.trusted) == 0 {
+	if h.allowAnyPeer {
 		return true
 	}
 	host, _, err := net.SplitHostPort(remoteAddr)
@@ -255,6 +265,9 @@ func (h *Server) trustedPeer(remoteAddr, path string) bool {
 	addr = addr.Unmap()
 	if path == "/healthz" && addr.IsLoopback() {
 		return true
+	}
+	if len(h.trusted) == 0 {
+		return addr == netip.MustParseAddr("127.0.0.1") || addr == netip.IPv6Loopback()
 	}
 	for _, prefix := range h.trusted {
 		if prefix.Contains(addr) {

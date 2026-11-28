@@ -105,7 +105,7 @@
 <h3>{{if .URL}}<a href="{{.URL}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{if .Admin}} <span class="tag">Admin</span>{{end}}</h3>
 {{if .State}}<span class="status {{.Badge}}">{{.State}}</span>{{end}}
 </div>
-{{if or .Blurb .LAN}}<p class="detail">{{.Blurb}}{{if .LAN}} <a href="{{.LAN}}" aria-label="{{.Name}} LAN">LAN</a>{{end}}</p>{{end}}
+{{if or .Blurb .LAN}}<p class="detail">{{.Blurb}}{{if .LAN}} <a class="tile-lan" href="{{.LAN}}" aria-label="{{.Name}} LAN">LAN</a>{{end}}</p>{{end}}
 {{if .Counts}}<div class="badges">{{range .Counts}}<span class="tag">{{.Label}} {{.Value}}</span>{{end}}</div>{{end}}
 {{if and .StaleSince .UpdatedAt}}<p class="detail stale">Stale since {{template "time" (pageTime .StaleSince $.Now)}}</p>
 {{else if .UpdatedAt}}<p class="detail">Updated {{template "time" (pageTime .UpdatedAt $.Now)}}</p>{{end}}
@@ -129,7 +129,7 @@
 <p class="detail percent">{{.Percent}}%</p>{{end}}
 {{if or .URL .TimelineURL}}<div class="book-links">
 {{if .URL}}<a href="{{.URL}}">Open in {{.Service}}</a>{{end}}
-{{if .TimelineURL}}<a href="{{.TimelineURL}}">Timeline →</a>{{end}}
+{{if .TimelineURL}}<a href="{{.TimelineURL}}">Reading order →</a>{{end}}
 </div>{{end}}
 </div>
 </li>

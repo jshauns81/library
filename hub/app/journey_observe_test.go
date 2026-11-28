@@ -74,7 +74,7 @@ func TestBookdropQueue(t *testing.T) {
 	}
 	get := func(path, username, group string) string {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, "https://hub.example.org"+path, nil)
+		req := testRequest(http.MethodGet, "https://hub.example.org"+path, nil)
 		req.Header.Set("X-authentik-username", username)
 		req.Header.Set("X-authentik-groups", group)
 		out := httptest.NewRecorder()
@@ -105,15 +105,9 @@ func TestBookdropQueue(t *testing.T) {
 		t.Fatal("admin services API should show the count")
 	}
 	for _, path := range []string{"/", "/api/services"} {
-		for _, who := range []reader{{Username: "fixture-reader"}, {Admin: true}} {
-			group := ""
-			if who.Admin {
-				group = "test-admins"
-			}
-			body := get(path, who.Username, group)
-			if strings.Contains(body, title) || strings.Contains(body, "Pending in Bookdrop") {
-				t.Errorf("Bookdrop queue visible to a viewer without signed-in Admin access at %s", path)
-			}
+		body := get(path, "fixture-reader", "")
+		if strings.Contains(body, title) || strings.Contains(body, "Pending in Bookdrop") {
+			t.Errorf("Bookdrop queue visible to a Reader at %s", path)
 		}
 	}
 	notificationUnavailable.Store(true)
@@ -158,8 +152,7 @@ func TestJourneyObserversAndBookdropAttention(t *testing.T) {
 	if err := h.series.refreshSyncthing(t.Context(), clock); err != nil {
 		t.Fatal(err)
 	}
-	bookdropAt := syncedAt.Add(time.Minute)
-	clock.now = bookdropAt.Add(time.Hour + time.Second)
+	bookdropAt := syncedAt.Add(-time.Hour - time.Second)
 	pendingBook := adapters.BookdropFile{FileName: "harbor.m4b", CreatedAt: bookdropAt,
 		Metadata: []adapters.CatalogBook{{Title: "A Different Title", ISBNs: book.ISBNs}}}
 	h.series.observations.Bookdrop = func(context.Context) ([]adapters.BookdropFile, error) {
@@ -181,9 +174,9 @@ func TestJourneyObserversAndBookdropAttention(t *testing.T) {
 		t.Fatal(err)
 	}
 	j, steps := testJourney(t, db, source, book.ID, "ebook")
-	if j.Stage != store.StageBookdrop || j.Failed || j.Hidden || !j.Since.Equal(bookdropAt) ||
+	if j.Stage != store.StageBookdrop || j.Failed || j.Hidden || !j.Since.Equal(syncedAt) ||
 		!slices.Equal(steps, []store.JourneyStep{{Stage: store.StageWanted, At: journeyTestTime}, {Stage: store.StageDownloading, At: journeyTestTime.Add(time.Minute)},
-			{Stage: store.StageSyncing, At: syncedAt}, {Stage: store.StageBookdrop, At: bookdropAt}}) {
+			{Stage: store.StageSyncing, At: syncedAt}, {Stage: store.StageBookdrop, At: syncedAt}}) {
 		t.Fatalf("ebook Journey = %+v, steps %+v", j, steps)
 	}
 	if j, steps := testJourney(t, db, source, book.ID, "audiobook"); j.Stage != store.StageSyncing || len(steps) != 3 {
@@ -191,7 +184,7 @@ func TestJourneyObserversAndBookdropAttention(t *testing.T) {
 	}
 	get := func(path string, admin bool) string {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, "https://hub.example.org"+path, nil)
+		req := testRequest(http.MethodGet, "https://hub.example.org"+path, nil)
 		req.Header.Set("X-authentik-username", "fixture-reader")
 		if admin {
 			req.Header.Set("X-authentik-groups", "test-admins")
@@ -203,7 +196,9 @@ func TestJourneyObserversAndBookdropAttention(t *testing.T) {
 		}
 		return out.Body.String()
 	}
-	for _, want := range []string{"Waiting in Bookdrop. Open Grimmory to review it.", "https://read.example.org/bookdrop",
+	reviewLink := `href="https://read.example.org/bookdrop">Review in Grimmory`
+	for _, want := range []string{"Waiting in Bookdrop. Open Grimmory to review it.", reviewLink,
+		"Since <time datetime=\"" + bookdropAt.Format(time.RFC3339) + "\"",
 		"Syncthing is syncing folder audio-demo.", "Syncing<span>Passed</span>", "Bookdrop<span>Current</span>"} {
 		if !strings.Contains(get("/", true), want) {
 			t.Errorf("admin home missing %q", want)
@@ -212,8 +207,10 @@ func TestJourneyObserversAndBookdropAttention(t *testing.T) {
 	if strings.Contains(get("/", false), "audio-demo") || strings.Contains(get("/", true), "ambiguous-track.mp3") {
 		t.Fatal("raw transfer path or restricted folder was visible")
 	}
-	if timeline := get(acquisitionBookPath(j.BookKey), true); !strings.Contains(timeline, "Not observed · Audiobook inbox") {
-		t.Fatal("Audiobook inbox should be listed as unobserved")
+	if timeline := get(acquisitionBookPath(j.BookKey), true); !strings.Contains(timeline, "Not observed · Audiobook inbox") ||
+		!strings.Contains(timeline, "<span>Bookdrop</span> <time datetime=\""+bookdropAt.Format(time.RFC3339)+"\"") ||
+		!strings.Contains(timeline, reviewLink) {
+		t.Fatal("Book Page should show the effective Bookdrop timestamp, review link, and unobserved Audiobook inbox")
 	}
 	h.journeyLimits.bookdrop = 2 * time.Hour
 	if strings.Contains(get("/", true), "Waiting in Bookdrop") {

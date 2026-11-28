@@ -8,7 +8,6 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"net/url"
 	"path/filepath"
 	"slices"
@@ -361,6 +360,7 @@ func TestAdapterFailureLogOmitsPrivateDetails(t *testing.T) {
 
 func TestNeedsAttentionHealthHintsAndVersion(t *testing.T) {
 	h, _ := setupSeries(t)
+	h.allowAnyPeer = true
 	h.version = "0.9.0"
 	h.configPath = writeConfig(t, config{Services: []service{
 		{ID: grimmoryID, Name: "Grimmory", URL: "https://read.example.org"},
@@ -375,7 +375,7 @@ func TestNeedsAttentionHealthHintsAndVersion(t *testing.T) {
 	h.series.observerHealth.Record(poll.BridgeObserver, adapters.Failure{Code: "bridge_remote_auth_refused", Status: http.StatusUnauthorized})
 	get := func(path string, admin bool, status int) string {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req := testRequest(http.MethodGet, path, nil)
 		req.Header.Set("X-authentik-username", "fixture-reader")
 		if admin {
 			req.Header.Set("X-authentik-groups", "test-admins")
@@ -392,7 +392,7 @@ func TestNeedsAttentionHealthHintsAndVersion(t *testing.T) {
 		return body
 	}
 	get("/series/search?q=fixture", true, http.StatusBadGateway)
-	hints := []string{"HUB_TRUSTED_PROXIES is unset", "Grimmory refused the hub’s sign-in (401)",
+	hints := []string{"HUB_ALLOW_ANY_PEER=true", "Grimmory refused the hub’s sign-in (401)",
 		"Set GRIMMORY_USERNAME and GRIMMORY_PASSWORD", "Check SYNCTHING_API_KEY",
 		"Hardcover is limiting requests (429)", "BOOKBRIDGE_REMOTE_AUTH_HEADER"}
 	for _, admin := range []bool{true, false} {
@@ -403,7 +403,7 @@ func TestNeedsAttentionHealthHintsAndVersion(t *testing.T) {
 			}
 		}
 	}
-	h.trusted = []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")}
+	h.allowAnyPeer = false
 	h.series.observerHealth.Record(poll.SyncthingObserver, nil)
 	h.series.observerHealth.Record(poll.BridgeObserver, adapters.Failure{Code: "bridge_web_auth_required"})
 	body := get("/", true, http.StatusOK)
@@ -465,7 +465,7 @@ func TestNoReferrerFormRequiresSameOriginAndCSRF(t *testing.T) {
 				token = h.csrfToken(reader)
 			}
 			form := url.Values{"csrf": {token}}
-			req := httptest.NewRequest(http.MethodPost, "https://hub.example.org/series/1", strings.NewReader(form.Encode()))
+			req := testRequest(http.MethodPost, "https://hub.example.org/series/1", strings.NewReader(form.Encode()))
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			if tc.origin != "" {
 				req.Header.Set("Origin", tc.origin)

@@ -57,10 +57,12 @@ func TestDashboardFiltersSectionsAndEscapesProgress(t *testing.T) {
 	}
 	call := func(path, email, groups string) string {
 		t.Helper()
-		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r := testRequest(http.MethodGet, path, nil)
 		r.Header.Set("X-authentik-email", email)
 		if email == "alpha@example.org" {
 			r.Header.Set("X-authentik-username", "test-alpha")
+		} else {
+			r.Header.Set("X-authentik-username", "test-unknown")
 		}
 		r.Header.Set("X-authentik-groups", groups)
 		w := httptest.NewRecorder()
@@ -104,7 +106,7 @@ func TestDashboardFiltersSectionsAndEscapesProgress(t *testing.T) {
 	if !strings.Contains(reading, "In progress · 42%") || strings.Contains(reading, "Journey timeline") {
 		t.Errorf("unexpected Book detail: %s", reading)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/books/reading/abs/other-progress", nil)
+	req := testRequest(http.MethodGet, "/books/reading/abs/other-progress", nil)
 	req.Header.Set("X-authentik-username", "test-alpha")
 	res := httptest.NewRecorder()
 	handler.ServeHTTP(res, req)
@@ -170,7 +172,9 @@ func TestOpenServesSavedDataWhileUpstreamRefreshRuns(t *testing.T) {
 	await(t, started)
 
 	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/continue", nil))
+	req := testRequest(http.MethodGet, "/api/continue", nil)
+	req.Header.Set("X-authentik-username", "test-reader")
+	handler.ServeHTTP(w, req)
 	body := w.Body.String()
 	if w.Code != http.StatusOK || !strings.Contains(body, "Treasure Island") || !strings.Contains(body, "stale_since") {
 		t.Fatalf("saved snapshot unavailable during refresh: %d %s", w.Code, body)
@@ -194,7 +198,8 @@ func TestNeverFetchedServiceIsUnavailableNotStale(t *testing.T) {
 	}
 	get := func(path string) string {
 		t.Helper()
-		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r := testRequest(http.MethodGet, path, nil)
+		r.Header.Set("X-authentik-username", "test-alpha")
 		r.Header.Set("X-authentik-email", "alpha@example.org")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)

@@ -108,12 +108,26 @@ func TestMatchResultsAndWantedPersistBySourceAndFormat(t *testing.T) {
 			t.Fatalf("Matches = %+v, error = %v, want %+v", got, err, want)
 		}
 	}
-	if err := db.RecordWanted(ctx, bookID, lazy.ItemID, match.Audiobook); err != nil {
+	const source = "fixture-source"
+	want := adapters.WantedBook{Book: adapters.CatalogBook{ID: lazy.ItemID, HardcoverID: bookID, Title: "Treasure Island"}, Format: match.Audiobook}
+	if err := db.RecordWanted(ctx, source, want, at); err != nil {
 		t.Fatal(err)
 	}
 	lazy.Audiobook = "wanted"
 	check(other, lazy)
-	if err := db.RecordWanted(ctx, bookID, lazy.ItemID, match.Ebook); err != nil {
+	want.Format = match.Ebook
+	if _, err := db.db.ExecContext(ctx, `CREATE TRIGGER fixture_reject_step BEFORE INSERT ON book_journey_stages
+		BEGIN SELECT RAISE(ABORT, 'fixture step write failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordWanted(ctx, source, want, at); err == nil {
+		t.Fatal("expected the Journey step write to fail")
+	}
+	check(other, lazy)
+	if _, err := db.db.ExecContext(ctx, "DROP TRIGGER fixture_reject_step"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordWanted(ctx, source, want, at); err != nil {
 		t.Fatal(err)
 	}
 	lazy.Ebook = "wanted"
@@ -122,6 +136,35 @@ func TestMatchResultsAndWantedPersistBySourceAndFormat(t *testing.T) {
 	}
 	db = testDB(t, path)
 	check(other, lazy)
+	bookKey := JourneyBookKey(source, lazy.ItemID)
+	journeys, err := db.Journeys(ctx, source, bookKey)
+	if err != nil || len(journeys) != 2 {
+		t.Fatalf("saved Journeys = %+v, %v", journeys, err)
+	}
+	for _, j := range journeys {
+		steps, err := db.JourneySteps(ctx, j.ID)
+		if err != nil || !slices.Equal(steps, []JourneyStep{{Stage: StageWanted, At: at}}) {
+			t.Fatalf("saved Journey steps = %+v, %v", steps, err)
+		}
+	}
+	if err := db.SaveAcquisition(ctx, source, adapters.Data{}, at.Add(time.Minute), nil); err != nil {
+		t.Fatal(err)
+	}
+	reopenedAt := at.Add(2 * time.Minute)
+	for range 2 {
+		if err := db.RecordWanted(ctx, source, want, reopenedAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	journeys, err = db.Journeys(ctx, source, bookKey)
+	if err != nil || len(journeys) != 2 || journeys[0].Format != match.Ebook || journeys[0].Hidden ||
+		!journeys[0].Since.Equal(reopenedAt) || !journeys[1].Hidden {
+		t.Fatalf("reopened Journeys = %+v, %v", journeys, err)
+	}
+	steps, err := db.JourneySteps(ctx, journeys[0].ID)
+	if err != nil || !slices.Equal(steps, []JourneyStep{{Stage: StageWanted, At: at}, {Stage: StageWanted, At: reopenedAt}}) {
+		t.Fatalf("reopened Journey steps = %+v, %v", steps, err)
+	}
 	if got, err := db.MatchIssues(ctx); err != nil || !slices.Equal(got, []MatchIssue{issue}) {
 		t.Fatalf("Match issues = %+v, error = %v, want %+v", got, err, issue)
 	}

@@ -64,7 +64,8 @@ func setupSeries(t *testing.T) (*Server, *store.Store) {
 	}})
 	server := &Server{configPath: cfg, adminGroup: "test-admins", csrfKey: [32]byte{17},
 		series: &seriesHub{clock: poll.WallClock{}, db: db, lazySlot: make(chan struct{}, 1), wake: make(chan struct{}, 1),
-			loads: make(chan int, 8), loading: make(map[int]seriesLoad)},
+			lazyWake: make(chan struct{}, 1),
+			loads:    make(chan int, 8), loading: make(map[int]seriesLoad)},
 		intervals: map[string]time.Duration{absID: time.Minute},
 		poller:    poll.New(poll.WallClock{})}
 	return server, db
@@ -161,10 +162,11 @@ func TestSeriesActionErrors(t *testing.T) {
 			if tc.bookID != 0 {
 				path = seriesBookPath(seriesID, tc.bookID)
 			}
-			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil)
+			r := testRequestWithContext(t.Context(), http.MethodPost, path, nil)
 			r.PostForm = url.Values{"action": {tc.action}, "format": {tc.format}}
 			w := httptest.NewRecorder()
-			h.seriesAction(w, r, reader{Username: "test-reader", Admin: tc.admin}, seriesID, tc.bookID, tc.followed)
+			h.seriesAction(w, r, reader{Username: "test-reader", Admin: tc.admin}, seriesID,
+				adapters.CatalogBook{HardcoverID: tc.bookID}, tc.followed)
 			if w.Code != tc.status {
 				t.Fatalf("status = %d, want %d: %s", w.Code, tc.status, w.Body)
 			}
@@ -214,7 +216,7 @@ func TestSeriesPreviewLoadsAfterRequestEnds(t *testing.T) {
 	get := func(admin bool) *httptest.ResponseRecorder {
 		requestCtx, finish := context.WithCancel(t.Context())
 		defer finish()
-		req := httptest.NewRequestWithContext(requestCtx, http.MethodGet, "/series/17", nil)
+		req := testRequestWithContext(requestCtx, http.MethodGet, "/series/17", nil)
 		req.Header.Set("X-Authentik-Username", "test-reader")
 		if admin {
 			req.Header.Set("X-Authentik-Groups", "test-admins")
@@ -406,10 +408,11 @@ func TestSeriesReadingAndActions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.series.journeySource = sourceFingerprint(lazy.URL)
 
 	get := func(path, reader string, admin bool) *httptest.ResponseRecorder {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, "https://hub.example.org"+path, nil)
+		req := testRequest(http.MethodGet, "https://hub.example.org"+path, nil)
 		req.Header.Set("X-authentik-username", reader)
 		if admin {
 			req.Header.Set("X-authentik-groups", "test-admins")
@@ -421,7 +424,7 @@ func TestSeriesReadingAndActions(t *testing.T) {
 	post := func(path, reader, origin, token string, admin bool, action string, code int) *httptest.ResponseRecorder {
 		t.Helper()
 		form := url.Values{"csrf": {token}, "action": {action}, "format": {"audiobook"}, "username": {"test-other"}}
-		req := httptest.NewRequest(http.MethodPost, "http://hub.example.org"+path, strings.NewReader(form.Encode()))
+		req := testRequest(http.MethodPost, "http://hub.example.org"+path, strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Origin", origin)
 		req.Header.Set("X-Forwarded-Proto", " HTTPS , http")
@@ -501,6 +504,16 @@ func TestSeriesReadingAndActions(t *testing.T) {
 	}
 	if queued.Load() != 1 {
 		t.Fatalf("duplicate request reached LazyLibrarian: %d", queued.Load())
+	}
+	assertPage(get(book, "test-admin", true), []string{"Audiobook: Wanted", "Audiobook · Wanted", "<li><span>Wanted</span>"}, []string{"No Journey recorded."})
+	if home := get("/", "test-admin", true).Body.String(); !strings.Contains(home, "journey-card") ||
+		!strings.Contains(home, "The Cowardly Lion and the Hungry Tiger") {
+		t.Fatal("queued Book is missing from On the way")
+	}
+	select {
+	case <-h.series.lazyWake:
+	default:
+		t.Fatal("queue action did not wake the LazyLibrarian poll")
 	}
 	assertPage(get("/series/18/books/102", username, false), []string{"reading-state read"}, []string{">Mark as read</a>", "Audiobook: Wanted"})
 	assertPage(get(book, "test-other", false), []string{"Unread", ">Mark as read</a>"}, []string{"In progress · 70%"})

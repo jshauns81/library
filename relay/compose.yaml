@@ -5,8 +5,16 @@ name: seedbox-relay
 
 services:
   seedbox-relay:
-    image: nginx:1.29.3-alpine
+    image: nginx:1.29.3-alpine@sha256:b3c656d55d7ad751196f21b7fd2e8d4da9cb430e32f646adcf92441b72f82b14
     container_name: seedbox-relay
+    user: "101:101"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /etc/nginx/conf.d:rw,noexec,nosuid,nodev,uid=101,gid=101,mode=0700
+      - /var/cache/nginx:rw,noexec,nosuid,nodev,uid=101,gid=101,mode=0700
+      - /var/run:rw,noexec,nosuid,nodev,uid=101,gid=101,mode=0700
     environment:
       - SEEDBOX_HOST=${SEEDBOX_HOST:?SEEDBOX_HOST must be set}   # templates/*.template are envsubst'd at start
     volumes:

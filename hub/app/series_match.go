@@ -12,17 +12,20 @@ func indexSeries(series []store.CachedSeries) matchIndex {
 	index := match.NewIndex[int]()
 	for _, entry := range series {
 		for _, member := range entry.Books {
-			book := member.Book
-			keys := match.Identity{HardcoverID: book.ID, Title: book.Title,
-				Authors: memberAuthors(member, entry.SeriesInfo)}
-			for _, edition := range book.Editions {
-				keys.ISBNs = append(keys.ISBNs, edition.ISBN10, edition.ISBN13)
-				keys.ASINs = append(keys.ASINs, edition.ASIN)
-			}
-			index.Add(book.ID, keys)
+			book := seriesCatalogBook(member, entry.SeriesInfo)
+			index.Add(book.HardcoverID, book.Identity())
 		}
 	}
 	return index
+}
+
+func seriesCatalogBook(member adapters.SeriesBook, series adapters.SeriesInfo) adapters.CatalogBook {
+	book := adapters.CatalogBook{HardcoverID: member.Book.ID, Title: member.Book.Title, Authors: memberAuthors(member, series)}
+	for _, edition := range member.Book.Editions {
+		book.ISBNs = append(book.ISBNs, edition.ISBN10, edition.ISBN13)
+		book.ASINs = append(book.ASINs, edition.ASIN)
+	}
+	return book
 }
 
 func memberAuthors(member adapters.SeriesBook, series adapters.SeriesInfo) []string {

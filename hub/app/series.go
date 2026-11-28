@@ -46,6 +46,7 @@ type seriesHub struct {
 	lazy           *adapters.LazyLibrarian
 	bridge         *adapters.BookBridgeProgress
 	wake           chan struct{}
+	lazyWake       chan struct{}
 	lazySlot       chan struct{}
 	observations   poll.JourneyObservers
 	observerHealth poll.ObserverHealth
@@ -60,7 +61,8 @@ type seriesHub struct {
 
 func newSeriesHub(ctx context.Context, db *store.Store, clients upstreamClients, clock poll.Clock) (*seriesHub, error) {
 	h := &seriesHub{clock: clock, db: db, wake: make(chan struct{}, 1), lazySlot: make(chan struct{}, 1),
-		loads: make(chan int, 8), loading: make(map[int]seriesLoad),
+		lazyWake: make(chan struct{}, 1),
+		loads:    make(chan int, 8), loading: make(map[int]seriesLoad),
 		positions: make(map[string]map[int]adapters.ReadPosition)}
 	u := clients.upstreams
 	if strings.TrimSpace(u.HardcoverToken) != "" {
@@ -441,7 +443,7 @@ func (h *seriesHub) setFollowed(ctx context.Context, id int, follow bool) error 
 	return nil
 }
 
-func (h *seriesHub) want(ctx context.Context, seriesID, bookID int, format string) (int, error) {
+func (h *seriesHub) want(ctx context.Context, seriesID int, book adapters.CatalogBook, format string) (int, error) {
 	if h.lazy == nil {
 		return http.StatusServiceUnavailable, errors.New("LazyLibrarian is unavailable")
 	}
@@ -460,11 +462,11 @@ func (h *seriesHub) want(ctx context.Context, seriesID, bookID int, format strin
 	if err != nil {
 		return http.StatusInternalServerError, errors.New("could not load matches")
 	}
-	formatState := store.Availability(matches[bookID], format)
+	formatState := store.Availability(matches[book.HardcoverID], format)
 	if formatState != "missing" {
 		return http.StatusSeeOther, nil
 	}
-	itemID := store.WantedItem(matches[bookID])
+	itemID := store.WantedItem(matches[book.HardcoverID])
 	if itemID == "" {
 		return http.StatusConflict, errors.New("no unambiguous LazyLibrarian match for this book")
 	}
@@ -481,9 +483,15 @@ func (h *seriesHub) want(ctx context.Context, seriesID, bookID int, format strin
 		poll.LogFailure("queue "+lazyLibrarianID, err)
 		return http.StatusBadGateway, errors.New("LazyLibrarian did not confirm Want this")
 	}
-	if err := h.db.RecordWanted(ctx, bookID, itemID, format); err != nil {
+	book.ID = itemID
+	want := adapters.WantedBook{Book: book, Format: format, State: store.StageWanted}
+	if err := h.db.RecordWanted(ctx, h.journeySource, want, poll.NowUTC(h.clock)); err != nil {
 		poll.LogFailure("save queued format "+lazyLibrarianID, err)
 		h.signal()
+	}
+	select {
+	case h.lazyWake <- struct{}{}:
+	default:
 	}
 	return http.StatusSeeOther, nil
 }

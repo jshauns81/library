@@ -36,7 +36,7 @@ These screenshots use a synthetic household and book catalogue.
 
 ## Hub configuration
 
-Defaults below are for the hub process. The supplied Compose stack sets `HUB_TRUSTED_PROXIES` from `SSO_PROXY_IP` and supplies Service addresses from the deployment environment. Required settings for each optional connection apply only when you enable it.
+Defaults below are for the hub process. The supplied Compose stack defaults `HUB_TRUSTED_PROXIES` to `SSO_PROXY_IP/32` and supplies Service addresses from the deployment environment. Required settings for each optional connection apply only when you enable it.
 
 | Environment variable | Required? | Default | Purpose |
 |---|---|---|---|
@@ -44,7 +44,8 @@ Defaults below are for the hub process. The supplied Compose stack sets `HUB_TRU
 | `HUB_CONFIG` | Optional | `/config/services.json` | Service tiles and Reader identity aliases. Falls back to the embedded example if the file is absent. |
 | `HUB_TITLE` | Optional | Title from the config file | Browser title suffix. The bundled config yields **Book Hoard**. |
 | `HUB_ADMIN_GROUP` | Optional | `authentik Admins` | Authentik group that grants Admin access. |
-| `HUB_TRUSTED_PROXIES` | Required for deployment | Empty (trust every peer) | Comma-separated proxy IP addresses or CIDR prefixes allowed to send requests and sign-in headers. |
+| `HUB_TRUSTED_PROXIES` | Optional in Compose | `127.0.0.1/32,::1/128` | Comma-separated proxy IP addresses or CIDR prefixes allowed to send requests and sign-in headers. Override in `.env` when needed. |
+| `HUB_ALLOW_ANY_PEER` | Optional | `false` | Set to `true` for local testing behind container port forwarding. Overrides the trusted proxy list and shows a warning. |
 | `HUB_DB` | Optional | `/data/hub.db` | Persistent SQLite database path inside the container. |
 | `HUB_LIBRARY_INTERVAL` | Optional | `5m` | Refresh interval for Audiobookshelf, Grimmory, and library Matches. |
 | `HUB_DOWNLOAD_INTERVAL` | Optional | `30s` | Refresh interval for LazyLibrarian, BookBridge health, Bookdrop, and Syncthing. |
@@ -71,7 +72,7 @@ Defaults below are for the hub process. The supplied Compose stack sets `HUB_TRU
 
 ## Security model
 
-- Authentik handles single sign-on and sets the `X-authentik-*` identity headers. The hub publishes no host port, accepts requests from the configured proxy peers, and checks Admin access on the server. Loopback `/healthz` remains available to the container healthcheck. See [ADR 0004](docs/adr/0004-trust-sso-headers-on-private-network.md).
+- Authentik handles single sign-on and sets the `X-authentik-*` identity headers. The hub publishes no host port, accepts requests from the configured proxy peers, and requires a Reader username for pages and APIs. Only `/healthz` and static assets can be opened without signing in. See [ADR 0004](docs/adr/0004-trust-sso-headers-on-private-network.md).
 - State-changing forms require a signed-in Reader, a same-origin request, and a per-Reader CSRF token. The Content Security Policy limits scripts, styles, images, connections, and form targets to the same origin and prevents framing. See [ADR 0008](docs/adr/0008-two-write-actions.md).
 - Compose uses a read-only root filesystem, drops Linux capabilities, and disables privilege escalation. SQLite writes to a private `/data` volume. Keep secrets in the private deployment environment and the deployment's `services.json` outside Git. See [ADR 0001](docs/adr/0001-public-repo-private-config.md).
 

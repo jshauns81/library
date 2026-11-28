@@ -273,7 +273,7 @@ func TestJourneyPagesAndNeedsAttention(t *testing.T) {
 
 	get := func(path, identity string, admin bool) *httptest.ResponseRecorder {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, "https://hub.example.org"+path, nil)
+		req := testRequest(http.MethodGet, "https://hub.example.org"+path, nil)
 		req.Header.Set("X-authentik-username", identity)
 		if admin {
 			req.Header.Set("X-authentik-groups", "test-admins")
@@ -325,8 +325,8 @@ func TestJourneyPagesAndNeedsAttention(t *testing.T) {
 	assertBody(get("/", "test-reader", false), nil,
 		[]string{"id=\"on-the-way\"", "Needs attention", "Harbor of Lanterns", "staff.example.org", external, "Waiting for"})
 	assertBody(get(external, "test-admin", true), []string{"Journey timeline", "&lt;script&gt;external&lt;/script&gt;"}, nil)
-	for _, identity := range []string{"test-reader", ""} {
-		if response := get(external, identity, identity == ""); response.Code != http.StatusNotFound {
+	for identity, want := range map[string]int{"test-reader": http.StatusNotFound, "": http.StatusUnauthorized} {
+		if response := get(external, identity, identity == ""); response.Code != want {
 			t.Errorf("restricted Book page for %q = %d", identity, response.Code)
 		}
 	}
@@ -389,12 +389,12 @@ func TestActiveJourneysOnSeriesAndNextCards(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.series.lazy = lazy
-	if code, err := h.series.want(t.Context(), series.ID, book.HardcoverID, "audiobook"); err != nil || code != http.StatusSeeOther {
+	if code, err := h.series.want(t.Context(), series.ID, book, "audiobook"); err != nil || code != http.StatusSeeOther {
 		t.Fatalf("repeat request for On the way Format = %d, %v", code, err)
 	}
 	get := func(path string) string {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, "https://hub.example.org"+path, nil)
+		req := testRequest(http.MethodGet, "https://hub.example.org"+path, nil)
 		req.Header.Set("X-authentik-username", "test-reader")
 		req.Header.Set("X-authentik-groups", "test-admins")
 		out := httptest.NewRecorder()
@@ -485,7 +485,7 @@ func TestAcquisitionBookUsesEnrichedHardcoverIDForProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := acquisitionBookPath(store.JourneyBookKey(source, "garden"))
-	req := httptest.NewRequest(http.MethodGet, "https://hub.example.org"+path, nil)
+	req := testRequest(http.MethodGet, "https://hub.example.org"+path, nil)
 	req.Header.Set("X-authentik-username", "test-reader")
 	req.Header.Set("X-authentik-groups", "test-admins")
 	out := httptest.NewRecorder()

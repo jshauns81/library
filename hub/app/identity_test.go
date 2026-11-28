@@ -16,15 +16,16 @@ func TestReadReader(t *testing.T) {
 		groups   string
 		want     reader
 	}{
-		{name: "no headers", want: reader{Name: "reader"}},
+		{name: "no headers"},
+		{name: "groups without username", username: " ", groups: "hub-admins"},
 		{name: "username fallback", username: "test-reader", want: reader{Username: "test-reader", Name: "test-reader"}},
 		{
 			name: "admin group in pipe-separated list", username: "test-admin", display: "Test Admin",
 			groups: "readers||hub-admins|", want: reader{Username: "test-admin", Name: "Test Admin", Admin: true},
 		},
 		{
-			name: "exact group match", display: "Test Reader", groups: "other-hub-admins| hub-admins|Hub-Admins",
-			want: reader{Name: "Test Reader"},
+			name: "exact group match", username: "test-reader", display: "Test Reader", groups: "other-hub-admins| hub-admins|Hub-Admins",
+			want: reader{Username: "test-reader", Name: "Test Reader"},
 		},
 	}
 

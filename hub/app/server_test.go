@@ -1,7 +1,9 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -14,6 +16,16 @@ import (
 
 	"github.com/jshauns81/library/hub/poll"
 )
+
+func testRequest(method, target string, body io.Reader) *http.Request {
+	return testRequestWithContext(context.Background(), method, target, body)
+}
+
+func testRequestWithContext(ctx context.Context, method, target string, body io.Reader) *http.Request {
+	req := httptest.NewRequestWithContext(ctx, method, target, body)
+	req.RemoteAddr = "127.0.0.1:41000"
+	return req
+}
 
 func TestLoadConfig(t *testing.T) {
 	cfg, err := loadConfig(filepath.Join(t.TempDir(), "missing.json"))
@@ -66,7 +78,7 @@ func TestStatusFiltersSharedCache(t *testing.T) {
 		t.Fatalf("status cache timestamp = %v, want %v", updated, now.UTC())
 	}
 	for _, admin := range []bool{false, true, false} {
-		request := httptest.NewRequest(http.MethodGet, "/api/status?refresh=1", nil)
+		request := testRequest(http.MethodGet, "/api/status?refresh=1", nil)
 		request.Header.Set("X-authentik-username", "test-reader")
 		if admin {
 			request.Header.Set("X-authentik-groups", "readers|authentik Admins")
@@ -110,7 +122,8 @@ func TestPageEscapesFieldsAndFiltersTiles(t *testing.T) {
 	}})
 	handler := &Server{configPath: path, title: "<Override>", adminGroup: "authentik Admins"}
 	for _, admin := range []bool{false, true} {
-		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request := testRequest(http.MethodGet, "/", nil)
+		request.Header.Set("X-authentik-username", "test-reader")
 		request.Header.Set("X-authentik-name", "<Reader>")
 		if admin {
 			request.Header.Set("X-authentik-groups", "authentik Admins")
@@ -146,7 +159,7 @@ func TestEmbeddedPageAssets(t *testing.T) {
 		"/assets/hoard.js":        "text/javascript; charset=utf-8",
 	} {
 		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		handler.ServeHTTP(response, testRequest(http.MethodGet, path, nil))
 		if response.Code != http.StatusOK || response.Body.Len() == 0 ||
 			response.Header().Get("Content-Type") != wantType ||
 			response.Header().Get("Content-Security-Policy") != contentSecurityPolicy {
@@ -168,7 +181,9 @@ func TestRoutes(t *testing.T) {
 	}
 	for _, test := range tests {
 		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, test.path, nil))
+		req := testRequest(http.MethodGet, test.path, nil)
+		req.Header.Set("X-authentik-username", "test-reader")
+		handler.ServeHTTP(response, req)
 		if response.Code != test.code || response.Body.String() != test.body ||
 			response.Header().Get("Cache-Control") != "no-store" || response.Header().Get("Content-Type") != "text/plain" {
 			t.Errorf("%s = %d %q %v", test.path, response.Code, response.Body, response.Header())
@@ -176,11 +191,44 @@ func TestRoutes(t *testing.T) {
 	}
 }
 
+func TestAnonymousRequestsRequireSignIn(t *testing.T) {
+	h := &Server{adminGroup: "test-admins"}
+	for _, path := range []string{"/", "/series/search", "/series/17/books/101", "/books/reading/abs/test",
+		"/books/acquisition/test", "/api", "/api/status", "/api/continue", "/api/services"} {
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			for _, username := range []string{"", " \t "} {
+				req := testRequest(method, path, nil)
+				req.Header.Set("X-authentik-username", username)
+				req.Header.Set("X-authentik-groups", "test-admins")
+				req.Header.Set("X-authentik-name", "Spoofed Reader")
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, req)
+				var wantType, wantBody string
+				if strings.HasPrefix(path, "/api") {
+					wantType, wantBody = "text/plain", "sign in to continue"
+				} else {
+					wantType, wantBody = "text/html; charset=utf-8", "<h1 class=\"section-title\">Sign in to continue</h1>"
+				}
+				if w.Code != http.StatusUnauthorized || w.Header().Get("Content-Type") != wantType ||
+					w.Header().Get("Cache-Control") != "no-store" ||
+					!strings.Contains(w.Body.String(), wantBody) || strings.Contains(w.Body.String(), "Spoofed Reader") {
+					t.Errorf("%s %s = %d %s %q", method, path, w.Code, w.Header().Get("Content-Type"), w.Body)
+				}
+			}
+		}
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, testRequest(http.MethodGet, "/healthz", nil))
+	if w.Code != http.StatusOK || w.Body.String() != "ok" {
+		t.Errorf("anonymous healthcheck = %d %q", w.Code, w.Body)
+	}
+}
+
 func TestUnknownPagesRenderStyledNotFound(t *testing.T) {
 	handler := &Server{configPath: filepath.Join(t.TempDir(), "missing.json"), adminGroup: "authentik Admins"}
 	for _, path := range []string{"/missing", "/%68ealthz"} {
 		response := httptest.NewRecorder()
-		request := httptest.NewRequest(http.MethodGet, path, nil)
+		request := testRequest(http.MethodGet, path, nil)
 		request.Header.Set("X-authentik-username", "test-reader")
 		handler.ServeHTTP(response, request)
 		if response.Code != http.StatusNotFound || !strings.HasPrefix(response.Header().Get("Content-Type"), "text/html") ||
@@ -223,12 +271,23 @@ func TestTrustedProxiesRefuseOtherPeers(t *testing.T) {
 			t.Errorf("trustedPeer(%q, %q) = %v, want %v", c.remote, c.path, got, c.want)
 		}
 	}
-	open := &Server{}
+	defaults := &Server{}
+	for _, remote := range []string{"127.0.0.1:41000", "[::1]:41000", "[::ffff:127.0.0.1]:41000"} {
+		if !defaults.trustedPeer(remote, "/") {
+			t.Errorf("default rejected %s", remote)
+		}
+	}
+	for _, remote := range []string{"127.0.0.2:41000", "198.51.100.7:41000"} {
+		if defaults.trustedPeer(remote, "/") {
+			t.Errorf("default accepted %s", remote)
+		}
+	}
+	open := &Server{allowAnyPeer: true, trusted: h.trusted}
 	if !open.trustedPeer("198.51.100.7:1", "/") {
-		t.Error("an empty trusted list should trust every peer")
+		t.Error("trust-all override should accept other peers")
 	}
 
-	r := httptest.NewRequest(http.MethodGet, "/api/services", nil)
+	r := testRequest(http.MethodGet, "/api/services", nil)
 	r.RemoteAddr = "192.0.2.11:41000"
 	r.Header.Set("X-authentik-username", "spoofed")
 	r.Header.Set("X-authentik-groups", "authentik Admins")

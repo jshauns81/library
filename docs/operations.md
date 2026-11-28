@@ -94,9 +94,10 @@ The container provides a temporary filesystem at `/tmp`.
 ### Trusted proxies
 
 1. Set `HUB_TRUSTED_PROXIES` to the sign-in proxy's peer address or CIDR. The
-   supplied Compose stack sets it to `SSO_PROXY_IP/32`. Look for
+   supplied Compose stack defaults it to `SSO_PROXY_IP/32`. Look for
    `trusted_proxies=restricted` in the startup line.
 2. Sign in through Authentik and confirm Home reflects the signed-in Reader.
+   Requests from the trusted proxy without a username receive HTTP 401 on pages and APIs.
    Verify that a Reader outside `HUB_ADMIN_GROUP` cannot see the Admin sections.
 3. From a different peer that can reach the hub on a private stack network,
    run the request below and expect HTTP 403. The hub checks the socket peer,
@@ -110,9 +111,9 @@ The container provides a temporary filesystem at `/tmp`.
 4. Run `docker exec library-hub /library-hub healthcheck` and expect exit status 0.
    Loopback `/healthz` is available to this check.
 
-An empty list logs `trusted_proxies=trust-all` and adds a **Trusted proxies**
-hint to **Needs attention**. In that mode the hub accepts identity headers from
-every peer.
+When the proxy list is empty, the hub trusts only `127.0.0.1` and `::1`.
+Explicitly setting `HUB_ALLOW_ANY_PEER=true` overrides the list, logs
+`trusted_proxies=trust-all`, and adds a **Trusted proxies** hint to **Needs attention**.
 
 ### Grimmory Bookdrop
 

@@ -82,6 +82,10 @@ func loadOptions() (app.Options, error) {
 	if err != nil {
 		return app.Options{}, err
 	}
+	allowAnyPeer := strings.TrimSpace(os.Getenv("HUB_ALLOW_ANY_PEER"))
+	if allowAnyPeer != "" && allowAnyPeer != "false" && allowAnyPeer != "true" {
+		return app.Options{}, errors.New("HUB_ALLOW_ANY_PEER must be true or false")
+	}
 	return app.Options{
 		Version:        version,
 		ConfigPath:     env("HUB_CONFIG", "/config/services.json"),
@@ -89,6 +93,7 @@ func loadOptions() (app.Options, error) {
 		AdminGroup:     env("HUB_ADMIN_GROUP", "authentik Admins"),
 		DBPath:         env("HUB_DB", "/data/hub.db"),
 		TrustedProxies: trusted,
+		AllowAnyPeer:   allowAnyPeer == "true",
 		WantedLimit:    wantedLimit, DownloadingLimit: downloadingLimit, BookdropLimit: bookdropLimit,
 		Upstreams: app.Upstreams{
 			ABSURL: os.Getenv("ABS_URL"), ABSToken: os.Getenv("ABS_TOKEN"),
@@ -109,9 +114,9 @@ func loadOptions() (app.Options, error) {
 
 func logStartup(logger *log.Logger, port string, opts app.Options, sources []string) {
 	mode := "restricted"
-	if len(opts.TrustedProxies) == 0 {
+	if opts.AllowAnyPeer {
 		mode = "trust-all"
-		logger.Print("WARNING: HUB_TRUSTED_PROXIES is unset. Sign-in headers are accepted from every peer.")
+		logger.Print("WARNING: HUB_ALLOW_ANY_PEER=true. Sign-in headers are accepted from every peer.")
 	}
 	dbPath := opts.DBPath
 	if strings.ContainsAny(dbPath, "?:#@") {

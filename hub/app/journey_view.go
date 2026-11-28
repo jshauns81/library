@@ -213,9 +213,9 @@ func observerAttention(failures map[string]adapters.Failure, tiles map[string]se
 func (h *Server) journeyOverview(ctx context.Context, services []dashboardTile) ([]journeyCard, []attentionItem, error) {
 	var cards []journeyCard
 	var attention []attentionItem
-	if len(h.trusted) == 0 {
+	if h.allowAnyPeer {
 		attention = append(attention, attentionItem{Title: "Trusted proxies", Category: "Configuration", Class: "stale",
-			Problem: "HUB_TRUSTED_PROXIES is unset. Book Hoard accepts sign-in headers from any peer. Set it to the sign-in proxy’s address."})
+			Problem: "HUB_ALLOW_ANY_PEER=true. Book Hoard accepts sign-in headers from any peer. Disable it and set HUB_TRUSTED_PROXIES to the sign-in proxy’s address."})
 	}
 	tiles := make(map[string]service, len(services))
 	now := h.pageNow()
@@ -227,11 +227,9 @@ func (h *Server) journeyOverview(ctx context.Context, services []dashboardTile) 
 			if queue.Count == 1 {
 				books = "book"
 			}
-			fix := serviceFix(tile.service, "/bookdrop")
-			fix.Name = "Review in Grimmory"
 			attention = append(attention, attentionItem{
 				Title:    fmt.Sprintf("%d %s waiting in Bookdrop", queue.Count, books),
-				Category: "Bookdrop queue", Class: "waiting", Fix: fix,
+				Category: "Bookdrop queue", Class: "waiting", Fix: serviceFix(tile.service, "/bookdrop"),
 			})
 		}
 		switch tile.State {
@@ -270,7 +268,8 @@ func (h *Server) journeyOverview(ctx context.Context, services []dashboardTile) 
 			title = "Untitled Book"
 		}
 		format, stage := formatName(j.Format), stageLabel(j.Stage, j.Format)
-		warning := h.journeyWarning(j, now, tiles[lazyLibrarianID], tiles[grimmoryID])
+		j, pending := h.withPendingSince(j, now)
+		warning := h.journeyWarning(j, now, tiles[lazyLibrarianID], tiles[grimmoryID], pending)
 		steps, err := h.series.db.JourneySteps(ctx, j.ID)
 		if err != nil {
 			return cards, attention, err
@@ -324,8 +323,11 @@ func serviceFix(tile service, path string) bookLink {
 		link = "/#service-" + tile.ID
 	}
 	name := "Open " + tile.Name
-	if path == "/history" {
+	switch path {
+	case "/history":
 		name = "Open " + tile.Name + " history"
+	case "/bookdrop":
+		name = "Review in Grimmory"
 	}
 	return bookLink{name, link}
 }
@@ -360,8 +362,12 @@ func (h *Server) journeyTimelines(ctx context.Context, journeys []store.Journey,
 		if err != nil {
 			return nil, err
 		}
+		j, pending := h.withPendingSince(j, now)
+		if pending && len(steps) > 0 && steps[len(steps)-1].Stage == store.StageBookdrop {
+			steps[len(steps)-1].At = j.Since
+		}
 		timeline := journeyTimeline{Format: formatName(j.Format), Current: stageLabel(j.Stage, j.Format), Steps: steps,
-			Warning: h.journeyWarning(j, now, lazy, grimmory)}
+			Warning: h.journeyWarning(j, now, lazy, grimmory, pending)}
 		if j.Hidden {
 			timeline.Current = "Last observed stage was " + timeline.Current
 		}
@@ -382,19 +388,23 @@ func (h *Server) journeyTimelines(ctx context.Context, journeys []store.Journey,
 	return timelines, nil
 }
 
-func (h *Server) journeyWarning(j store.Journey, now time.Time, lazy, grimmory service) journeyWarning {
+func (h *Server) withPendingSince(j store.Journey, now time.Time) (store.Journey, bool) {
+	if j.Hidden || j.Stage != store.StageBookdrop {
+		return j, false
+	}
+	since, pending := h.series.observations.PendingSince(j.ID)
+	if pending && !since.IsZero() && !since.After(now) {
+		j.Since = since
+	}
+	return j, pending
+}
+
+func (h *Server) journeyWarning(j store.Journey, now time.Time, lazy, grimmory service, pending bool) journeyWarning {
 	if j.Hidden || j.Stage == store.StageLibrary {
 		return journeyWarning{}
 	}
 	if j.Stage == store.StageBookdrop {
-		since, pending := h.series.observations.PendingSince(j.ID)
-		if !pending {
-			return journeyWarning{}
-		}
-		if !since.IsZero() && !since.After(now) {
-			j.Since = since
-		}
-		if h.journeyLimits.stuck(j, now) {
+		if pending && h.journeyLimits.stuck(j, now) {
 			return journeyWarning{Label: "Stuck", Class: "waiting", Fix: serviceFix(grimmory, "/bookdrop")}
 		}
 		return journeyWarning{}

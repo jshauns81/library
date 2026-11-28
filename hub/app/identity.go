@@ -15,16 +15,17 @@ type reader struct {
 }
 
 func readReader(headers http.Header, adminGroup string) reader {
+	username := strings.TrimSpace(headers.Get("X-authentik-username"))
+	if username == "" {
+		return reader{}
+	}
 	who := reader{
-		Username: headers.Get("X-authentik-username"),
+		Username: username,
 		Name:     headers.Get("X-authentik-name"),
 		Email:    headers.Get("X-authentik-email"),
 	}
 	if who.Name == "" {
 		who.Name = who.Username
-	}
-	if who.Name == "" {
-		who.Name = "reader"
 	}
 	for group := range strings.SplitSeq(headers.Get("X-authentik-groups"), "|") {
 		if group != "" && group == adminGroup {

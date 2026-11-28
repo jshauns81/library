@@ -41,10 +41,6 @@ func sameOrigin(r *http.Request) bool {
 }
 
 func (h *Server) validPost(w http.ResponseWriter, r *http.Request, who reader) bool {
-	if strings.TrimSpace(who.Username) == "" {
-		http.Error(w, "sign in to continue", http.StatusUnauthorized)
-		return false
-	}
 	contentType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if !sameOrigin(r) || contentType != "application/x-www-form-urlencoded" {
 		http.Error(w, "invalid form origin", http.StatusForbidden)

@@ -12,3 +12,17 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+  - package-ecosystem: docker
+    directory: /hub
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+  - package-ecosystem: docker-compose
+    directories:
+      - /stack
+      - /relay
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
