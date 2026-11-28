@@ -35,6 +35,11 @@ func loadConfig(path string) (config, error) {
 	}
 
 	cfg := config{Title: "Library"}
-	err = json.Unmarshal(data, &cfg)
-	return cfg, err
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return config{}, err
+	}
+	if cfg.Services == nil {
+		return config{}, errors.New("services.json has no \"services\" list")
+	}
+	return cfg, nil
 }

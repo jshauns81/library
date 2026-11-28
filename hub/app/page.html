@@ -16,7 +16,7 @@ footer{margin-top:28px;color:var(--muted);font-size:.8rem}
 <ul>{{range .Services}}<li class="tile" data-id="{{.ID}}"><span class="dot" title="checking"></span><div><h2>{{if .URL}}<a href="{{.URL}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{if .Admin}} <span class="tag">admin</span>{{end}}</h2><p>{{.Blurb}}{{if .LAN}} <a class="lan" href="{{.LAN}}">LAN</a>{{end}}</p></div></li>{{end}}</ul><footer>Status refreshes every {{.CacheSeconds}}s. <a href="/outpost.goauthentik.io/sign_out">Sign out</a></footer>
 </main><script>
 async function refresh(){try{const r=await fetch('api/status');const d=await r.json();
-for(const [id,s] of Object.entries(d.status)){const el=document.querySelector(`[data-id="${id}"] .dot`);if(!el)continue;
+for(const [id,s] of Object.entries(d.status)){const el=document.querySelector(`[data-id="${CSS.escape(id)}"] .dot`);if(!el)continue;
 el.className='dot '+(s.up?'up':'down');el.title=s.up?`up (${s.code}, ${s.ms} ms)`:`down (${s.error||s.code})`;}}catch(e){}}
 refresh();setInterval(refresh,{{.RefreshMillis}});
 </script></body></html>
