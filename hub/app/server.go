@@ -3,18 +3,24 @@ package app
 import (
 	"bytes"
 	"context"
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"html/template"
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
 
 //go:embed page.html
 var pageHTML string
+
+//go:embed assets/*
+var assets embed.FS
+
+const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 var page = template.Must(template.New("hub").Funcs(template.FuncMap{
 	"shortTime": func(t *time.Time) string { return t.Local().Format("15:04") },
@@ -90,12 +96,23 @@ func (h *Server) Close() error {
 
 func (h *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Security-Policy", contentSecurityPolicy)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if r.Method != http.MethodGet {
 		send(w, http.StatusNotImplemented, "text/plain", []byte("unsupported method"))
 		return
 	}
 	path := r.URL.EscapedPath()
 	switch path {
+	case "/assets/dragon-32.webp", "/assets/dragon-192.webp":
+		serveAsset(w, path, "image/webp")
+		return
+	case "/assets/hoard.css":
+		serveAsset(w, path, "text/css; charset=utf-8")
+		return
+	case "/assets/hoard.js":
+		serveAsset(w, path, "text/javascript; charset=utf-8")
+		return
 	case "/healthz":
 		send(w, http.StatusOK, "text/plain", []byte("ok"))
 		return
@@ -144,6 +161,9 @@ func (h *Server) render(w http.ResponseWriter, cfg config, who visitor, services
 	if title == "" {
 		title = cfg.Title
 	}
+	if title == "Library" || title == "Book Hoard" {
+		title = ""
+	}
 	pageData := struct {
 		Title         string
 		Name          string
@@ -161,6 +181,16 @@ func (h *Server) render(w http.ResponseWriter, cfg config, who visitor, services
 		return
 	}
 	send(w, http.StatusOK, "text/html; charset=utf-8", body.Bytes())
+}
+
+func serveAsset(w http.ResponseWriter, path, contentType string) {
+	data, err := assets.ReadFile(strings.TrimPrefix(path, "/"))
+	if err != nil {
+		http.Error(w, "asset unavailable", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	send(w, http.StatusOK, contentType, data)
 }
 
 func sendJSON(w http.ResponseWriter, response any) {

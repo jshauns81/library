@@ -98,8 +98,8 @@ headers are evaluated per request. Responses use `Cache-Control: no-store`.
 From the repository root, try the image with synthetic identity headers.
 
 ```sh
-docker build -t library-hub:0.3.0 hub/
-docker run -d --rm --name library-hub-smoke -p 127.0.0.1:8080:8080 library-hub:0.3.0
+docker build -t library-hub:0.4.0 hub/
+docker run -d --rm --name library-hub-smoke -p 127.0.0.1:8080:8080 library-hub:0.4.0
 curl -fsS -H 'X-authentik-username: test-reader' http://localhost:8080/
 curl -fsS -H 'X-authentik-groups: readers|authentik Admins' http://localhost:8080/api/services
 docker exec library-hub-smoke /library-hub healthcheck

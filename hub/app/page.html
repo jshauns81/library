@@ -1,75 +1,58 @@
-<!doctype html>
+{{define "head"}}<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{.Title}}</title>
-<style>
-:root{color-scheme:dark;--bg:#161a1d;--card:#1f2428;--text:#e6e9ec;--muted:#9aa4ad;--primary:#34a1f4;--up:#3ccf7a;--down:#ef5b5b}
-*{box-sizing:border-box}
-body{margin:0;font:16px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;background:var(--bg);color:var(--text)}
-main{max-width:880px;margin:auto;padding:28px 16px}
-h1,h2,h3,p{margin:0}
-h1{font-size:1.6rem}
-h2{font-size:1.22rem;margin-bottom:12px}
-h3{font-size:1.05rem;overflow-wrap:anywhere}
-section{margin-top:24px}
-.sub,.detail,footer{color:var(--muted)}
-.detail{font-size:.875rem}
-a{color:var(--primary);text-decoration:none}
-a:hover{text-decoration:underline}
-a:focus-visible{outline:2px solid var(--primary);outline-offset:3px;border-radius:2px}
-ul{list-style:none;padding:0;margin:0}
-.tiles{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
-.shelf,.tile{background:var(--card);border-radius:12px;padding:16px}
-.shelf + .shelf{margin-top:12px}
-.shelf-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 12px}
-.shelf ul{margin-top:8px}
-.book{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:1px 12px;padding:9px 0;overflow-wrap:anywhere}
-.book + .book{border-top:1px solid #3a4148}
-.book .detail{grid-column:1}
-progress{grid-column:2;grid-row:1 / span 2;width:clamp(52px,15vw,100px);height:8px;accent-color:var(--primary)}
-.tile{display:flex;gap:12px;align-items:flex-start}
-.tile>div{min-width:0}
-.tile p{margin-top:4px}
-.lan{margin-left:6px}
-.tag{font-size:.75rem;color:var(--muted);border:1px solid #3a4148;border-radius:6px;padding:1px 5px;white-space:nowrap}
-.dot{flex:none;width:10px;height:10px;border-radius:50%;margin-top:7px;background:#626a70}
-.dot.up{background:var(--up)}
-.dot.down{background:var(--down)}
-.stale{color:var(--down)}
-.badges{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
-.placeholders{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
-.placeholders section{padding:12px 16px;border:1px dashed #3a4148;border-radius:12px}
-.placeholders h2{margin-bottom:2px;font-size:1rem}
-footer{margin-top:28px;font-size:.8rem}
-</style>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Book Hoard{{if .Title}} · {{.Title}}{{end}}</title>
+<link rel="icon" href="/assets/dragon-32.webp" type="image/webp" sizes="32x32">
+<link rel="stylesheet" href="/assets/hoard.css">
+<script src="/assets/hoard.js"></script>
 </head>
 <body>
-<main>
-<header>
-<h1>{{.Title}}</h1>
-<p class="sub">Hi {{.Name}}.</p>
+<div class="app">
+<header class="topbar">
+<a class="brand" href="/">
+<img src="/assets/dragon-192.webp" width="48" height="48" alt="">
+<span><span class="brand-name">Book Hoard</span><span class="detail greeting">Hi {{.Name}}</span></span>
+</a>
+<button class="button" type="button" id="theme-toggle" aria-pressed="false" hidden>Dark theme</button>
 </header>
-
-<section id="continue" aria-labelledby="continue-title">
-<h2 id="continue-title">Continue</h2>
+{{end}}
+{{define "foot"}}
+<footer>
+{{if .CacheSeconds}}<span>Status refreshes every {{.CacheSeconds}}s.</span>{{end}}
+<a href="/outpost.goauthentik.io/sign_out">Sign out</a>
+</footer>
+</div>
+</body>
+</html>
+{{end}}
+{{define "time"}}<time datetime="{{.Format "2006-01-02T15:04:05Z07:00"}}">{{shortTime .}}</time>{{end}}
+{{template "head" .}}
+<main aria-label="Home">
+<section id="continue" aria-labelledby="continue-title" data-refresh="{{.RefreshMillis}}">
+<h1 id="continue-title" class="section-title">Continue</h1>
 {{range .Continue}}
 <div class="shelf">
 <div class="shelf-head">
-<h3>{{.Name}}</h3>
-{{if and .StaleSince .UpdatedAt}}<span class="detail stale">stale since <time datetime="{{.StaleSince.Format "2006-01-02T15:04:05Z07:00"}}">{{shortTime .StaleSince}}</time></span>
-{{else if .UpdatedAt}}<span class="detail">Updated <time datetime="{{.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{shortTime .UpdatedAt}}</time></span>{{end}}
+<h2>{{.Name}}</h2>
+{{if and .StaleSince .UpdatedAt}}<span class="detail stale">Stale since {{template "time" .StaleSince}}</span>
+{{else if .UpdatedAt}}<span class="detail">Updated {{template "time" .UpdatedAt}}</span>{{end}}
 </div>
 {{if eq .Mode "recent"}}
 <p class="detail">{{if .Items}}Recently added{{else if .UpdatedAt}}No recently added books{{else if .StaleSince}}Library unavailable{{else}}Waiting for library data{{end}}</p>
 {{end}}
-{{if .Items}}<ul>
+{{if .Items}}<ul class="continue-grid" role="list">
 {{range .Items}}
-<li class="book">
-<div>{{if .URL}}<a href="{{.URL}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</div>
-<div class="detail">{{.Kind}}{{if .Author}} · {{.Author}}{{end}}{{if .Progress}} · {{.Percent}}%{{end}}</div>
-{{if .Progress}}<progress aria-label="{{.Title}} progress" value="{{.Percent}}" max="100"></progress>{{end}}
+<li class="book{{if .Progress}} bookmarked{{end}}">
+<div class="cover" aria-hidden="true"><span>{{.Kind}}</span><strong>{{.Title}}</strong><span>{{.Author}}</span></div>
+<div class="book-main">
+<p class="detail kind">{{.Kind}}</p>
+<h3>{{if .URL}}<a href="{{.URL}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</h3>
+{{if .Author}}<p class="detail">{{.Author}}</p>{{end}}
+{{if .Progress}}<progress aria-label="{{.Title}} progress" value="{{.Percent}}" max="100"></progress>
+<p class="detail percent">{{.Percent}}%</p>{{end}}
+</div>
 </li>
 {{end}}
 </ul>{{end}}
@@ -79,57 +62,30 @@ footer{margin-top:28px;font-size:.8rem}
 
 {{if .Admin}}
 <div class="placeholders">
-<section><h2>On the way</h2><p class="detail">Planned for a future release</p></section>
-<section><h2>Needs attention</h2><p class="detail">Planned for a future release</p></section>
+<section><h2 class="section-title">On the way</h2><p class="panel detail">Planned for a future release</p></section>
+<section><h2 class="section-title">Needs attention</h2><p class="panel detail">Planned for a future release</p></section>
 </div>
 {{end}}
 
 <section id="services" aria-labelledby="services-title">
-<h2 id="services-title">Services</h2>
-<ul class="tiles">
+<h2 id="services-title" class="section-title">Services</h2>
+<ul class="tiles" role="list">
 {{range .Services}}
 <li class="tile" data-id="{{.ID}}">
-<span class="dot {{.Badge}}" aria-hidden="true"></span>
-<div>
+<div class="tile-head">
 <h3>{{if .URL}}<a href="{{.URL}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{if .Admin}} <span class="tag">admin</span>{{end}}</h3>
-<p class="detail">{{.Blurb}}{{if .LAN}} <a class="lan" href="{{.LAN}}">LAN</a>{{end}}</p>
-{{if or .Counts .State}}
+{{if .State}}<span class="status {{.Badge}}">{{.State}}</span>{{end}}
+</div>
+{{if or .Blurb .LAN}}<p class="detail">{{.Blurb}}{{if .LAN}} <a href="{{.LAN}}">LAN</a>{{end}}</p>{{end}}
+{{if or .Counts (and .StaleSince .UpdatedAt)}}
 <div class="badges">
 {{range .Counts}}<span class="tag">{{.Label}} {{.Value}}</span>{{end}}
-{{if and .StaleSince .UpdatedAt}}<span class="detail stale">stale since <time datetime="{{.StaleSince.Format "2006-01-02T15:04:05Z07:00"}}">{{shortTime .StaleSince}}</time></span>
-{{else if .State}}<span class="detail">{{.State}}</span>{{end}}
+{{if and .StaleSince .UpdatedAt}}<span class="detail stale">stale since {{template "time" .StaleSince}}</span>{{end}}
 </div>
 {{end}}
-</div>
 </li>
 {{end}}
 </ul>
 </section>
-<footer>Status refreshes every {{.CacheSeconds}}s. <a href="/outpost.goauthentik.io/sign_out">Sign out</a></footer>
 </main>
-<script>
-let refreshing = false;
-async function refresh() {
-  if (refreshing || document.hidden) return;
-  refreshing = true;
-  try {
-    const response = await fetch(location.pathname, {redirect: 'error'});
-    if (!response.ok) return;
-    const updated = new DOMParser().parseFromString(await response.text(), 'text/html');
-    for (const id of ['continue', 'services']) {
-      const current = document.getElementById(id);
-      const next = updated.getElementById(id);
-      if (next && !current.contains(document.activeElement) && !current.isEqualNode(next)) {
-        current.replaceWith(next);
-      }
-    }
-  } catch {
-    // Keep the current view until the hub is reachable again.
-  } finally {
-    refreshing = false;
-  }
-}
-setInterval(refresh, {{.RefreshMillis}});
-</script>
-</body>
-</html>
+{{template "foot" .}}

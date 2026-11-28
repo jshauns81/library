@@ -114,7 +114,7 @@ func TestPageEscapesFieldsAndFiltersTiles(t *testing.T) {
 		}
 		body := response.Body.String()
 		for _, want := range []string{
-			"<title>&lt;Override&gt;</title>", "Hi &lt;Reader&gt;", "&lt;Public&gt;",
+			"<title>Book Hoard · &lt;Override&gt;</title>", "Hi &lt;Reader&gt;", "&lt;Public&gt;",
 			`data-id="tile&#34; onclick=&#34;alert(1)"`, "&lt;script&gt;alert(1)&lt;/script&gt;",
 			`href="#ZgotmplZ"`, `href="https://example.org/?a=1&amp;b=2"`,
 			`href="/outpost.goauthentik.io/sign_out"`, "Status refreshes every 20s",
@@ -125,6 +125,24 @@ func TestPageEscapesFieldsAndFiltersTiles(t *testing.T) {
 		}
 		if strings.Contains(body, "Admin Only") != admin || strings.Contains(body, `class="tag">admin`) != admin {
 			t.Errorf("incorrect admin tile visibility for admin=%t", admin)
+		}
+	}
+}
+
+func TestEmbeddedPageAssets(t *testing.T) {
+	handler := &Server{}
+	for path, wantType := range map[string]string{
+		"/assets/dragon-32.webp":  "image/webp",
+		"/assets/dragon-192.webp": "image/webp",
+		"/assets/hoard.css":       "text/css; charset=utf-8",
+		"/assets/hoard.js":        "text/javascript; charset=utf-8",
+	} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusOK || response.Body.Len() == 0 ||
+			response.Header().Get("Content-Type") != wantType ||
+			response.Header().Get("Content-Security-Policy") != contentSecurityPolicy {
+			t.Errorf("unexpected asset response for %s: %d %v", path, response.Code, response.Header())
 		}
 	}
 }

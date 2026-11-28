@@ -85,7 +85,7 @@ services:
     restart: unless-stopped
 
   library-hub:
-    image: ghcr.io/jshauns81/library-hub:0.3.0   # published by .github/workflows/release.yml
+    image: ghcr.io/jshauns81/library-hub:0.4.0   # published by .github/workflows/release.yml
     container_name: library-hub
     environment:
       - TZ=${TZ}
