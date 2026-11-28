@@ -176,15 +176,15 @@ func matchBookdrop(journeys []store.Journey, files []adapters.BookdropFile) map[
 }
 
 func matchTransfers(journeys []store.Journey, transfers []adapters.FolderTransfer, now time.Time) (map[string]time.Time, []string) {
-	indexes := map[string]*match.Index[string]{
-		match.Ebook: match.NewIndex[string](), match.Audiobook: match.NewIndex[string](),
+	indexes := map[string]*match.PathIndex[string]{
+		match.Ebook: match.NewPathIndex[string](), match.Audiobook: match.NewPathIndex[string](),
 	}
 	for _, j := range journeys {
 		if j.Hidden && j.Stage == store.StageWanted {
 			continue
 		}
 		if index := indexes[j.Format]; index != nil {
-			index.Add(j.ID, j.Book.Identity())
+			index.Add(j.ID, j.Book.Title, j.Book.Authors)
 		}
 	}
 	matches := make(map[string]time.Time)
@@ -218,7 +218,7 @@ func matchTransfers(journeys []store.Journey, transfers []adapters.FolderTransfe
 			}
 			var id string
 			if index := indexes[file.format]; index != nil {
-				id = index.Resolve(match.Identity{Title: file.dir.title, Authors: []string{file.dir.author}}).ID
+				id = index.Find(file.dir.title, file.dir.author)
 			}
 			if id == "" {
 				unmatched = true

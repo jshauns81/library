@@ -51,6 +51,9 @@ The Services normalize their wire data in `hub/adapters`. `hub/match` shares the
 extension table and Book identity rules across catalogue and Journey matching.
 The resolver prefers Hardcover ID, then ISBN or ASIN, then title with full
 author name. It can use a surname with the title when one of the names is
-incomplete. Ties at the strongest tier stay unresolved, and a conflicting
-Hardcover ID rules out a candidate. Syncthing supplies the title and author
-from the transfer path, while Bookdrop can also supply identifiers.
+incomplete. Ties at the strongest tier stay unresolved. A conflicting
+Hardcover ID rules out the candidate across metadata records, and an ISBN or
+ASIN conflict prevents a fallback to title and author. Syncthing uses the title
+and unordered author words from the transfer path. A surname-only folder needs
+a unique match with the same title and Format. Bookdrop can also supply
+identifiers.

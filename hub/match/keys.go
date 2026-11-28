@@ -58,6 +58,7 @@ func asinKey(raw string) string {
 	}
 	return "asin:" + value
 }
+
 func HardcoverID(raw string) int {
 	value, err := strconv.Atoi(strings.Trim(raw, "\" "))
 	if err != nil || value < 1 {

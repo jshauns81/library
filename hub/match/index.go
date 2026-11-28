@@ -135,24 +135,30 @@ func (e *evidence[K]) add(id K, score strength) {
 // Resolve weighs evidence across alternative metadata records. A conflicting
 // Hardcover ID can explain a failed Match but can never identify a Book.
 func (x *Index[K]) Resolve(alternatives ...Identity) Decision[K] {
-	var matched, conflicts evidence[K]
+	scores := make(map[K]strength)
+	disqualified := make(map[K]bool)
+	var conflicts evidence[K]
 	for _, book := range alternatives {
 		consider := func(ids map[K]bool, score strength) {
 			for id := range ids {
 				if known := x.books[id]; known > 0 && book.HardcoverID > 0 && known != book.HardcoverID {
 					conflicts.add(id, score)
+					disqualified[id] = true
 				} else {
-					matched.add(id, score)
+					scores[id] = max(scores[id], score)
 				}
 			}
 		}
-		consider(x.hardcover[book.HardcoverID], hardcoverScore)
-		if matched.score == hardcoverScore {
-			continue
-		}
-		book.editionKeys(func(key string) { consider(x.editions[key], editionScore) })
+		hardcover := x.hardcover[book.HardcoverID]
+		consider(hardcover, hardcoverScore)
+		editionFound := false
+		book.editionKeys(func(key string) {
+			ids := x.editions[key]
+			editionFound = editionFound || len(ids) > 0
+			consider(ids, editionScore)
+		})
 		title := titleKey(book.Title)
-		if title == "" || matched.score >= editionScore {
+		if title == "" || len(hardcover) > 0 || editionFound {
 			continue
 		}
 		for _, author := range book.Authors {
@@ -164,6 +170,15 @@ func (x *Index[K]) Resolve(alternatives ...Identity) Decision[K] {
 				consider(x.fullNames[titleAuthor{title, name.full}], fullNameScore)
 				consider(x.shortNames[key], surnameScore)
 			}
+		}
+	}
+
+	var matched evidence[K]
+	for id, score := range scores {
+		// An edition conflict rules out title and author as a fallback,
+		// even when that evidence came from a different metadata record.
+		if !disqualified[id] && (conflicts.score < editionScore || score >= editionScore) {
+			matched.add(id, score)
 		}
 	}
 	switch len(matched.ids) {

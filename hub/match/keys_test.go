@@ -35,3 +35,27 @@ func TestAudiobookshelfCatalogueAuthors(t *testing.T) {
 		})
 	}
 }
+
+func TestHardcoverID(t *testing.T) {
+	for raw, want := range map[string]int{
+		"42": 42, ` "101" `: 101, "": 0, "0": 0, "-1": 0, "book-42": 0, "999999999999999999999": 0,
+	} {
+		if got := HardcoverID(raw); got != want {
+			t.Errorf("HardcoverID(%q) = %d, want %d", raw, got, want)
+		}
+	}
+}
+
+func TestFileFormat(t *testing.T) {
+	for want, extensions := range map[string][]string{
+		Ebook:     {".EPUB", ".mobi", ".azw", ".azw3", ".pdf", ".fb2", ".kepub", ".cbz", ".cbr", ".cb7"},
+		Audiobook: {".M4B", ".mp3", ".m4a", ".flac", ".opus", ".ogg", ".aac", ".wav"},
+		"":        {"", ".jpg", "epub"},
+	} {
+		for _, ext := range extensions {
+			if got := FileFormat(ext); got != want {
+				t.Errorf("FileFormat(%q) = %q, want %q", ext, got, want)
+			}
+		}
+	}
+}

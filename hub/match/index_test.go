@@ -1,6 +1,10 @@
 package match
 
-import "testing"
+import (
+	"maps"
+	"slices"
+	"testing"
+)
 
 func TestResolveBestEvidence(t *testing.T) {
 	const title = "Harbor of Lanterns"
@@ -32,5 +36,77 @@ func TestResolveBestEvidence(t *testing.T) {
 				t.Fatalf("decision = %+v", got)
 			}
 		})
+	}
+}
+
+func TestResolveHardcoverConflictsAcrossAlternatives(t *testing.T) {
+	const isbn = "9780000000019"
+	index := NewIndex[string]()
+	index.Add("edition", Identity{HardcoverID: 101, ISBNs: []string{isbn}, ASINs: []string{"B0000000OZ"}})
+	index.Add("title", Identity{Title: "Other", Authors: []string{"Alice Example"}})
+	index.Add("compatible", Identity{HardcoverID: 102, ASINs: []string{"B0000000OA"}})
+
+	title := Identity{Title: "Other", Authors: []string{"Alice Example"}}
+	conflict := Identity{HardcoverID: 999, ISBNs: []string{isbn}}
+	for _, test := range []struct {
+		name         string
+		alternatives []Identity
+		want         Decision[string]
+	}{
+		{"ISBN conflict stops the same record's fallback",
+			[]Identity{{HardcoverID: 999, ISBNs: []string{isbn}, Title: title.Title, Authors: title.Authors}},
+			Decision[string]{Issue: Conflict, Candidates: map[string]bool{"edition": true}}},
+		{"ASIN conflict blocks a weaker alternative",
+			[]Identity{title, {HardcoverID: 999, ASINs: []string{"B0000000OZ"}}},
+			Decision[string]{Issue: Conflict, Candidates: map[string]bool{"edition": true}}},
+		{"conflict disqualifies the same Book across alternatives",
+			[]Identity{{HardcoverID: 101}, conflict},
+			Decision[string]{Issue: Conflict, Candidates: map[string]bool{"edition": true}}},
+		{"a compatible edition can still identify a different Book",
+			[]Identity{{ISBNs: []string{isbn}, ASINs: []string{"B0000000OA"}}, conflict},
+			Decision[string]{ID: "compatible", Provenance: Edition}},
+		{"an exact Hardcover ID takes precedence for a compatible Book",
+			[]Identity{{HardcoverID: 102, ISBNs: []string{isbn}}, {HardcoverID: 101}},
+			Decision[string]{ID: "compatible", Provenance: Hardcover}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			reversed := slices.Clone(test.alternatives)
+			slices.Reverse(reversed)
+			for _, alternatives := range [][]Identity{test.alternatives, reversed} {
+				got := index.Resolve(alternatives...)
+				if got.ID != test.want.ID || got.Provenance != test.want.Provenance ||
+					got.Issue != test.want.Issue || !maps.Equal(got.Candidates, test.want.Candidates) {
+					t.Errorf("Resolve(%+v) = %+v, want %+v", alternatives, got, test.want)
+				}
+			}
+		})
+	}
+}
+
+func TestIncludesAuthor(t *testing.T) {
+	index := NewIndex[int]()
+	index.Add(1, Identity{Title: "Harbor of Lanterns", Authors: []string{"Sample III, Casey", "Example Writer", ""}})
+	index.Add(2, Identity{Authors: []string{"Anonymous"}})
+	for author, want := range map[string]bool{
+		"Casey Sample Jr.": true,
+		"Sample":           true,
+		"Writer, Example":  true,
+		"Anonymous":        true,
+		"Casey Reader":     false,
+		"":                 false,
+	} {
+		if got := index.IncludesAuthor(author); got != want {
+			t.Errorf("IncludesAuthor(%q) = %t, want %t", author, got, want)
+		}
+	}
+}
+
+func TestProvenanceRank(t *testing.T) {
+	for provenance, want := range map[string]int{
+		Hardcover: 4, Edition: 3, TitleAuthor: 2, "": 0, "other": 0,
+	} {
+		if got := ProvenanceRank(provenance); got != want {
+			t.Errorf("ProvenanceRank(%q) = %d, want %d", provenance, got, want)
+		}
 	}
 }
