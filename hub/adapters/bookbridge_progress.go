@@ -17,10 +17,16 @@ type BookBridgeProgress struct {
 }
 
 func NewBookBridgeProgress(base, readerList, authHeader string, timeout time.Duration) (*BookBridgeProgress, error) {
-	c, err := newClient(base, timeout)
+	bridge, err := NewBookBridge(base, timeout)
 	if err != nil {
 		return nil, err
 	}
+	return bridge.Progress(readerList, authHeader, timeout)
+}
+
+func (b *BookBridge) Progress(readerList, authHeader string, timeout time.Duration) (*BookBridgeProgress, error) {
+	c := b.client
+	c.timeout = timeout
 	authHeader = strings.TrimSpace(authHeader)
 	switch http.CanonicalHeaderKey(authHeader) {
 	case "":
@@ -71,9 +77,9 @@ func (b *BookBridgeProgress) Positions(ctx context.Context, reader string, ids m
 	body, err := b.progressFeed(ctx, path, headers)
 	if err != nil {
 		var failure Failure
-		if errors.As(err, &failure) && (failure.Status == http.StatusUnauthorized ||
+		if errors.As(err, &failure) && (failure.Status == http.StatusUnauthorized || failure.Status == http.StatusForbidden ||
 			failure.Status >= 300 && failure.Status < 400) {
-			return nil, Failure{Code: "bridge_remote_auth_refused"}
+			return nil, Failure{Code: "bridge_remote_auth_refused", Status: failure.Status}
 		}
 		return nil, err
 	}

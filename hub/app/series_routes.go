@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
-	"log"
 	"mime"
 	"net/http"
 	"net/url"
@@ -27,6 +26,12 @@ func (h *Server) csrfToken(who visitor) string {
 
 func sameOrigin(r *http.Request) bool {
 	origins := r.Header.Values("Origin")
+	if len(origins) == 0 || (len(origins) == 1 && origins[0] == "null") {
+		// The no-referrer policy can hide the Origin of a browser form POST.
+		// Fetch Metadata still identifies a navigation from this origin.
+		sites := r.Header.Values("Sec-Fetch-Site")
+		return len(sites) == 1 && sites[0] == "same-origin"
+	}
 	if len(origins) != 1 {
 		return false
 	}
@@ -80,7 +85,7 @@ type seriesSearchPage struct {
 
 func (h *Server) serveSeries(w http.ResponseWriter, r *http.Request, who visitor) {
 	if h.series == nil || strings.TrimSpace(who.Username) == "" {
-		renderPageError(w, who, http.StatusNotFound)
+		h.renderPageError(w, who, http.StatusNotFound)
 		return
 	}
 	path := strings.TrimPrefix(r.URL.EscapedPath(), "/series/")
@@ -93,14 +98,14 @@ func (h *Server) serveSeries(w http.ResponseWriter, r *http.Request, who visitor
 	id, err := strconv.Atoi(parts[0])
 	if err != nil || seriesPath(id) != "/series/"+parts[0] || id <= 0 ||
 		(len(parts) != 1 && (len(parts) != 3 || parts[1] != "books")) {
-		renderPageError(w, who, http.StatusNotFound)
+		h.renderPageError(w, who, http.StatusNotFound)
 		return
 	}
 	var bookID int
 	if len(parts) == 3 {
 		bookID, err = strconv.Atoi(parts[2])
 		if err != nil || bookID <= 0 || strconv.Itoa(bookID) != parts[2] {
-			renderPageError(w, who, http.StatusNotFound)
+			h.renderPageError(w, who, http.StatusNotFound)
 			return
 		}
 	}
@@ -110,7 +115,7 @@ func (h *Server) serveSeries(w http.ResponseWriter, r *http.Request, who visitor
 		return
 	}
 	if !followed && !who.Admin {
-		renderPageError(w, who, http.StatusNotFound)
+		h.renderPageError(w, who, http.StatusNotFound)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
@@ -125,13 +130,13 @@ func (h *Server) serveSeries(w http.ResponseWriter, r *http.Request, who visitor
 			renderTemplate(w, http.StatusAccepted, "series-loading", struct {
 				pageIdentity
 				URL string
-			}{pageIdentity: pageIdentity{Title: "Loading series", Name: who.Name}, URL: novelsURL(r.URL.EscapedPath(), r.URL.Query().Get("novels") == "1")})
+			}{pageIdentity: pageIdentity{Title: "Loading series", Name: who.Name, Version: h.version}, URL: novelsURL(r.URL.EscapedPath(), r.URL.Query().Get("novels") == "1")})
 		case errors.Is(err, sql.ErrNoRows) || failure.Status == http.StatusNotFound:
-			renderPageError(w, who, http.StatusNotFound)
+			h.renderPageError(w, who, http.StatusNotFound)
 		case failure.Code == "series_queue_full":
-			renderPageError(w, who, http.StatusServiceUnavailable)
+			h.renderPageError(w, who, http.StatusServiceUnavailable)
 		default:
-			renderPageError(w, who, http.StatusBadGateway)
+			h.renderPageError(w, who, http.StatusBadGateway)
 		}
 		return
 	}
@@ -145,7 +150,7 @@ func (h *Server) serveSeries(w http.ResponseWriter, r *http.Request, who visitor
 			}
 		}
 		if member == nil {
-			renderPageError(w, who, http.StatusNotFound)
+			h.renderPageError(w, who, http.StatusNotFound)
 			return
 		}
 	}
@@ -158,17 +163,17 @@ func (h *Server) serveSeries(w http.ResponseWriter, r *http.Request, who visitor
 
 func (h *Server) searchSeries(w http.ResponseWriter, r *http.Request, who visitor) {
 	if !who.Admin {
-		renderPageError(w, who, http.StatusNotFound)
+		h.renderPageError(w, who, http.StatusNotFound)
 		return
 	}
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
 	view := seriesSearchPage{
-		pageIdentity: pageIdentity{Title: "Find a series", Name: who.Name},
+		pageIdentity: pageIdentity{Title: "Find a series", Name: who.Name, Version: h.version},
 		Query:        query, CanSearch: h.series.source != nil,
 	}
 	followed, err := h.series.db.followed(r.Context())
 	if err != nil {
-		renderPageError(w, who, http.StatusServiceUnavailable)
+		h.renderPageError(w, who, http.StatusServiceUnavailable)
 		return
 	}
 	code := http.StatusOK
@@ -180,14 +185,17 @@ func (h *Server) searchSeries(w http.ResponseWriter, r *http.Request, who visito
 	case len(query) > 150:
 		view.Error, code = "Enter a shorter Series name.", http.StatusBadRequest
 	case !view.CanSearch:
-		renderPageError(w, who, http.StatusServiceUnavailable)
+		h.renderPageError(w, who, http.StatusServiceUnavailable)
 		return
 	default:
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()
 		results, err := h.series.source.Search(ctx, query)
+		if r.Context().Err() == nil {
+			h.series.observerHealth.record(hardcoverObserver, err)
+		}
 		if err != nil {
-			renderPageError(w, who, http.StatusBadGateway)
+			h.renderPageError(w, who, http.StatusBadGateway)
 			return
 		}
 		ids := make(map[int]bool, len(followed))
@@ -220,7 +228,7 @@ func (h *Server) renderSeries(w http.ResponseWriter, r *http.Request, who visito
 	if member == nil || loadJourneys {
 		entries, err = h.series.db.followed(r.Context())
 		if err != nil {
-			renderPageError(w, who, http.StatusServiceUnavailable)
+			h.renderPageError(w, who, http.StatusServiceUnavailable)
 			return
 		}
 	}
@@ -234,7 +242,7 @@ func (h *Server) renderSeries(w http.ResponseWriter, r *http.Request, who visito
 			return
 		}
 	}
-	view := seriesPage{pageIdentity: pageIdentity{Title: result.Name, Name: who.Name},
+	view := seriesPage{pageIdentity: pageIdentity{Title: result.Name, Name: who.Name, Version: h.version},
 		ID: result.ID, Admin: who.Admin, Author: result.Author.Name, Description: result.Description, Followed: followed, CanFollow: who.Admin,
 		CSRF: h.csrfToken(who), NovelsOnly: r.URL.Query().Get("novels") == "1"}
 	canQueue := who.Admin && h.series.lazy != nil
@@ -246,7 +254,7 @@ func (h *Server) renderSeries(w http.ResponseWriter, r *http.Request, who visito
 		if action := r.URL.Query().Get("confirm"); action != "" {
 			confirmation, ok := confirmBook(book, action, view.NovelsOnly, r.URL.Query().Get("return") == "timeline", result.ID, view.CSRF)
 			if !ok {
-				renderPageError(w, who, http.StatusNotFound)
+				h.renderPageError(w, who, http.StatusNotFound)
 				return
 			}
 			view.Confirm = &confirmation
@@ -311,7 +319,7 @@ func (h *Server) seriesAction(w http.ResponseWriter, r *http.Request, who visito
 			return
 		}
 		if !followed || bookID == 0 {
-			renderPageError(w, who, http.StatusNotFound)
+			h.renderPageError(w, who, http.StatusNotFound)
 			return
 		}
 		switch action {
@@ -349,12 +357,12 @@ func (h *Server) seriesAction(w http.ResponseWriter, r *http.Request, who visito
 
 func renderTemplate(w http.ResponseWriter, code int, name string, data any) {
 	if err := executeTemplate(w, code, name, data); err != nil {
-		log.Print("could not render hub page")
+		logFailure("render hub page", err)
 		http.Error(w, "could not render page", http.StatusInternalServerError)
 	}
 }
 
-func renderPageError(w http.ResponseWriter, who visitor, code int) {
+func (h *Server) renderPageError(w http.ResponseWriter, who visitor, code int) {
 	title, message := "Page unavailable", "Try opening the page again in a moment."
 	switch code {
 	case http.StatusNotFound:
@@ -367,5 +375,5 @@ func renderPageError(w http.ResponseWriter, who visitor, code int) {
 	renderTemplate(w, code, "page-error", struct {
 		pageIdentity
 		Message string
-	}{pageIdentity{Title: title, Name: who.Name}, message})
+	}{pageIdentity{Title: title, Name: who.Name, Version: h.version}, message})
 }

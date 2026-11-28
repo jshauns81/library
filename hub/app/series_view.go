@@ -14,6 +14,7 @@ import (
 type pageIdentity struct {
 	Title        string
 	Name         string
+	Version      string
 	CacheSeconds int
 }
 

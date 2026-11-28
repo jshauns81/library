@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 
 	"github.com/jshauns81/library/hub/adapters"
 )
@@ -95,8 +96,12 @@ func (t journeyTargets) match(entry adapters.CatalogBook, bookID int, links map[
 
 func (h *seriesHub) journeyTargets(ctx context.Context, index matchIndex) (journeyTargets, error) {
 	journeys, err := readJourneys(ctx, h.db.db, h.journeySource, "")
-	if err != nil || len(journeys) == 0 {
+	if err != nil {
 		return journeyTargets{}, err
+	}
+	journeys = slices.DeleteFunc(journeys, func(j journey) bool { return j.Stage == stageLibrary })
+	if len(journeys) == 0 {
+		return journeyTargets{}, nil
 	}
 	matches, err := h.db.matches(ctx)
 	if err != nil {

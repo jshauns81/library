@@ -22,6 +22,7 @@
 {{end}}
 {{define "foot"}}
 <footer>
+{{if .Version}}<span>Version {{.Version}}</span>{{end}}
 {{if .CacheSeconds}}<span>Status refreshes every {{.CacheSeconds}}s.</span>{{end}}
 <a href="/outpost.goauthentik.io/sign_out">Sign out</a>
 </footer>

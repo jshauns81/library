@@ -71,7 +71,7 @@ func (s *snapshotDB) saveAcquisition(ctx context.Context, job adapterJob, value 
 	case !errors.Is(err, sql.ErrNoRows):
 		return err
 	}
-	if err := observeJourneys(ctx, tx, job.sourceKey, value.updatedAt, previous.WantedBooks, value.data.WantedBooks); err != nil {
+	if err := observeJourneys(ctx, tx, job.sourceKey, value.updatedAt, previous.WantedBooks, value.data.WantedBooks, job.observed); err != nil {
 		return err
 	}
 	if err := saveSnapshot(ctx, tx, job, value); err != nil {
@@ -80,7 +80,7 @@ func (s *snapshotDB) saveAcquisition(ctx context.Context, job adapterJob, value 
 	return tx.Commit()
 }
 
-func observeJourneys(ctx context.Context, tx *sql.Tx, source string, now time.Time, previous, current []adapters.WantedBook) error {
+func observeJourneys(ctx context.Context, tx *sql.Tx, source string, now time.Time, previous, current []adapters.WantedBook, observed func(journey) bool) error {
 	existing, err := readJourneys(ctx, tx, source, "")
 	if err != nil {
 		return err
@@ -194,7 +194,7 @@ func observeJourneys(ctx context.Context, tx *sql.Tx, source string, now time.Ti
 	for id, j := range old {
 		// Leaving both active lists ends the observation. A later library Match
 		// can still record arrival during the retention period.
-		if _, present := want[id]; !present && (j.Stage == stageWanted || j.Stage == stageDownloading) && !j.Hidden {
+		if journeyStage(want[id].State) == "" && j.Stage != stageLibrary && !j.Hidden && (observed == nil || !observed(j)) {
 			if _, err := tx.ExecContext(ctx, "UPDATE book_journeys SET hidden_at = ?, failed = 0 WHERE id = ?", at, id); err != nil {
 				return err
 			}
@@ -291,6 +291,28 @@ func (s *snapshotDB) expireJourneys(ctx context.Context, now time.Time) error {
 	cutoff := now.UTC().Add(-journeyRetention).Format(time.RFC3339)
 	_, err := s.db.ExecContext(ctx, "DELETE FROM book_journeys WHERE arrived_at <= ? OR hidden_at <= ?", cutoff, cutoff)
 	return err
+}
+
+// arrivedCopies lets a scan recheck known copies without matching arrived Journeys again.
+func (s *snapshotDB) arrivedCopies(ctx context.Context, source, serviceID string) (map[string][]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT l.item_id, l.journey_id FROM book_journey_links l
+		JOIN book_journeys j ON j.id = l.journey_id
+		WHERE j.source = ? AND l.source = ? AND j.arrived_at IS NOT NULL
+	`, source, serviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	copies := make(map[string][]string)
+	for rows.Next() {
+		var item, id string
+		if err := rows.Scan(&item, &id); err != nil {
+			return nil, err
+		}
+		copies[item] = append(copies[item], id)
+	}
+	return copies, rows.Err()
 }
 
 func recordArrivals(ctx context.Context, tx *sql.Tx, serviceID string, matches map[string][]journeyLibraryMatch, now time.Time) error {

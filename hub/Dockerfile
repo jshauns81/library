@@ -6,7 +6,8 @@ COPY adapters/*.go ./adapters/
 COPY app/*.go app/page.html app/series.html app/services.example.json ./app/
 COPY app/assets/ ./app/assets/
 COPY cmd/ ./cmd/
-RUN CGO_ENABLED=0 go build -trimpath -o /library-hub ./cmd/library-hub \
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=${VERSION}" -o /library-hub ./cmd/library-hub \
     && install -d -o 99 -g 100 -m 0700 /data
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5

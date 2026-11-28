@@ -63,12 +63,8 @@ func (c *statusCache) refresh(ctx context.Context, client *http.Client, services
 	c.mu.Unlock()
 }
 
-func checkRedirect(req *http.Request, via []*http.Request) error {
-	const maxRedirects = 10
-	if len(via) >= maxRedirects || (req.URL.Scheme != "http" && req.URL.Scheme != "https") {
-		return http.ErrUseLastResponse
-	}
-	return nil
+func checkRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
 }
 
 func probe(ctx context.Context, client *http.Client, target string) status {

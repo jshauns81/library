@@ -4,6 +4,7 @@ import (
 	"github.com/jshauns81/library/hub/adapters"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ func TestOnboarding(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _ := setupSeries(t)
+			h.trusted = []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")}
 			if tc.hardcover {
 				h.series.source = &fixtureDirectory{}
 			}

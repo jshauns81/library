@@ -38,12 +38,13 @@ func TestProbe(t *testing.T) {
 	}
 }
 
-func TestProbeFollowsRedirect(t *testing.T) {
+func TestProbeDoesNotFollowRedirect(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
 			http.Redirect(w, r, "/service", http.StatusFound)
 			return
 		}
+		t.Error("probe followed the redirect")
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer server.Close()
@@ -51,7 +52,7 @@ func TestProbeFollowsRedirect(t *testing.T) {
 	client := server.Client()
 	client.CheckRedirect = checkRedirect
 	result := probe(t.Context(), client, server.URL)
-	if result.Up || result.Code == nil || *result.Code != http.StatusServiceUnavailable {
+	if !result.Up || result.Code == nil || *result.Code != http.StatusFound {
 		t.Errorf("unexpected redirect result: %+v", result)
 	}
 }

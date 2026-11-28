@@ -7,7 +7,6 @@ import (
 	"embed"
 	"encoding/json"
 	"html/template"
-	"log"
 	"net"
 	"net/http"
 	"net/netip"
@@ -39,7 +38,7 @@ var page = template.Must(template.Must(template.New("hub").Funcs(template.FuncMa
 
 type Options struct {
 	ConfigPath                                   string
-	Title                                        string
+	Title, Version                               string
 	AdminGroup                                   string
 	DBPath                                       string
 	Upstreams                                    Upstreams
@@ -53,6 +52,7 @@ type Options struct {
 type Server struct {
 	configPath    string
 	title         string
+	version       string
 	adminGroup    string
 	trusted       []netip.Prefix
 	cache         statusCache
@@ -66,6 +66,9 @@ type Server struct {
 }
 
 func Open(ctx context.Context, opts Options) (*Server, error) {
+	if opts.Version == "" {
+		opts.Version = "dev"
+	}
 	startup, done := context.WithTimeout(ctx, databaseTimeout)
 	defer done()
 	db, err := openSnapshotDB(startup, opts.DBPath)
@@ -73,22 +76,26 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 		return nil, err
 	}
 	h := &Server{
-		configPath: opts.ConfigPath, title: opts.Title, adminGroup: opts.AdminGroup, trusted: opts.TrustedProxies,
+		configPath: opts.ConfigPath, title: opts.Title, version: opts.Version, adminGroup: opts.AdminGroup, trusted: opts.TrustedProxies,
 		poller:        &poller{clock: wallClock{}, db: db, data: make(map[string]snapshot)},
 		intervals:     make(map[string]time.Duration),
 		journeyLimits: journeyLimits{opts.WantedLimit, opts.DownloadingLimit, opts.BookdropLimit},
 	}
-	h.series, err = newSeriesHub(startup, db, opts.Upstreams)
+	clients := opts.Upstreams.connect()
+	h.series, err = newSeriesHub(startup, db, clients)
 	if err != nil {
 		db.db.Close()
 		return nil, err
 	}
 	rand.Read(h.csrfKey[:])
-	jobs := opts.Upstreams.jobs()
-	for _, job := range jobs {
+	jobs := clients.jobs
+	for i, job := range jobs {
+		if job.id == lazyLibrarianID {
+			jobs[i].observed = h.series.observations.active
+		}
 		value, err := db.load(startup, job)
 		if err != nil {
-			log.Printf("could not load snapshot for %s", job.id)
+			logFailure("load snapshot "+job.id, err)
 		}
 		h.poller.data[job.id] = value
 		h.intervals[job.id] = job.interval
@@ -113,32 +120,48 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 			cfg, err := loadConfig(h.configPath)
 			if err == nil {
 				h.cache.refresh(ctx, client, cfg.Services)
+			} else if ctx.Err() == nil {
+				logFailure("load services configuration", err)
 			}
 			return err
 		})
 	})
-	interval := opts.Upstreams.DownloadInterval
-	if interval <= 0 {
-		interval = DefaultDownloadInterval
-	}
-	startObserver := func(name string, refresh func(context.Context, pollClock) error) {
+	startObserver := func(refresh func(context.Context, pollClock) error) {
 		h.workers.Go(func() {
-			schedule(runCtx, h.poller.clock, interval, nil, func(ctx context.Context) error {
-				err := refresh(ctx, h.poller.clock)
-				if err != nil && ctx.Err() == nil {
-					log.Printf("could not observe %s", name)
-				}
-				return err
+			schedule(runCtx, h.poller.clock, clients.upstreams.DownloadInterval, nil, func(ctx context.Context) error {
+				return refresh(ctx, h.poller.clock)
 			})
 		})
 	}
-	if h.series.journeySource != "" && h.series.observations.bookdrop != nil {
-		startObserver("Bookdrop", h.series.refreshBookdrop)
+	if h.series.observations.bookdrop != nil {
+		startObserver(h.series.refreshBookdrop)
 	}
 	if h.series.observations.syncthing != nil {
-		startObserver("Syncthing", h.series.refreshSyncthing)
+		startObserver(h.series.refreshSyncthing)
 	}
 	return h, nil
+}
+
+func (h *Server) EnabledSources() []string {
+	var names []string
+	for _, id := range []string{absID, grimmoryID, lazyLibrarianID, bookBridgeID} {
+		if _, ok := h.intervals[id]; ok {
+			names = append(names, id)
+		}
+	}
+	if h.series.observations.bookdrop != nil {
+		names = append(names, bookdropObserver)
+	}
+	if h.series.observations.syncthing != nil {
+		names = append(names, syncthingObserver)
+	}
+	if h.series.source != nil {
+		names = append(names, hardcoverObserver)
+	}
+	if h.series.bridge != nil {
+		names = append(names, bridgeObserver)
+	}
+	return names
 }
 
 func (h *Server) Close() error {
@@ -151,6 +174,7 @@ func (h *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Security-Policy", contentSecurityPolicy)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		send(w, http.StatusNotImplemented, "text/plain", []byte("unsupported method"))
 		return
@@ -198,14 +222,14 @@ func (h *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(path, "/api/") {
 			send(w, http.StatusNotFound, "text/plain", []byte("not found"))
 		} else {
-			renderPageError(w, who, http.StatusNotFound)
+			h.renderPageError(w, who, http.StatusNotFound)
 		}
 		return
 	}
 
 	cfg, err := loadConfig(h.configPath)
 	if err != nil {
-		log.Print("could not load services configuration")
+		logFailure("load services configuration", err)
 		http.Error(w, "could not load services", http.StatusInternalServerError)
 		return
 	}
@@ -247,7 +271,7 @@ func (h *Server) render(w http.ResponseWriter, r *http.Request, cfg config, who 
 	continueReading := h.continueSections(cfg, who, services)
 	next, err := h.homeSeries(r, cfg, who, continueReading)
 	if err != nil {
-		log.Print("could not load followed series")
+		logFailure("load followed series", err)
 	}
 	tiles := h.dashboardTiles(who, services)
 	var journeys []journeyCard
@@ -259,7 +283,7 @@ func (h *Server) render(w http.ResponseWriter, r *http.Request, cfg config, who 
 		syncingFolders = h.series.observations.syncingFolders()
 		journeys, attention, acquisitionErr = h.journeyOverview(r.Context(), tiles)
 		if acquisitionErr != nil {
-			log.Print("could not load Journeys and Needs attention")
+			logFailure("load Journeys and Needs attention", acquisitionErr)
 		}
 	}
 	pageData := struct {
@@ -276,7 +300,7 @@ func (h *Server) render(w http.ResponseWriter, r *http.Request, cfg config, who 
 		SeriesError      bool
 		RefreshMillis    int64
 	}{
-		pageIdentity: pageIdentity{title, who.Name, int(cacheTTL / time.Second)},
+		pageIdentity: pageIdentity{Title: title, Name: who.Name, CacheSeconds: int(cacheTTL / time.Second), Version: h.version},
 		Admin:        admin, Continue: homeContinue(continueReading), Services: tiles, Next: next,
 		Journeys: journeys, SyncingFolders: syncingFolders, Attention: attention, AcquisitionError: acquisitionErr != nil,
 		SeriesSearch: who.Admin && strings.TrimSpace(who.Username) != "" && h.series != nil && h.series.source != nil,
@@ -307,7 +331,7 @@ func serveAsset(w http.ResponseWriter, path, contentType string) {
 func sendJSON(w http.ResponseWriter, response any) {
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(response); err != nil {
-		log.Print("could not write API response")
+		logFailure("write API response", err)
 	}
 }
 

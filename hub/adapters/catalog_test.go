@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -91,5 +94,75 @@ func TestLazyLibrarianStage(t *testing.T) {
 		if got := lazyStage(test.state); got != test.want {
 			t.Errorf("lazyStage(%q) = %q, want %q", test.state, got, test.want)
 		}
+	}
+}
+
+func TestAudiobookshelfCatalog(t *testing.T) {
+	const audiobook = `{"id":"audio","media":{"numTracks":3,"metadata":{"title":"The Wonderful Wizard of Oz","authorName":"Baum, L. Frank","isbn":"9780000000019"}}}`
+	const ebook = `{"id":"ebook","media":{"ebookFormat":"epub","metadata":{"title":"Fixture Book","authorName":"Example Writer, Another Writer"}}}`
+	const both = `{"id":"both","media":{"numTracks":1,"ebookFormat":"epub","metadata":{"title":"Fixture Omnibus","authorName":"Baum, L. Frank; Example Writer","asin":"B0000000OZ"}}}`
+	const skipped = `{"id":"missing","isMissing":true,"media":{"numTracks":1}},
+		{"id":"invalid","isInvalid":true,"media":{"numTracks":1}},
+		{"id":"bad/id","media":{"numTracks":1}},{"id":"fileless","media":{}}`
+
+	for _, tc := range []struct {
+		name  string
+		pages []string
+		want  []CatalogBook
+		code  string
+	}{
+		{"pagination, formats and authors", []string{
+			`{"total":201,"results":[` + audiobook + "," + ebook + "," + skipped + "]}",
+			`{"total":201,"results":[` + both + "]}",
+		}, []CatalogBook{
+			{ID: "audio", Title: "The Wonderful Wizard of Oz", Authors: []string{"Baum, L. Frank"}, ISBNs: []string{"9780000000019"}, ASINs: []string{""}, Audiobook: "owned"},
+			{ID: "ebook", Title: "Fixture Book", Authors: []string{"Example Writer", "Another Writer"}, ISBNs: []string{""}, ASINs: []string{""}, Ebook: "owned"},
+			{ID: "both", Title: "Fixture Omnibus", Authors: []string{"Baum, L. Frank", "Example Writer"}, ISBNs: []string{""}, ASINs: []string{"B0000000OZ"}, Ebook: "owned", Audiobook: "owned"},
+		}, ""},
+		{"empty page ends scan", []string{`{"total":1000,"results":[]}`}, nil, ""},
+		{"missing total", []string{`{"results":[]}`}, nil, "invalid_response"},
+		{"negative total", []string{`{"total":-1,"results":[]}`}, nil, "invalid_response"},
+		{"wrong total type", []string{`{"total":"1","results":[]}`}, nil, "invalid_response"},
+		{"missing results", []string{`{"total":1}`}, nil, "invalid_response"},
+		{"wrong results type", []string{`{"total":1,"results":{}}`}, nil, "invalid_response"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var pages atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "Bearer test-token" {
+					t.Error("missing Audiobookshelf token")
+				}
+				switch r.URL.Path {
+				case "/api/libraries":
+					fmt.Fprint(w, `{"libraries":[{"id":"pods","mediaType":"podcast"},{"id":"books","mediaType":"book"}]}`)
+				case "/api/libraries/books/items":
+					page := int(pages.Add(1) - 1)
+					if page >= len(tc.pages) || r.URL.Query().Get("page") != strconv.Itoa(page) ||
+						r.URL.Query().Get("limit") != "200" || r.URL.Query().Get("minified") != "1" {
+						t.Error("unexpected catalogue page")
+						http.Error(w, "bad page", http.StatusBadRequest)
+						return
+					}
+					fmt.Fprint(w, tc.pages[page])
+				default:
+					t.Error("catalogue requested a non-book library")
+					http.NotFound(w, r)
+				}
+			}))
+			defer upstream.Close()
+			abs, err := NewAudiobookshelf(upstream.URL, "test-token", time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []CatalogBook
+			err = abs.Catalog(t.Context(), func(book CatalogBook) { got = append(got, book) })
+			var wantErr error
+			if tc.code != "" {
+				wantErr = Failure{Code: tc.code}
+			}
+			if err != wantErr || !reflect.DeepEqual(got, tc.want) || int(pages.Load()) != len(tc.pages) {
+				t.Errorf("catalogue = %+v, pages = %d, error = %v", got, pages.Load(), err)
+			}
+		})
 	}
 }

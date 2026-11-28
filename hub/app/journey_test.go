@@ -588,3 +588,50 @@ func TestCommonTitleAcrossLargeCatalogDoesNotCreateMatchIssues(t *testing.T) {
 		t.Fatalf("unrelated authors should leave no Match issues: %+v, %v", issues, err)
 	}
 }
+
+func TestArrivedJourneyAloneDoesNotScanCatalogues(t *testing.T) {
+	server, db := setupSeries(t)
+	h := server.series
+	h.journeySource = "fixture-source"
+	book := adapters.CatalogBook{ID: "fixture", Title: "Fixture Book", Authors: []string{"Example Writer"}}
+	want := adapters.WantedBook{Book: book, Format: "ebook", State: "transit"}
+	saveWantedBooks(t, db, journeyTestTime, h.journeySource, want)
+	calls := 0
+	missing := false
+	h.catalogs = []seriesCatalog{{id: grimmoryID, fetch: func(_ context.Context, _ matchIndex, emit func(adapters.CatalogBook)) error {
+		calls++
+		if !missing {
+			copy := book
+			copy.ID, copy.Ebook = "fixture-copy", "owned"
+			emit(copy)
+		}
+		return nil
+	}}}
+	refresh := func(at time.Time) {
+		t.Helper()
+		if err := h.refresh(t.Context(), func() time.Time { return at }, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refresh(journeyTestTime)
+	j, _ := testJourney(t, db, h.journeySource, book.ID, want.Format)
+	if j.Stage != stageLibrary || calls != 1 {
+		t.Fatalf("active Journey did not arrive, stage = %s, calls = %d", j.Stage, calls)
+	}
+	refresh(journeyTestTime.Add(time.Minute))
+	links, err := db.journeyLinks(t.Context(), h.journeySource, j.BookKey)
+	if calls != 1 || err != nil || len(links) != 1 || links[0].ItemID != "fixture-copy" {
+		t.Fatalf("refresh scanned for an arrived Journey or lost its saved link: calls = %d, links = %+v, error = %v", calls, links, err)
+	}
+
+	// A scan for a separate active Journey can still detect removal of the known copy.
+	missing = true
+	other := want
+	other.Book.ID, other.Book.Title = "another-fixture", "Another Fixture Book"
+	saveWantedBooks(t, db, journeyTestTime.Add(2*time.Minute), h.journeySource, want, other)
+	refresh(journeyTestTime.Add(2 * time.Minute))
+	links, err = db.journeyLinks(t.Context(), h.journeySource, j.BookKey)
+	if calls != 2 || err != nil || len(links) != 0 {
+		t.Fatalf("catalogue scan kept a removed copy: calls = %d, links = %+v, error = %v", calls, links, err)
+	}
+}

@@ -2,11 +2,8 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"errors"
-	"fmt"
-	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -35,20 +32,21 @@ type seriesDirectory interface {
 }
 
 type seriesCatalog struct {
-	id, fingerprint string
-	fetch           func(context.Context, matchIndex, func(adapters.CatalogBook)) error
+	id    string
+	fetch func(context.Context, matchIndex, func(adapters.CatalogBook)) error
 }
 
 type seriesHub struct {
-	journeySource string
-	db            *snapshotDB
-	source        seriesDirectory
-	catalogs      []seriesCatalog
-	lazy          *adapters.LazyLibrarian
-	bridge        *adapters.BookBridgeProgress
-	wake          chan struct{}
-	lazySlot      chan struct{}
-	observations  journeyObservations
+	journeySource  string
+	db             *snapshotDB
+	source         seriesDirectory
+	catalogs       []seriesCatalog
+	lazy           *adapters.LazyLibrarian
+	bridge         *adapters.BookBridgeProgress
+	wake           chan struct{}
+	lazySlot       chan struct{}
+	observations   journeyObservations
+	observerHealth observerHealth
 
 	loads     chan int
 	loadMutex sync.Mutex
@@ -58,76 +56,94 @@ type seriesHub struct {
 	positions   map[string]map[int]adapters.ReadPosition
 }
 
-func newSeriesHub(ctx context.Context, db *snapshotDB, u Upstreams) (*seriesHub, error) {
+func newSeriesHub(ctx context.Context, db *snapshotDB, clients upstreamClients) (*seriesHub, error) {
 	h := &seriesHub{db: db, wake: make(chan struct{}, 1), lazySlot: make(chan struct{}, 1),
 		loads: make(chan int, 8), loading: make(map[int]seriesLoad),
 		positions: make(map[string]map[int]adapters.ReadPosition)}
-	timeout := u.Timeout
-	if timeout <= 0 {
-		timeout = DefaultAdapterTimeout
-	}
+	u := clients.upstreams
 	if strings.TrimSpace(u.HardcoverToken) != "" {
-		source, err := adapters.NewHardcover(adapters.HardcoverEndpoint, u.HardcoverToken, timeout)
-		if err != nil {
-			return nil, fmt.Errorf("configure Hardcover: %w", err)
-		}
-		h.source = source
-	}
-	register := func(id, base string, fetch func(context.Context, matchIndex, func(adapters.CatalogBook)) error) {
-		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(base)))
-		h.catalogs = append(h.catalogs, seriesCatalog{id, hash, fetch})
-	}
-	if u.ABSURL != "" {
-		a, err := adapters.NewAudiobookshelf(u.ABSURL, u.ABSToken, timeout)
+		source, err := adapters.NewHardcover(adapters.HardcoverEndpoint, u.HardcoverToken, u.Timeout)
 		if err == nil {
-			register(absID, u.ABSURL, func(ctx context.Context, _ matchIndex, emit func(adapters.CatalogBook)) error {
-				return a.Catalog(ctx, emit)
-			})
+			h.source = source
+		} else {
+			h.observerHealth.record(hardcoverObserver, err)
 		}
 	}
-	if u.GrimmoryURL != "" {
-		g, err := adapters.NewGrimmory(u.GrimmoryURL, u.GrimmoryUsername, u.GrimmoryPassword, timeout)
+
+	keys := make(map[string]string, len(clients.jobs))
+	for _, job := range clients.jobs {
+		keys[job.id] = job.sourceKey
+	}
+	register := func(id string, fetch func(context.Context, matchIndex, func(adapters.CatalogBook)) error) {
+		h.catalogs = append(h.catalogs, seriesCatalog{id, fetch})
+	}
+	if a := clients.abs; a != nil {
+		register(absID, func(ctx context.Context, _ matchIndex, emit func(adapters.CatalogBook)) error {
+			return a.Catalog(ctx, emit)
+		})
+	}
+	if g := clients.grimmory; g != nil {
+		register(grimmoryID, func(ctx context.Context, _ matchIndex, emit func(adapters.CatalogBook)) error {
+			return g.Catalog(ctx, emit)
+		})
+	}
+	h.journeySource = keys[lazyLibrarianID]
+	if u.GrimmoryBookdrop {
+		switch {
+		case u.GrimmoryURL == "" || h.journeySource == "":
+			h.observerHealth.record(bookdropObserver, adapters.Failure{Code: "bookdrop_configuration"})
+		case clients.grimmory == nil:
+			h.observerHealth.record(bookdropObserver, adapters.Failure{Code: "invalid_base_url"})
+		default:
+			h.observations.bookdrop = clients.grimmory.PendingBookdrop
+		}
+	}
+	if u.SyncthingURL != "" {
+		s, err := adapters.NewSyncthing(u.SyncthingURL, u.SyncthingAPIKey, u.SyncthingFolders, u.Timeout)
 		if err == nil {
-			if u.GrimmoryBookdrop {
-				h.observations.bookdrop = g.PendingBookdrop
-			}
-			register(grimmoryID, u.GrimmoryURL+"\x00"+u.GrimmoryUsername, func(ctx context.Context, _ matchIndex, emit func(adapters.CatalogBook)) error {
-				return g.Catalog(ctx, emit)
-			})
+			h.observations.syncthing = s.Transfers
+		} else {
+			h.observerHealth.record(syncthingObserver, err)
 		}
 	}
-	if u.SyncthingURL != "" && u.SyncthingAPIKey != "" && u.SyncthingFolders != "" {
-		s, err := adapters.NewSyncthing(u.SyncthingURL, u.SyncthingAPIKey, u.SyncthingFolders, timeout)
+	if l := clients.lazy; l != nil {
+		if u.LazyAPIKey != "" {
+			h.lazy = l
+		}
+		register(lazyLibrarianID, func(ctx context.Context, index matchIndex, emit func(adapters.CatalogBook)) error {
+			return l.Catalog(ctx, func(author string) bool { return index.surnames[surname(author)] }, emit)
+		})
+	}
+	if u.BookBridgeProgressReaders != "" {
+		var err error
+		switch {
+		case u.BookBridgeURL == "":
+			err = adapters.Failure{Code: "bridge_configuration"}
+		case clients.bridge == nil:
+			err = adapters.Failure{Code: "invalid_base_url"}
+		default:
+			h.bridge, err = clients.bridge.Progress(u.BookBridgeProgressReaders, u.BookBridgeRemoteAuthHeader, u.Timeout)
+		}
 		if err != nil {
-			return nil, fmt.Errorf("configure Syncthing: %w", err)
-		}
-		h.observations.syncthing = s.Transfers
-	}
-	if u.LazyLibrarianURL != "" {
-		h.journeySource = sourceFingerprint(u.LazyLibrarianURL)
-		l, err := adapters.NewLazyLibrarian(u.LazyLibrarianURL, u.LazyAPIKey, timeout)
-		if err == nil {
-			if u.LazyAPIKey != "" {
-				h.lazy = l
-			}
-			register(lazyLibrarianID, u.LazyLibrarianURL, func(ctx context.Context, index matchIndex, emit func(adapters.CatalogBook)) error {
-				return l.Catalog(ctx, func(author string) bool { return index.surnames[surname(author)] }, emit)
-			})
+			h.observerHealth.record(bridgeObserver, err)
 		}
 	}
-	if u.BookBridgeURL != "" && u.BookBridgeProgressReaders != "" {
-		bridge, err := adapters.NewBookBridgeProgress(u.BookBridgeURL, u.BookBridgeProgressReaders, u.BookBridgeRemoteAuthHeader, timeout)
-		if err != nil {
-			return nil, fmt.Errorf("configure BookBridge progress: %w", err)
+
+	for _, source := range []struct {
+		id, base string
+		identity []string
+	}{
+		{id: absID, base: u.ABSURL},
+		{id: grimmoryID, base: u.GrimmoryURL, identity: []string{u.GrimmoryUsername}},
+		{id: lazyLibrarianID, base: u.LazyLibrarianURL},
+	} {
+		var legacy []string
+		if source.base != "" {
+			// Older series Matches hashed the URL before trimming a slash.
+			legacy = []string{hashSource(source.base, source.identity...),
+				hashSource(strings.TrimRight(source.base, "/")+"/", source.identity...)}
 		}
-		h.bridge = bridge
-	}
-	configured := make(map[string]string, len(h.catalogs))
-	for _, job := range h.catalogs {
-		configured[job.id] = job.fingerprint
-	}
-	for _, id := range []string{absID, grimmoryID, lazyLibrarianID} {
-		if err := db.checkMatchSource(ctx, id, configured[id]); err != nil {
+		if err := db.checkMatchSource(ctx, source.id, keys[source.id], legacy...); err != nil {
 			return nil, err
 		}
 	}
@@ -142,7 +158,7 @@ func (h *seriesHub) run(ctx context.Context, clock pollClock, interval time.Dura
 	schedule(ctx, clock, min(interval, time.Hour), h.wake, func(ctx context.Context) error {
 		err := h.refresh(ctx, clock.Now, attempts)
 		if err != nil && ctx.Err() == nil {
-			log.Print("could not refresh followed series")
+			logFailure("refresh followed series", err)
 		}
 		return err
 	})
@@ -207,6 +223,9 @@ func (h *seriesHub) loadPreview(ctx context.Context, id int) error {
 		return err
 	}
 	value, err := h.source.Series(ctx, id)
+	if ctx.Err() == nil || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		h.observerHealth.record(hardcoverObserver, err)
+	}
 	if err != nil {
 		return err
 	}
@@ -234,10 +253,10 @@ func (h *seriesHub) refresh(ctx context.Context, observedAt func() time.Time, at
 		fetchCtx, cancel := context.WithTimeout(ctx, seriesLoadTimeout)
 		value, err := h.source.Series(fetchCtx, entry.ID)
 		cancel()
+		if ctx.Err() == nil {
+			h.observerHealth.record(hardcoverObserver, err)
+		}
 		if err != nil {
-			if ctx.Err() == nil {
-				log.Print("could not refresh Hardcover series")
-			}
 			continue
 		}
 		if err := h.db.saveSeries(ctx, value, now); err != nil {
@@ -255,7 +274,7 @@ func (h *seriesHub) refresh(ctx context.Context, observedAt func() time.Time, at
 	for _, catalog := range h.catalogs {
 		workers.Go(func() {
 			if err := h.refreshMatches(ctx, catalog, index, targets, observedAt); err != nil && ctx.Err() == nil {
-				log.Printf("could not match followed series for %s", catalog.id)
+				logFailure("match followed series "+catalog.id, err)
 				failed.Store(true)
 			}
 		})
@@ -266,7 +285,11 @@ func (h *seriesHub) refresh(ctx context.Context, observedAt func() time.Time, at
 		matchErr = errors.New("could not refresh Matches")
 	}
 	if h.bridge != nil && ctx.Err() == nil {
-		return errors.Join(matchErr, h.refreshBridge(ctx, index))
+		err := h.refreshBridge(ctx, index)
+		if ctx.Err() == nil {
+			h.observerHealth.record(bridgeObserver, err)
+		}
+		return errors.Join(matchErr, err)
 	}
 	return errors.Join(matchErr, ctx.Err())
 }
@@ -283,10 +306,16 @@ func (h *seriesHub) refreshMatches(ctx context.Context, catalog seriesCatalog, i
 	seen := make(map[string]bool)
 	issues := make(map[matchIssue]bool)
 	var arrivals map[string][]journeyLibraryMatch
-	if library {
-		arrivals = make(map[string][]journeyLibraryMatch)
-	}
 	if len(index.byID) != 0 || (library && len(targets.byAlias)+len(targets.byBook) != 0) {
+		var arrived map[string][]string
+		if library {
+			var err error
+			arrived, err = h.db.arrivedCopies(ctx, h.journeySource, catalog.id)
+			if err != nil {
+				return err
+			}
+			arrivals = make(map[string][]journeyLibraryMatch)
+		}
 		err := catalog.fetch(ctx, index, func(entry adapters.CatalogBook) {
 			match := index.resolve(entry)
 			if match.id != 0 && !seen[entry.ID] {
@@ -295,6 +324,9 @@ func (h *seriesHub) refreshMatches(ctx context.Context, catalog seriesCatalog, i
 			}
 			for candidate := range match.candidates {
 				issues[matchIssue{candidate, catalog.id, match.issue}] = true
+			}
+			for _, id := range arrived[entry.ID] {
+				arrivals[id] = append(arrivals[id], journeyLibraryMatch{entry.ID, entry.Ebook == "owned", entry.Audiobook == "owned"})
 			}
 			if library && match.issue != "ambiguous" {
 				targets.match(entry, match.id, arrivals)
@@ -349,19 +381,18 @@ func (h *seriesHub) refreshBridge(ctx context.Context, index matchIndex) error {
 			}
 		}
 	}
+	var failures []error
 	for _, reader := range h.bridge.Readers() {
 		positions, err := h.bridge.Positions(ctx, reader, ids)
 		if err != nil {
-			if ctx.Err() == nil {
-				log.Printf("could not refresh BookBridge positions: %v", err)
-			}
+			failures = append(failures, err)
 			continue
 		}
 		h.bridgeMutex.Lock()
 		h.positions[reader] = positions
 		h.bridgeMutex.Unlock()
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 func bridgeItemID(match bookMatch) string {
@@ -433,10 +464,11 @@ func (h *seriesHub) want(ctx context.Context, seriesID, bookID int, format strin
 		}
 	}
 	if err := h.lazy.Queue(ctx, itemID, format); err != nil {
+		logFailure("queue "+lazyLibrarianID, err)
 		return http.StatusBadGateway, errors.New("LazyLibrarian did not confirm the request")
 	}
 	if err := h.db.recordWanted(ctx, bookID, itemID, format); err != nil {
-		log.Print("could not save queued format")
+		logFailure("save queued format "+lazyLibrarianID, err)
 		h.signal()
 	}
 	return http.StatusSeeOther, nil

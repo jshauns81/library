@@ -87,8 +87,13 @@ services:
     restart: unless-stopped
 
   library-hub:
-    image: ghcr.io/jshauns81/library-hub:0.8.0   # published by .github/workflows/release.yml
+    image: ghcr.io/jshauns81/library-hub:0.9.0   # published by .github/workflows/release.yml
     container_name: library-hub
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev
     environment:
       - TZ=${TZ}
       - HUB_DB=${HUB_DB:-/data/hub.db}

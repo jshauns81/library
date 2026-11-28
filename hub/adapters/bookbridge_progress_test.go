@@ -79,7 +79,7 @@ func TestBookBridgeRejectsUnauthenticatedProgressFeed(t *testing.T) {
 }
 
 func TestBookBridgeRemoteAuthRefused(t *testing.T) {
-	for _, status := range []int{http.StatusUnauthorized, http.StatusFound, http.StatusTemporaryRedirect} {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusFound, http.StatusTemporaryRedirect} {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/api/status/progress" {
@@ -91,7 +91,7 @@ func TestBookBridgeRemoteAuthRefused(t *testing.T) {
 				case "":
 					w.WriteHeader(http.StatusUnauthorized)
 				case "test-reader":
-					if status != http.StatusUnauthorized {
+					if status >= 300 && status < 400 {
 						http.Redirect(w, r, "/login", status)
 						return
 					}
@@ -107,7 +107,7 @@ func TestBookBridgeRemoteAuthRefused(t *testing.T) {
 				t.Fatal(err)
 			}
 			positions, err := bridge.Positions(t.Context(), "test-reader", map[string]int{"fixture": 17})
-			if positions != nil || err != (Failure{Code: "bridge_remote_auth_refused"}) {
+			if positions != nil || err != (Failure{Code: "bridge_remote_auth_refused", Status: status}) {
 				t.Errorf("refused remote auth = %+v, %v", positions, err)
 			}
 		})

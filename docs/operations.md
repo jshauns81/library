@@ -52,6 +52,23 @@ curl -s https://$READER_HOST/api/v1/public-settings | head -c 200    # "oidcEnab
 curl -s -o /dev/null -w '%{http_code}\n' -H 'X-authentik-username: someone' http://<nas>:8081/   # 302 to /login (spoof rejected)
 ```
 
+## Hub startup and Needs attention
+
+- Check the version in the footer and the `library-hub started` log entry. The
+  log also lists the port, SQLite path, enabled Services and observers, and
+  trusted-proxy mode.
+- Keep `HUB_TRUSTED_PROXIES` set to the sign-in proxy’s address or CIDR. The
+  stack sets it from `SSO_PROXY_IP`. An unset value accepts sign-in headers
+  from every peer and raises a startup warning and an Admin-only Needs
+  attention item.
+- Use Needs attention for recovery hints from Services, Bookdrop, Syncthing,
+  Hardcover and BookBridge progress. Startup and refresh logs omit Service
+  addresses and credentials.
+- The hub container has a read-only root filesystem, drops all capabilities
+  and disables privilege escalation. Keep `HUB_DB` under the writable `/data`
+  volume for SQLite and its WAL files. A temporary filesystem at `/tmp` is
+  available for SQLite work files.
+
 ## Gotchas (all hit for real)
 
 - Dockhand `PUT /api/stacks/<name>/compose` with `restart: true` restarts **every** service in the stack.

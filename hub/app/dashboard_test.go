@@ -154,7 +154,7 @@ func TestOpenServesSavedDataWhileUpstreamRefreshRuns(t *testing.T) {
 		updatedAt: time.Now().UTC(),
 		data:      adapters.Data{Recent: []adapters.Item{{ID: "island", Title: "Treasure Island"}}},
 	}
-	if err := db.save(t.Context(), opts.Upstreams.jobs()[0], saved); err != nil {
+	if err := db.save(t.Context(), opts.Upstreams.connect().jobs[0], saved); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.db.Close(); err != nil {

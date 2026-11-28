@@ -186,7 +186,7 @@ func TestConfiguredAdapterIntervals(t *testing.T) {
 		LazyLibrarianURL: "https://downloads.example.org", BookBridgeURL: "https://sync.example.org",
 		LibraryInterval: 5 * time.Minute, DownloadInterval: 30 * time.Second,
 	}
-	jobs := u.jobs()
+	jobs := u.connect().jobs
 	if len(jobs) != 4 {
 		t.Fatalf("made %d jobs, want 4", len(jobs))
 	}
@@ -199,7 +199,7 @@ func TestConfiguredAdapterIntervals(t *testing.T) {
 			t.Errorf("%s interval = %v, want %v", job.id, job.interval, want)
 		}
 	}
-	if jobs := (Upstreams{}).jobs(); len(jobs) != 0 {
+	if jobs := (Upstreams{}).connect().jobs; len(jobs) != 0 {
 		t.Fatalf("empty URLs made %d jobs", len(jobs))
 	}
 }

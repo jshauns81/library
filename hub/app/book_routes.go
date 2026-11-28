@@ -9,12 +9,12 @@ import (
 
 func (h *Server) serveAcquisitionBook(w http.ResponseWriter, r *http.Request, who visitor) {
 	if h.series == nil || !who.Admin || strings.TrimSpace(who.Username) == "" || r.Method != http.MethodGet {
-		renderPageError(w, who, http.StatusNotFound)
+		h.renderPageError(w, who, http.StatusNotFound)
 		return
 	}
 	key := strings.TrimPrefix(r.URL.EscapedPath(), "/books/acquisition/")
 	if decoded, err := hex.DecodeString(key); err != nil || len(decoded) != 32 {
-		renderPageError(w, who, http.StatusNotFound)
+		h.renderPageError(w, who, http.StatusNotFound)
 		return
 	}
 
@@ -25,7 +25,7 @@ func (h *Server) serveAcquisitionBook(w http.ResponseWriter, r *http.Request, wh
 		return
 	}
 	if len(journeys) == 0 {
-		renderPageError(w, who, http.StatusNotFound)
+		h.renderPageError(w, who, http.StatusNotFound)
 		return
 	}
 	cfg, err := loadConfig(h.configPath)
@@ -62,7 +62,7 @@ func (h *Server) serveAcquisitionBook(w http.ResponseWriter, r *http.Request, wh
 	book.State, book.StateClass, book.Percent = reader.reading(id)
 	book.Ebook = badge("Ebook", journeyAvailability(links, journeys, "ebook"))
 	book.Audio = badge("Audiobook", journeyAvailability(links, journeys, "audiobook"))
-	renderTemplate(w, http.StatusOK, "book", seriesPage{pageIdentity: pageIdentity{Title: book.Title, Name: who.Name},
+	renderTemplate(w, http.StatusOK, "book", seriesPage{pageIdentity: pageIdentity{Title: book.Title, Name: who.Name, Version: h.version},
 		Book: &book, Admin: true, Journeys: timelines})
 }
 
@@ -95,14 +95,14 @@ func readingBookPath(source, id string) string {
 
 func (h *Server) serveReadingBook(w http.ResponseWriter, r *http.Request, who visitor) {
 	if r.Method != http.MethodGet || strings.TrimSpace(who.Username) == "" {
-		renderPageError(w, who, http.StatusNotFound)
+		h.renderPageError(w, who, http.StatusNotFound)
 		return
 	}
 	source, rawID, ok := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/books/reading/"), "/")
 	id, err := url.PathUnescape(rawID)
 	if !ok || err != nil || id == "" || (source != absID && source != grimmoryID) ||
 		readingBookPath(source, id) != r.URL.EscapedPath() {
-		renderPageError(w, who, http.StatusNotFound)
+		h.renderPageError(w, who, http.StatusNotFound)
 		return
 	}
 	cfg, err := loadConfig(h.configPath)
@@ -126,10 +126,10 @@ func (h *Server) serveReadingBook(w http.ResponseWriter, r *http.Request, who vi
 				book.State, book.StateClass, book.Percent = "In progress", "progress", item.Percent
 			}
 			renderTemplate(w, http.StatusOK, "book", seriesPage{
-				pageIdentity: pageIdentity{Title: book.Title, Name: who.Name}, Book: &book,
+				pageIdentity: pageIdentity{Title: book.Title, Name: who.Name, Version: h.version}, Book: &book,
 			})
 			return
 		}
 	}
-	renderPageError(w, who, http.StatusNotFound)
+	h.renderPageError(w, who, http.StatusNotFound)
 }

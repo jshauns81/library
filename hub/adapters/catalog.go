@@ -51,7 +51,7 @@ func (a *Audiobookshelf) Catalog(ctx context.Context, emit func(CatalogBook)) er
 					continue
 				}
 				meta := value.Media.Metadata
-				entry := CatalogBook{ID: value.ID, Title: meta.Title, Authors: strings.Split(meta.AuthorName, ","),
+				entry := CatalogBook{ID: value.ID, Title: meta.Title, Authors: absCatalogAuthors(meta.AuthorName),
 					ISBNs: []string{meta.ISBN}, ASINs: []string{meta.ASIN}}
 				if value.Media.NumTracks > 0 {
 					entry.Audiobook = "owned"
@@ -69,6 +69,27 @@ func (a *Audiobookshelf) Catalog(ctx context.Context, emit func(CatalogBook)) er
 		}
 	}
 	return nil
+}
+
+func absCatalogAuthors(raw string) []string {
+	var authors []string
+	// Minified metadata flattens the authors into one string. Explicit
+	// separators take precedence over the comma used in an inverted name.
+	raw = strings.ReplaceAll(strings.ReplaceAll(raw, " & ", ";"), " and ", ";")
+	for group := range strings.SplitSeq(raw, ";") {
+		group = strings.TrimSpace(group)
+		first, rest, comma := strings.Cut(group, ",")
+		if comma && len(strings.Fields(first)) == 1 && strings.TrimSpace(rest) != "" && !strings.Contains(rest, ",") {
+			authors = append(authors, group)
+			continue
+		}
+		for author := range strings.SplitSeq(group, ",") {
+			if author = strings.TrimSpace(author); author != "" {
+				authors = append(authors, author)
+			}
+		}
+	}
+	return authors
 }
 
 func (g *Grimmory) Catalog(ctx context.Context, emit func(CatalogBook)) error {

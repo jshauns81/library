@@ -18,6 +18,8 @@ import (
 	"github.com/jshauns81/library/hub/app"
 )
 
+var version = "dev"
+
 func main() {
 	port := env("PORT", "8080")
 	if !validPort(port) {
@@ -33,50 +35,55 @@ func main() {
 		return
 	}
 
+	opts, err := loadOptions()
+	if err != nil {
+		log.Fatal(err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := serve(ctx, port); err != nil {
-		log.Fatal(err)
+	if err := serve(ctx, port, opts); err != nil {
+		log.Fatalf("hub stopped error_class=%T", err)
 	}
 }
 
-func serve(ctx context.Context, port string) error {
+func loadOptions() (app.Options, error) {
 	libraryInterval, err := durationEnv("HUB_LIBRARY_INTERVAL", app.DefaultLibraryInterval)
 	if err != nil {
-		return err
+		return app.Options{}, err
 	}
 	downloadInterval, err := durationEnv("HUB_DOWNLOAD_INTERVAL", app.DefaultDownloadInterval)
 	if err != nil {
-		return err
+		return app.Options{}, err
 	}
 	timeout, err := durationEnv("HUB_ADAPTER_TIMEOUT", app.DefaultAdapterTimeout)
 	if err != nil {
-		return err
+		return app.Options{}, err
 	}
 	wantedLimit, err := durationEnv("HUB_WANTED_LIMIT", app.DefaultWantedLimit)
 	if err != nil {
-		return err
+		return app.Options{}, err
 	}
 	downloadingLimit, err := durationEnv("HUB_DOWNLOADING_LIMIT", app.DefaultDownloadingLimit)
 	if err != nil {
-		return err
+		return app.Options{}, err
 	}
 	bookdropLimit, err := durationEnv("HUB_BOOKDROP_LIMIT", app.DefaultBookdropLimit)
 	if err != nil {
-		return err
+		return app.Options{}, err
 	}
 	var bookdrop bool
 	if raw := strings.TrimSpace(os.Getenv("GRIMMORY_BOOKDROP")); raw != "" {
 		bookdrop, err = strconv.ParseBool(raw)
 		if err != nil {
-			return errors.New("GRIMMORY_BOOKDROP must be true or false")
+			return app.Options{}, errors.New("GRIMMORY_BOOKDROP must be true or false")
 		}
 	}
 	trusted, err := parseTrustedProxies(os.Getenv("HUB_TRUSTED_PROXIES"))
 	if err != nil {
-		return err
+		return app.Options{}, err
 	}
-	handler, err := app.Open(ctx, app.Options{
+	return app.Options{
+		Version:        version,
 		ConfigPath:     env("HUB_CONFIG", "/config/services.json"),
 		Title:          os.Getenv("HUB_TITLE"),
 		AdminGroup:     env("HUB_ADMIN_GROUP", "authentik Admins"),
@@ -97,10 +104,29 @@ func serve(ctx context.Context, port string) error {
 			HardcoverToken:             os.Getenv("HARDCOVER_TOKEN"),
 			LibraryInterval:            libraryInterval, DownloadInterval: downloadInterval, Timeout: timeout,
 		},
-	})
-	if err != nil {
-		return fmt.Errorf("initialize hub: %w", err)
+	}, nil
+}
+
+func logStartup(logger *log.Logger, port string, opts app.Options, sources []string) {
+	mode := "restricted"
+	if len(opts.TrustedProxies) == 0 {
+		mode = "trust-all"
+		logger.Print("WARNING: HUB_TRUSTED_PROXIES is unset. Sign-in headers are accepted from every peer.")
 	}
+	dbPath := opts.DBPath
+	if strings.ContainsAny(dbPath, "?:#@") {
+		dbPath = "(local path)"
+	}
+	logger.Printf("library-hub started version=%q port=%s db_path=%q sources=%q trusted_proxies=%s",
+		opts.Version, port, dbPath, strings.Join(sources, ", "), mode)
+}
+
+func serve(ctx context.Context, port string, opts app.Options) error {
+	handler, err := app.Open(ctx, opts)
+	if err != nil {
+		return err
+	}
+	logStartup(log.Default(), port, opts, handler.EnabledSources())
 	defer handler.Close()
 	srv := &http.Server{
 		Addr:              net.JoinHostPort("0.0.0.0", port),
@@ -147,7 +173,7 @@ func validPort(port string) bool {
 func accessLog(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/healthz" {
-			log.Printf("%s %s %s", r.RemoteAddr, r.Method, r.URL.EscapedPath())
+			log.Print("HTTP request")
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -190,7 +216,7 @@ func parseTrustedProxies(value string) ([]netip.Prefix, error) {
 		}
 		addr, err := netip.ParseAddr(item)
 		if err != nil {
-			return nil, fmt.Errorf("HUB_TRUSTED_PROXIES: invalid address or prefix %q", item)
+			return nil, errors.New("HUB_TRUSTED_PROXIES must contain only IP addresses or CIDR prefixes")
 		}
 		prefixes = append(prefixes, netip.PrefixFrom(addr.Unmap(), addr.Unmap().BitLen()))
 	}

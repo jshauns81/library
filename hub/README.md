@@ -187,15 +187,26 @@ and the Services where Admins can investigate. On Home, Needs attention appears 
 
 The dashboard JSON includes `updated_at` where freshness is tracked, with
 `stale_since` and a sanitized error code when applicable. Authentik identity
-headers are evaluated per request. Responses use `Cache-Control: no-store`.
+headers are evaluated per request. Responses use `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. Service health
+probes treat a redirect as reachable and stop at that response.
+
+The footer and startup log show the build version. Adapter failures log a
+sanitised code and HTTP status when available. Admins see recovery hints in
+Needs attention for failed Services and Bookdrop, Syncthing, Hardcover and
+BookBridge progress checks.
 
 ## Local checks and release
 
-From the repository root, try the image with synthetic identity headers.
+From the repository root, try the image with synthetic identity headers. This
+loopback-only smoke run leaves `HUB_TRUSTED_PROXIES` unset. The hub accepts headers
+from any peer in that mode and warns at startup and in the Admin’s Needs
+attention. Set the address or CIDR of the sign-in proxy for deployed instances.
 
 ```sh
-docker build -t library-hub:0.7.0 hub/
-docker run -d --rm --name library-hub-smoke -p 127.0.0.1:8080:8080 library-hub:0.7.0
+docker build --build-arg VERSION=0.9.0 -t library-hub:0.9.0 hub/
+docker run -d --rm --name library-hub-smoke --read-only --cap-drop=ALL \
+  --security-opt=no-new-privileges:true --tmpfs /tmp:rw,noexec,nosuid,nodev \
+  -v /data -p 127.0.0.1:8080:8080 library-hub:0.9.0
 curl -fsS -H 'X-authentik-username: test-reader' http://localhost:8080/
 curl -fsS -H 'X-authentik-groups: readers|authentik Admins' http://localhost:8080/api/services
 docker exec library-hub-smoke /library-hub healthcheck

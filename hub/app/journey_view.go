@@ -2,8 +2,12 @@ package app
 
 import (
 	"context"
+	"fmt"
+	"net/http"
 	"strings"
 	"time"
+
+	"github.com/jshauns81/library/hub/adapters"
 )
 
 const (
@@ -116,9 +120,99 @@ func followedBooks(series []cachedSeries) map[int]followedBook {
 
 func acquisitionBookPath(bookKey string) string { return "/books/acquisition/" + bookKey }
 
+func failureHint(id, name string, failure adapters.Failure) string {
+	var credentials, endpoint string
+	switch id {
+	case absID:
+		credentials, endpoint = "ABS_TOKEN", "ABS_URL"
+	case grimmoryID, bookdropObserver:
+		credentials, endpoint = "GRIMMORY_USERNAME and GRIMMORY_PASSWORD", "GRIMMORY_URL"
+	case lazyLibrarianID:
+		credentials, endpoint = "LAZYLIBRARIAN_API_KEY", "LAZYLIBRARIAN_URL"
+	case bookBridgeID, bridgeObserver:
+		endpoint = "BOOKBRIDGE_URL"
+	case hardcoverObserver:
+		credentials = "HARDCOVER_TOKEN"
+	case syncthingObserver:
+		credentials, endpoint = "SYNCTHING_API_KEY", "SYNCTHING_URL"
+	}
+	switch failure.Code {
+	case "bridge_remote_auth_refused":
+		refused := "BookBridge refused the hub’s Reader sign-in"
+		if failure.Status != 0 {
+			refused += fmt.Sprintf(" (%d)", failure.Status)
+		}
+		return refused + ". Check BookBridge’s trusted proxies and BOOKBRIDGE_REMOTE_AUTH_HEADER."
+	case "bridge_web_auth_required":
+		return "BookBridge progress requires web login. Enable it in BookBridge."
+	case "bridge_configuration":
+		return "Set BOOKBRIDGE_URL to read BookBridge progress."
+	case "invalid_bridge_readers":
+		return "Check BOOKBRIDGE_PROGRESS_READERS for missing or repeated Reader names."
+	case "invalid_bridge_remote_auth_header":
+		return "Check BOOKBRIDGE_REMOTE_AUTH_HEADER."
+	case "bookdrop_configuration":
+		return "Set GRIMMORY_URL and LAZYLIBRARIAN_URL to observe Bookdrop."
+	case "missing_credentials_or_folders":
+		return "Check SYNCTHING_API_KEY and SYNCTHING_FOLDERS."
+	case "missing_credentials":
+		if credentials != "" {
+			return "Set " + credentials + "."
+		}
+	case "invalid_base_url":
+		if endpoint != "" {
+			return "Check " + endpoint + " for a valid Service address."
+		}
+	case "timeout":
+		return name + " took too long to answer."
+	case "connection_error":
+		return "Book Hoard could not connect to " + name + "."
+	case "invalid_response", "response_too_large":
+		return name + " sent a response Book Hoard could not use."
+	}
+	switch failure.Status {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		message := fmt.Sprintf("%s refused the hub’s sign-in (%d).", name, failure.Status)
+		if credentials != "" {
+			return message + " Check " + credentials + "."
+		}
+		return message + " Check the Service’s access settings."
+	case http.StatusTooManyRequests:
+		return name + " is limiting requests (429). Book Hoard will try again."
+	default:
+		if failure.Status != 0 {
+			return fmt.Sprintf("%s returned HTTP %d. Check the Service.", name, failure.Status)
+		}
+	}
+	return "Book Hoard could not refresh " + name + "."
+}
+
+func (o *observerHealth) attention(tiles map[string]service) []attentionItem {
+	o.mu.RLock()
+	defer o.mu.RUnlock()
+	var items []attentionItem
+	for _, name := range []string{bookdropObserver, syncthingObserver, hardcoverObserver, bridgeObserver} {
+		if failure, ok := o.failures[name]; ok {
+			item := attentionItem{Title: name, Problem: failureHint(name, name, failure), Category: "Refresh", Class: "stale"}
+			switch name {
+			case bookdropObserver:
+				item.Fix = serviceFix(tiles[grimmoryID], "/bookdrop")
+			case bridgeObserver:
+				item.Fix = serviceFix(tiles[bookBridgeID], "")
+			}
+			items = append(items, item)
+		}
+	}
+	return items
+}
+
 func (h *Server) journeyOverview(ctx context.Context, services []dashboardTile) ([]journeyCard, []attentionItem, error) {
 	var cards []journeyCard
 	var attention []attentionItem
+	if len(h.trusted) == 0 {
+		attention = append(attention, attentionItem{Title: "Trusted proxies", Category: "Configuration", Class: "stale",
+			Problem: "HUB_TRUSTED_PROXIES is unset. Book Hoard accepts sign-in headers from any peer. Set it to the sign-in proxy’s address."})
+	}
 	tiles := make(map[string]service, len(services))
 	for _, tile := range services {
 		tiles[tile.ID] = tile.service
@@ -127,12 +221,16 @@ func (h *Server) journeyOverview(ctx context.Context, services []dashboardTile) 
 			item := attentionItem{Title: tile.Name, Category: tile.State, Class: "stale", Fix: serviceFix(tile.service, "")}
 			if tile.State == "Stale" {
 				item.Since = tile.StaleSince
-			} else {
+			}
+			if tile.Failure != nil {
+				item.Problem = failureHint(tile.ID, tile.Name, *tile.Failure)
+			} else if tile.State != "Stale" {
 				item.Problem = "Book Hoard could not reach this Service."
 			}
 			attention = append(attention, item)
 		}
 	}
+	attention = append(attention, h.series.observerHealth.attention(tiles)...)
 	followed, err := h.series.db.followed(ctx)
 	if err != nil {
 		return cards, attention, err

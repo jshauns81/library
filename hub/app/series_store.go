@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jshauns81/library/hub/adapters"
@@ -104,7 +105,7 @@ func (s *snapshotDB) expireSeriesPreviews(ctx context.Context, before time.Time)
 	return err
 }
 
-func (s *snapshotDB) checkMatchSource(ctx context.Context, source, fingerprint string) error {
+func (s *snapshotDB) checkMatchSource(ctx context.Context, source, fingerprint string, legacy ...string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -115,7 +116,10 @@ func (s *snapshotDB) checkMatchSource(ctx context.Context, source, fingerprint s
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if previous != fingerprint {
+	if previous == fingerprint {
+		return nil
+	}
+	if !slices.Contains(legacy, previous) {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM series_match_issues WHERE source = ?", source); err != nil {
 			return err
 		}
@@ -125,12 +129,12 @@ func (s *snapshotDB) checkMatchSource(ctx context.Context, source, fingerprint s
 		if _, err := tx.ExecContext(ctx, "DELETE FROM series_matches WHERE source = ?", source); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO series_match_sources VALUES (?, ?)
-			ON CONFLICT (source) DO UPDATE SET fingerprint = excluded.fingerprint
-		`, source, fingerprint); err != nil {
-			return err
-		}
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO series_match_sources VALUES (?, ?)
+		ON CONFLICT (source) DO UPDATE SET fingerprint = excluded.fingerprint
+	`, source, fingerprint); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

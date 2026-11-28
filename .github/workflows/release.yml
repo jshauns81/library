@@ -47,6 +47,7 @@ jobs:
         if: ${{ hashFiles('hub/go.mod') != '' }}
         with:
           context: hub
+          build-args: VERSION=${{ steps.meta.outputs.version }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

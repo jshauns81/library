@@ -14,12 +14,38 @@ import (
 	"github.com/jshauns81/library/hub/adapters"
 )
 
+const (
+	bookdropObserver  = "Bookdrop"
+	syncthingObserver = "Syncthing"
+	hardcoverObserver = "Hardcover"
+	bridgeObserver    = "BookBridge progress"
+)
+
+type observerHealth struct {
+	mu       sync.RWMutex
+	failures map[string]adapters.Failure
+}
+
+func (o *observerHealth) record(name string, err error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if err == nil || (name == hardcoverObserver && safeFailure(err).Code == "series_not_found") {
+		delete(o.failures, name)
+		return
+	}
+	if o.failures == nil {
+		o.failures = make(map[string]adapters.Failure)
+	}
+	o.failures[name] = logFailure(name, err)
+}
+
 type journeyObservations struct {
 	bookdrop  func(context.Context) ([]adapters.BookdropFile, error)
 	syncthing func(context.Context) ([]adapters.FolderTransfer, error)
 
 	mu      sync.RWMutex
 	pending map[string]time.Time
+	syncing map[string]time.Time
 	folders []string
 }
 
@@ -28,6 +54,20 @@ func (o *journeyObservations) pendingSince(id string) (time.Time, bool) {
 	defer o.mu.RUnlock()
 	since, ok := o.pending[id]
 	return since, ok
+}
+
+func (o *journeyObservations) active(j journey) bool {
+	o.mu.RLock()
+	defer o.mu.RUnlock()
+	switch j.Stage {
+	case stageInbox:
+		_, ok := o.pending[j.ID]
+		return ok
+	case stageSyncing:
+		_, ok := o.syncing[j.ID]
+		return ok
+	}
+	return false
 }
 
 func (o *journeyObservations) syncingFolders() []string {
@@ -47,6 +87,9 @@ func (h *seriesHub) refreshBookdrop(ctx context.Context, clock pollClock) error 
 	h.observations.mu.Lock()
 	h.observations.pending = pending
 	h.observations.mu.Unlock()
+	if ctx.Err() == nil {
+		h.observerHealth.record(bookdropObserver, err)
+	}
 	return err
 }
 
@@ -54,15 +97,19 @@ func (h *seriesHub) refreshSyncthing(ctx context.Context, clock pollClock) error
 	transfers, fetchErr := h.observations.syncthing(ctx)
 	now := clock.Now()
 	var folders []string
-	_, err := h.recordJourneyObservations(ctx, stageSyncing, now, fetchErr == nil, func(journeys []journey) map[string]time.Time {
+	syncing, err := h.recordJourneyObservations(ctx, stageSyncing, now, fetchErr == nil, func(journeys []journey) map[string]time.Time {
 		var matches map[string]time.Time
 		matches, folders = matchTransfers(journeys, transfers, now)
 		return matches
 	})
 	h.observations.mu.Lock()
-	h.observations.folders = folders
+	h.observations.folders, h.observations.syncing = folders, syncing
 	h.observations.mu.Unlock()
-	return errors.Join(fetchErr, err)
+	err = errors.Join(fetchErr, err)
+	if ctx.Err() == nil {
+		h.observerHealth.record(syncthingObserver, err)
+	}
+	return err
 }
 
 func matchBookdrop(journeys []journey, files []adapters.BookdropFile) map[string]time.Time {
