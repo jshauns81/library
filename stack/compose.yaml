@@ -81,11 +81,13 @@ services:
     networks:
       default: {}
       sso:
-        ipv4_address: ${SSO_BRIDGE_IP}   # REMOTE_AUTH trusts only ${SSO_PROXY_IP}/32 on this network
+        ipv4_address: ${SSO_BRIDGE_IP}
+        aliases:
+          - bookbridge-sso
     restart: unless-stopped
 
   library-hub:
-    image: ghcr.io/jshauns81/library-hub:0.5.1   # published by .github/workflows/release.yml
+    image: ghcr.io/jshauns81/library-hub:0.5.2   # published by .github/workflows/release.yml
     container_name: library-hub
     environment:
       - TZ=${TZ}
@@ -102,8 +104,8 @@ services:
       - LAZYLIBRARIAN_URL=${LAZYLIBRARIAN_URL:-}
       - LAZYLIBRARIAN_API_KEY=${LAZYLIBRARIAN_API_KEY:-}
       - BOOKBRIDGE_URL=${BOOKBRIDGE_URL:-}
-      - BOOKBRIDGE_PROGRESS_ACCOUNTS=${BOOKBRIDGE_PROGRESS_ACCOUNTS:-}
-      - BOOKBRIDGE_PROGRESS_ACCOUNTS_FILE=${BOOKBRIDGE_PROGRESS_ACCOUNTS_FILE:-}
+      - BOOKBRIDGE_PROGRESS_READERS=${BOOKBRIDGE_PROGRESS_READERS:-}
+      - BOOKBRIDGE_REMOTE_AUTH_HEADER=${BOOKBRIDGE_REMOTE_AUTH_HEADER:-X-authentik-username}
       - HARDCOVER_TOKEN=${HARDCOVER_TOKEN:-}
     volumes:
       - ${APPDATA}/library-hub/app/services.json:/config/services.json:ro

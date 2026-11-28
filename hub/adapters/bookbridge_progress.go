@@ -3,6 +3,7 @@ package adapters
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -11,38 +12,36 @@ import (
 
 type BookBridgeProgress struct {
 	client
-	accounts map[string]string
+	readers    map[string]struct{}
+	authHeader string
 }
 
-func NewBookBridgeProgress(base, credentials string, timeout time.Duration) (*BookBridgeProgress, error) {
+func NewBookBridgeProgress(base, readerList, authHeader string, timeout time.Duration) (*BookBridgeProgress, error) {
 	c, err := newClient(base, timeout)
 	if err != nil {
 		return nil, err
 	}
-	var configured map[string]struct {
-		Session string `json:"session"`
+	authHeader = strings.TrimSpace(authHeader)
+	switch http.CanonicalHeaderKey(authHeader) {
+	case "":
+		authHeader = "X-authentik-username"
+	case "Accept", "Cookie", "Cookie2":
+		return nil, Failure{Code: "invalid_bridge_remote_auth_header"}
 	}
-	if err := json.Unmarshal([]byte(credentials), &configured); err != nil || len(configured) == 0 {
-		return nil, Failure{Code: "invalid_bridge_accounts"}
-	}
-	accounts := make(map[string]string, len(configured))
-	seen := make(map[string]bool)
-	for name, account := range configured {
-		reader := strings.ToLower(name)
-		cookie := http.Cookie{Name: "session", Value: account.Session}
-		if name == "" || name != strings.TrimSpace(name) || accounts[reader] != "" ||
-			account.Session == "" || cookie.Valid() != nil || seen[account.Session] {
-			return nil, Failure{Code: "invalid_bridge_accounts"}
+	readers := make(map[string]struct{})
+	for item := range strings.SplitSeq(readerList, ",") {
+		reader := strings.ToLower(strings.TrimSpace(item))
+		if _, exists := readers[reader]; reader == "" || exists {
+			return nil, Failure{Code: "invalid_bridge_readers"}
 		}
-		accounts[reader] = account.Session
-		seen[account.Session] = true
+		readers[reader] = struct{}{}
 	}
-	return &BookBridgeProgress{client: c, accounts: accounts}, nil
+	return &BookBridgeProgress{client: c, readers: readers, authHeader: authHeader}, nil
 }
 
 func (b *BookBridgeProgress) Readers() []string {
-	names := make([]string, 0, len(b.accounts))
-	for reader := range b.accounts {
+	names := make([]string, 0, len(b.readers))
+	for reader := range b.readers {
 		names = append(names, reader)
 	}
 	slices.Sort(names)
@@ -53,8 +52,8 @@ func (b *BookBridgeProgress) Readers() []string {
 // without invoking device-sync bookkeeping or hash discovery.
 func (b *BookBridgeProgress) Positions(ctx context.Context, reader string, ids map[string]int) (map[int]ReadPosition, error) {
 	positions := make(map[int]ReadPosition)
-	session, ok := b.accounts[strings.ToLower(reader)]
-	if !ok || len(ids) == 0 {
+	reader = strings.ToLower(strings.TrimSpace(reader))
+	if _, ok := b.readers[reader]; !ok || len(ids) == 0 {
 		return positions, nil
 	}
 
@@ -68,9 +67,14 @@ func (b *BookBridgeProgress) Positions(ctx context.Context, reader string, ids m
 		}
 		return nil, Failure{Code: "bridge_web_auth_required"}
 	}
-	headers.Set("Cookie", (&http.Cookie{Name: "session", Value: session}).String())
+	headers.Set(b.authHeader, reader)
 	body, err := b.progressFeed(ctx, path, headers)
 	if err != nil {
+		var failure Failure
+		if errors.As(err, &failure) && (failure.Status == http.StatusUnauthorized ||
+			failure.Status >= 300 && failure.Status < 400) {
+			return nil, Failure{Code: "bridge_remote_auth_refused"}
+		}
 		return nil, err
 	}
 	var status struct {

@@ -30,8 +30,8 @@ type Upstreams struct {
 	GrimmoryURL, GrimmoryUsername              string
 	GrimmoryPassword                           string
 	LazyLibrarianURL, LazyAPIKey               string
-	BookBridgeURL                              string
-	HardcoverToken, BookBridgeAccounts         string
+	BookBridgeURL, BookBridgeProgressReaders   string
+	BookBridgeRemoteAuthHeader, HardcoverToken string
 	LibraryInterval, DownloadInterval, Timeout time.Duration
 }
 

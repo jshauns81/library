@@ -14,7 +14,7 @@ Kindle (KOReader) ──LAN──▶ BookBridge KOSync port 5758
 | `HUB_HOST` | Authentik proxy app `library` (Family) | one Authentik sign-in; hub reads `X-authentik-*` |
 | `READER_HOST` | Grimmory's own login + OIDC app `grimmory` (Family) | OIDC sign-in button; links existing local users by email |
 | `AUDIO_HOST` | Audiobookshelf's own login + OIDC | unchanged; mobile apps keep this address |
-| `BRIDGE_HOST` | Authentik proxy app `bookbridge` (admins) | BookBridge `REMOTE_AUTH` trusts `X-authentik-username` from `SSO_PROXY_IP/32` only |
+| `BRIDGE_HOST` | Authentik proxy app `bookbridge` (admins) | BookBridge trusts `X-authentik-username` from `SSO_PROXY_IP/32` and, when hub progress is enabled, `SSO_HUB_IP/32` |
 | `SEEDBOX_PUBLIC_HOST` | Authentik proxy app `seedbox` (admins) | Authentik injects LazyLibrarian basic auth; Prowlarr/Deluge keep their own logins |
 
 Cloudflare: one tunnel route + proxied CNAME per host. Proxied hosts point at the Authentik server port; Grimmory points
@@ -22,8 +22,8 @@ straight at Grimmory. Each host also gets a self-hosted Access app with a **bypa
 the app's OIDC) is the only real gate.
 
 Why the private SSO network: BookBridge and the hub trust identity headers. The hub publishes no port at all, and
-BookBridge accepts the header only from the auth proxy's fixed address on a network that nothing else joins. A header
-sent from the LAN to BookBridge's published port is rejected and logged.
+BookBridge accepts the header from the auth proxy's fixed SSO address and, for Reader progress, the hub's fixed SSO
+address. A header sent from the LAN to BookBridge's published port is rejected and logged.
 
 ## Repo map
 

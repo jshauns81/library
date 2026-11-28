@@ -101,8 +101,8 @@ func newSeriesHub(ctx context.Context, db *snapshotDB, u Upstreams) (*seriesHub,
 			})
 		}
 	}
-	if u.BookBridgeAccounts != "" {
-		bridge, err := adapters.NewBookBridgeProgress(u.BookBridgeURL, u.BookBridgeAccounts, timeout)
+	if u.BookBridgeURL != "" && u.BookBridgeProgressReaders != "" {
+		bridge, err := adapters.NewBookBridgeProgress(u.BookBridgeURL, u.BookBridgeProgressReaders, u.BookBridgeRemoteAuthHeader, timeout)
 		if err != nil {
 			return nil, fmt.Errorf("configure BookBridge progress: %w", err)
 		}
@@ -291,16 +291,16 @@ func (h *seriesHub) refreshBridge(ctx context.Context, index matchIndex) error {
 			}
 		}
 	}
-	for _, user := range h.bridge.Readers() {
-		positions, err := h.bridge.Positions(ctx, user, ids)
+	for _, reader := range h.bridge.Readers() {
+		positions, err := h.bridge.Positions(ctx, reader, ids)
 		if err != nil {
 			if ctx.Err() == nil {
-				log.Print("could not refresh BookBridge positions")
+				log.Printf("could not refresh BookBridge positions: %v", err)
 			}
 			continue
 		}
 		h.bridgeMutex.Lock()
-		h.positions[user] = positions
+		h.positions[reader] = positions
 		h.bridgeMutex.Unlock()
 	}
 	return nil

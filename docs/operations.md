@@ -4,18 +4,32 @@ All commands take values from the private env (see `../.env.example`); nothing h
 
 ## Settings that live inside app databases
 
-**BookBridge header auth** (DB settings override env vars; back up `data/database.db` first):
+**BookBridge header auth**
+
+When the hub reads BookBridge progress, `REMOTE_AUTH_TRUSTED_PROXIES` must include
+the hub's SSO-network address alongside the auth proxy's. This BookBridge database
+setting overrides environment variables. Change it in BookBridge's Settings UI
+or use the recipe below after backing up `data/database.db`. For deployments
+without hub progress, use just the auth proxy's address.
+
 ```sh
 docker exec -i abs-kosync-bridge python3 - <<PY
 import sqlite3; c = sqlite3.connect('/data/database.db', timeout=20)
 for k, v in [('REMOTE_AUTH_ENABLED', 'true'), ('REMOTE_AUTH_HEADER', 'X-authentik-username'),
-             ('REMOTE_AUTH_TRUSTED_PROXIES', '$SSO_PROXY_IP/32')]:
+             ('REMOTE_AUTH_TRUSTED_PROXIES', '$SSO_PROXY_IP/32,$SSO_HUB_IP/32')]:
     c.execute('update settings set value=? where key=?', (v, k))
 c.commit()
 PY
 docker restart abs-kosync-bridge
 ```
-The BookBridge user name must equal the Authentik username.
+Trusting the hub's address lets it act as any BookBridge user. The hub uses
+that access only to read the progress feed for Readers listed in
+`BOOKBRIDGE_PROGRESS_READERS`. Each Reader's BookBridge username must equal
+their Authentik username. Set `BOOKBRIDGE_URL=http://bookbridge-sso:5757` in the
+hub environment so the request leaves from the hub's SSO address, and match
+`BOOKBRIDGE_REMOTE_AUTH_HEADER` to BookBridge's `REMOTE_AUTH_HEADER`.
+If the hub logs `bridge_remote_auth_refused`, check the trusted addresses,
+header name, and whether the Reader has an active BookBridge login.
 
 **Grimmory OIDC** (`app_settings` table; Grimmory caches settings, so restart it afterwards):
 
