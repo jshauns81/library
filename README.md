@@ -7,7 +7,7 @@ Created in [T3 Code](https://t3.codes).
 Self-hosted book stack: Grimmory (ebooks), Audiobookshelf (audiobooks), BookBridge (progress sync), a small hub page,
 and a relay for hosted seedbox apps, all behind one Authentik sign-in.
 
-- Start with [docs/design.md](docs/design.md) and [docs/architecture.md](docs/architecture.md), then [docs/operations.md](docs/operations.md).
+- Start with [AGENTS.md](AGENTS.md), [GLOSSARY.md](GLOSSARY.md), [docs/adr/](docs/adr/), [docs/design.md](docs/design.md) and [docs/architecture.md](docs/architecture.md), then [docs/operations.md](docs/operations.md).
 - Every environment-specific value is a variable in [.env.example](.env.example). Real values and secrets stay outside
   the repo (Dockhand stack env or an untracked `.env`).
 
@@ -17,7 +17,7 @@ and a relay for hosted seedbox apps, all behind one Authentik sign-in.
 | `hub/` | hub page source (stdlib Go) |
 | `relay/` | seedbox relay (nginx template) |
 | `authentik/` | idempotent Authentik setup |
-| `docs/` | design, architecture, operations, gotchas |
+| `docs/` | design, decisions (`adr/`), architecture, operations, gotchas |
 
 
 ## CI
