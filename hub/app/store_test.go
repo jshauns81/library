@@ -2,6 +2,7 @@ package app
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,6 +10,65 @@ import (
 
 	"github.com/jshauns81/library/hub/adapters"
 )
+
+func TestSnapshotDatabaseUpgradesVersionOneWithData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub-v1.db")
+	old, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	const storedTime = "2026-01-04T12:00:00Z"
+	_, err = old.Exec(migrations[0]+`
+		PRAGMA user_version = 1;
+		INSERT INTO adapter_snapshots VALUES ('abs', 'fixture', ?, '{"Counts":[{"Label":"Books","Value":7}]}');
+		INSERT INTO book_journeys (id, kind, title, stage, created_at, updated_at)
+			VALUES ('legacy', 'ebook', 'The Secret Garden', 'wanted', ?, ?);
+	`, storedTime, storedTime, storedTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := testDB(t, path)
+	var version int
+	if err := store.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != len(migrations) {
+		t.Fatalf("upgraded schema = %d, error = %v", version, err)
+	}
+	got, err := store.load(t.Context(), adapterJob{id: absID, sourceKey: "fixture"})
+	if err != nil || got.updatedAt.Format(time.RFC3339) != storedTime || len(got.data.Counts) != 1 || got.data.Counts[0].Value != 7 {
+		t.Fatalf("legacy snapshot = %+v, error = %v", got, err)
+	}
+	var title, at string
+	err = store.db.QueryRow("SELECT title, updated_at FROM book_journeys WHERE id = 'legacy' AND hidden_at IS NULL").Scan(&title, &at)
+	if err != nil || title != "The Secret Garden" || at != storedTime {
+		t.Fatalf("legacy Journey = %q at %s, error = %v", title, at, err)
+	}
+}
+
+func TestSnapshotDatabaseRefusesNewerVersion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub-future.db")
+	future, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer future.Close()
+	want := len(migrations) + 1
+	if _, err := future.Exec(fmt.Sprintf("PRAGMA user_version = %d", want)); err != nil {
+		t.Fatal(err)
+	}
+	if store, err := openSnapshotDB(t.Context(), path); err == nil {
+		store.db.Close()
+		t.Fatal("opened a database with a newer schema")
+	} else if err.Error() != "snapshot database schema is newer than this hub" {
+		t.Fatal(err)
+	}
+	var version, tables int
+	if err := future.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != want {
+		t.Fatalf("future schema = %d, want %d, error = %v", version, want, err)
+	}
+	if err := future.QueryRow("SELECT count(*) FROM sqlite_schema").Scan(&tables); err != nil || tables != 0 {
+		t.Fatalf("future schema has %d objects, error = %v", tables, err)
+	}
+}
 
 func TestSnapshotDatabaseUpgradesVersionTwoWithData(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hub-v2.db")
@@ -63,7 +123,7 @@ func testDB(t *testing.T, path string) *snapshotDB {
 	return store
 }
 
-func TestSnapshotDatabaseMigrationAndReload(t *testing.T) {
+func TestSnapshotDatabaseUpgradesVersionZeroAndReloads(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hub snapshots.db")
 	store := testDB(t, path)
 	var version, records int

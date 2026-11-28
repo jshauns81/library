@@ -105,11 +105,13 @@ func TestJourneyObserversAndBookdropAttention(t *testing.T) {
 	h.series.observations.bookdrop = func(context.Context) ([]adapters.BookdropFile, error) {
 		return nil, adapters.Failure{Code: "http_error", Status: http.StatusForbidden}
 	}
-	if err := h.series.refreshBookdrop(t.Context(), clock); err == nil {
-		t.Fatal("expected an upstream failure")
-	}
-	if strings.Contains(get("/", true), "Waiting in Bookdrop") {
-		t.Fatal("warning displayed without a current Bookdrop observation")
+	for attempt := 1; attempt <= 3; attempt++ {
+		if err := h.series.refreshBookdrop(t.Context(), clock); err == nil {
+			t.Fatal("expected an upstream failure")
+		}
+		if visible := strings.Contains(get("/", true), "Waiting in Bookdrop"); visible != (attempt < 3) {
+			t.Fatalf("Bookdrop wait warning visibility = %t after %d failures", visible, attempt)
+		}
 	}
 
 	saveWantedBooks(t, db, clock.now, source, audio)
@@ -142,12 +144,12 @@ func TestJourneyObservationOptionalAndAmbiguous(t *testing.T) {
 	_, db := setupSeries(t)
 	u := Upstreams{LazyLibrarianURL: "https://downloads.example.org", GrimmoryURL: "https://read.example.org", GrimmoryUsername: "fixture-reader",
 		SyncthingURL: "https://sync.example.org", SyncthingFolders: "ebooks"}
-	h, err := newSeriesHub(t.Context(), db, u.connect())
+	h, err := newSeriesHub(t.Context(), db, u.connect(), wallClock{})
 	if err != nil || h.observations.bookdrop != nil || h.observations.syncthing != nil {
 		t.Fatalf("disabled observers enabled or returned an error: %v", err)
 	}
 	u.GrimmoryBookdrop, u.SyncthingAPIKey = true, "fixture-key"
-	h, err = newSeriesHub(t.Context(), db, u.connect())
+	h, err = newSeriesHub(t.Context(), db, u.connect(), wallClock{})
 	if err != nil || h.observations.bookdrop == nil || h.observations.syncthing == nil {
 		t.Fatalf("configured observers unavailable: %v", err)
 	}
@@ -254,7 +256,7 @@ func TestSyncthingPDFInSeparateFolderIsAnEbook(t *testing.T) {
 
 func TestDroppedJourneyNeedsActiveObservation(t *testing.T) {
 	for _, stage := range []string{stageSyncing, stageInbox} {
-		for _, observer := range []string{"disabled", "failing", "active"} {
+		for _, observer := range []string{"disabled", "failing", "active", "empty"} {
 			t.Run(stage+"/"+observer, func(t *testing.T) {
 				h, db := setupSeries(t)
 				h.series.journeySource = "fixture-source"
@@ -271,14 +273,15 @@ func TestDroppedJourneyNeedsActiveObservation(t *testing.T) {
 				save(wanted)
 				clock.now = clock.now.Add(time.Minute)
 				var failure error
+				var empty bool
 				h.series.observations.bookdrop = func(context.Context) ([]adapters.BookdropFile, error) {
-					if failure != nil {
+					if failure != nil || empty {
 						return nil, failure
 					}
 					return []adapters.BookdropFile{{FileName: "harbor.epub", Metadata: []adapters.CatalogBook{book}}}, nil
 				}
 				h.series.observations.syncthing = func(context.Context) ([]adapters.FolderTransfer, error) {
-					if failure != nil {
+					if failure != nil || empty {
 						return nil, failure
 					}
 					return []adapters.FolderTransfer{{Paths: []string{"Example Writer/Harbor of Lanterns/harbor.epub"}}}, nil
@@ -290,23 +293,47 @@ func TestDroppedJourneyNeedsActiveObservation(t *testing.T) {
 				if err := refresh(t.Context(), clock); err != nil {
 					t.Fatal(err)
 				}
+				check := func(hidden bool) {
+					t.Helper()
+					j, steps := testJourney(t, db, job.sourceKey, book.ID, wanted.Format)
+					if j.Stage != stage || j.Hidden != hidden || len(steps) != 2 {
+						t.Fatalf("after LazyLibrarian dropped the Format: Journey = %+v, steps = %+v", j, steps)
+					}
+				}
+				clock.now = clock.now.Add(time.Minute)
 				switch observer {
 				case "disabled":
 					// A restart with the observer disabled has no active observations.
 					h.series.observations = journeyObservations{}
 				case "failing":
-					failure = adapters.Failure{Code: "timeout"}
-					if err := refresh(t.Context(), clock); err == nil {
-						t.Fatal("expected observer failure")
+					fail := func() {
+						t.Helper()
+						failure = adapters.Failure{Code: "timeout"}
+						if err := refresh(t.Context(), clock); err == nil {
+							t.Fatal("expected observer failure")
+						}
+						save()
+					}
+					fail()
+					fail()
+					check(false)
+					failure = nil
+					if err := refresh(t.Context(), clock); err != nil {
+						t.Fatal(err)
+					}
+					fail()
+					fail()
+					check(false)
+					fail()
+				case "empty":
+					empty = true
+					if err := refresh(t.Context(), clock); err != nil {
+						t.Fatal(err)
 					}
 				}
 
-				clock.now = clock.now.Add(time.Minute)
 				save()
-				j, steps := testJourney(t, db, job.sourceKey, book.ID, wanted.Format)
-				if j.Stage != stage || j.Hidden != (observer != "active") || len(steps) != 2 {
-					t.Fatalf("after LazyLibrarian dropped the Format: Journey = %+v, steps = %+v", j, steps)
-				}
+				check(observer != "active")
 			})
 		}
 	}

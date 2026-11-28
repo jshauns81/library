@@ -240,7 +240,7 @@ func (h *Server) journeyOverview(ctx context.Context, services []dashboardTile) 
 	if err != nil {
 		return cards, attention, err
 	}
-	now := h.poller.clock.Now()
+	now := nowUTC(h.poller.clock)
 	for _, j := range journeys {
 		if j.Hidden || j.Stage == stageLibrary {
 			continue
@@ -336,7 +336,7 @@ func (h *Server) journeyTimelines(ctx context.Context, journeys []journey, servi
 			grimmory = tile
 		}
 	}
-	now := h.poller.clock.Now()
+	now := nowUTC(h.poller.clock)
 	var timelines []journeyTimeline
 	for _, j := range journeys {
 		steps, err := h.series.db.journeySteps(ctx, j.ID)

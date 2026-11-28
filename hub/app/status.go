@@ -36,7 +36,7 @@ func (c *statusCache) get() (map[string]status, time.Time) {
 	return c.data, c.updatedAt
 }
 
-func (c *statusCache) refresh(ctx context.Context, client *http.Client, services []service) {
+func (c *statusCache) refresh(ctx context.Context, client *http.Client, services []service, clock pollClock) {
 	results := make([]status, len(services))
 	slots := make(chan struct{}, probeWorkers)
 	var probes sync.WaitGroup
@@ -59,7 +59,7 @@ func (c *statusCache) refresh(ctx context.Context, client *http.Client, services
 		}
 	}
 	c.mu.Lock()
-	c.data, c.updatedAt = data, time.Now().UTC()
+	c.data, c.updatedAt = data, nowUTC(clock)
 	c.mu.Unlock()
 }
 

@@ -2,12 +2,16 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,22 +20,191 @@ import (
 	"github.com/jshauns81/library/hub/adapters"
 )
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
+
+func TestOpenAndCloseWithAllObservers(t *testing.T) {
+	started := make(chan string, 8)
+	canceled := make(chan string, 8)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/auth/login":
+			fmt.Fprint(w, `{"accessToken":"fixture-token"}`)
+		case "/api/v1/books/page":
+			fmt.Fprint(w, `{"page":{"totalElements":0,"totalPages":0},"content":[]}`)
+		case "/api/v1/bookdrop/files":
+			started <- bookdropObserver
+			fmt.Fprint(w, `{"page":{"totalPages":0},"content":[]}`)
+		case "/api":
+			fmt.Fprint(w, "[]")
+		case "/healthcheck":
+			fmt.Fprint(w, "OK")
+		case "/rest/db/status", "/v1/graphql", "/api/status/progress":
+			name := map[string]string{
+				"/rest/db/status": syncthingObserver, "/v1/graphql": hardcoverObserver,
+				"/api/status/progress": bridgeObserver,
+			}[r.URL.Path]
+			if _, err := io.Copy(io.Discard, r.Body); err != nil {
+				t.Errorf("read %s fixture request: %v", name, err)
+				return
+			}
+			started <- name
+			<-r.Context().Done()
+			canceled <- name
+		default:
+			t.Errorf("unexpected fixture request %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	// Open uses the public Hardcover endpoint. Route that request to the
+	// fixture while keeping the production constructor and worker in use.
+	fixtureURL, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := http.DefaultTransport
+	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() == adapters.HardcoverEndpoint {
+			r = r.Clone(r.Context())
+			r.URL.Scheme, r.URL.Host, r.Host = fixtureURL.Scheme, fixtureURL.Host, fixtureURL.Host
+		}
+		return transport.RoundTrip(r)
+	})
+	defer func() { http.DefaultTransport = transport }()
+
+	opts := Options{
+		ConfigPath: writeConfig(t, config{Services: []service{}}),
+		DBPath:     filepath.Join(t.TempDir(), "hub.db"),
+		Upstreams: Upstreams{
+			GrimmoryURL: upstream.URL, GrimmoryUsername: "fixture-reader", GrimmoryPassword: "fixture-password",
+			GrimmoryBookdrop: true, LazyLibrarianURL: upstream.URL, LazyAPIKey: "fixture-key",
+			SyncthingURL: upstream.URL, SyncthingAPIKey: "fixture-key", SyncthingFolders: "fixture-folder",
+			HardcoverToken: "fixture-token", BookBridgeURL: upstream.URL, BookBridgeProgressReaders: "fixture-reader",
+			Timeout: 30 * time.Second,
+		},
+	}
+	db := testDB(t, opts.DBPath)
+	if err := db.saveSeries(t.Context(), testSeries(t, 17, "Oz"), nowUTC(wallClock{})); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.setFollowed(t.Context(), 17, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.replaceMatchResults(t.Context(), absID, []bookMatch{
+		{BookID: 101, ItemID: "fixture-audio", Audiobook: "owned", Provenance: "isbn_asin"},
+	}, nil, nil, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	h, err := Open(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cancel()
+		h.Close()
+	}()
+	want := []string{grimmoryID, lazyLibrarianID, bookBridgeID, bookdropObserver, syncthingObserver, hardcoverObserver, bridgeObserver}
+	if got := h.EnabledSources(); !slices.Equal(got, want) {
+		t.Fatalf("enabled sources = %v, want %v", got, want)
+	}
+	if _, err := h.series.lookup(t.Context(), 18, true); err != errSeriesLoading {
+		t.Fatalf("could not start preview load: %v", err)
+	}
+	var observed []string
+	for range 4 {
+		observed = append(observed, await(t, started))
+	}
+	want = []string{bridgeObserver, bookdropObserver, hardcoverObserver, syncthingObserver}
+	slices.Sort(observed)
+	if !slices.Equal(observed, want) {
+		t.Fatalf("started observers = %v, want %v", observed, want)
+	}
+
+	closed := make(chan error, 1)
+	go func() { closed <- h.Close() }()
+	if err := await(t, closed); err != nil {
+		t.Fatal(err)
+	}
+	observed = nil
+	for range 3 {
+		observed = append(observed, await(t, canceled))
+	}
+	slices.Sort(observed)
+	want = []string{bridgeObserver, hardcoverObserver, syncthingObserver}
+	if !slices.Equal(observed, want) {
+		t.Fatalf("canceled observers = %v, want %v", observed, want)
+	}
+	if err := h.poller.db.db.PingContext(t.Context()); err == nil {
+		t.Fatal("Close left the database open")
+	}
+}
+
+func TestSeriesPreviewSaveFailureOmitsPrivateDetails(t *testing.T) {
+	h, db := setupSeries(t)
+	h.series.source = &fixtureDirectory{result: testSeries(t, 17, "Oz")}
+	if _, err := db.db.ExecContext(t.Context(), `
+		CREATE TRIGGER reject_preview BEFORE INSERT ON series_cache BEGIN
+			SELECT RAISE(ABORT, 'fixture private database detail');
+		END
+	`); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	original := log.Writer()
+	log.SetOutput(&output)
+	defer log.SetOutput(original)
+	if err := h.series.loadPreview(t.Context(), 17); err == nil {
+		t.Fatal("expected preview save failure")
+	}
+	got := output.String()
+	if !strings.Contains(got, "save series preview error_class=") || strings.Contains(got, "fixture private database detail") {
+		t.Errorf("expected sanitized preview save failure, got %q", got)
+	}
+}
+
 func TestSharedGrimmoryLogin(t *testing.T) {
-	var logins atomic.Int32
+	var logins, expired, fetches, catalogs atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/auth/login" {
-			logins.Add(1)
-			fmt.Fprint(w, `{"accessToken":"fixture-token"}`)
+			fmt.Fprintf(w, `{"accessToken":"fixture-token-%d"}`, logins.Add(1))
 			return
 		}
-		if r.Header.Get("Authorization") != "Bearer fixture-token" {
+		token := r.Header.Get("Authorization")
+		if token != fmt.Sprintf("Bearer fixture-token-%d", logins.Load()) {
 			t.Error("expected the shared Grimmory token")
 		}
 		switch r.URL.Path {
 		case "/api/v1/books/page":
+			if r.URL.Query().Get("page") == "" {
+				fetches.Add(1)
+			} else {
+				catalogs.Add(1)
+			}
 			fmt.Fprint(w, `{"page":{"totalElements":0,"totalPages":0},"content":[]}`)
 		case "/api/v1/bookdrop/files":
-			fmt.Fprint(w, `{"page":{"totalPages":0},"content":[]}`)
+			switch r.URL.Query().Get("page") {
+			case "0":
+				fmt.Fprint(w, `{"page":{"totalPages":2},"content":[{"status":"PENDING_REVIEW","fileName":"first.epub"}]}`)
+			case "1":
+				if token == "Bearer fixture-token-1" {
+					expired.Add(1)
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				fmt.Fprint(w, `{"page":{"totalPages":2},"content":[{"status":"PENDING_REVIEW","fileName":"second.epub"}]}`)
+			default:
+				t.Error("unexpected Bookdrop page")
+				http.NotFound(w, r)
+			}
 		default:
 			http.NotFound(w, r)
 		}
@@ -42,21 +215,49 @@ func TestSharedGrimmoryLogin(t *testing.T) {
 		LazyLibrarianURL: "https://downloads.example.org", LazyAPIKey: "fixture-key"}
 	clients := u.connect()
 	_, db := setupSeries(t)
-	h, err := newSeriesHub(t.Context(), db, clients)
+	h, err := newSeriesHub(t.Context(), db, clients, wallClock{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := clients.jobs[0].fetch(t.Context()); err != nil {
-		t.Fatal(err)
+	ready, start := make(chan struct{}, 3), make(chan struct{})
+	results := make(chan error, 3)
+	for _, call := range []func(context.Context) error{
+		func(ctx context.Context) error {
+			_, err := clients.jobs[0].fetch(ctx)
+			return err
+		},
+		func(ctx context.Context) error {
+			return h.catalogs[0].fetch(ctx, newMatchIndex(), func(adapters.CatalogBook) {})
+		},
+		func(ctx context.Context) error {
+			files, err := h.observations.bookdrop(ctx)
+			if err == nil && (len(files) != 2 || files[0].FileName != "first.epub" || files[1].FileName != "second.epub") {
+				return fmt.Errorf("unexpected Bookdrop files: %+v", files)
+			}
+			return err
+		},
+	} {
+		go func() {
+			ready <- struct{}{}
+			<-start
+			results <- call(t.Context())
+		}()
 	}
-	if err := h.catalogs[0].fetch(t.Context(), newMatchIndex(), func(adapters.CatalogBook) {}); err != nil {
-		t.Fatal(err)
+	for range 3 {
+		await(t, ready)
 	}
-	if _, err := h.observations.bookdrop(t.Context()); err != nil {
-		t.Fatal(err)
+	close(start)
+	for range 3 {
+		if err := await(t, results); err != nil {
+			t.Error(err)
+		}
 	}
-	if logins.Load() != 1 || h.lazy != clients.lazy {
-		t.Fatalf("made %d Grimmory sign-ins or created a second LazyLibrarian client", logins.Load())
+	if logins.Load() != 2 || expired.Load() != 1 || fetches.Load() != 1 || catalogs.Load() != 1 {
+		t.Fatalf("Grimmory requests: %d logins, %d expiries, %d fetches, %d catalogues",
+			logins.Load(), expired.Load(), fetches.Load(), catalogs.Load())
+	}
+	if h.lazy != clients.lazy {
+		t.Fatal("series hub created a second LazyLibrarian client")
 	}
 }
 
@@ -94,7 +295,7 @@ func TestSeriesFingerprintPreservesLegacyMatches(t *testing.T) {
 			if _, err := db.db.ExecContext(ctx, "INSERT INTO book_journey_links VALUES (?, 'abs', 'fixture', 1, 0)", id); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := newSeriesHub(ctx, db, clients); err != nil {
+			if _, err := newSeriesHub(ctx, db, clients, wallClock{}); err != nil {
 				t.Fatal(err)
 			}
 			for _, job := range clients.jobs {
@@ -111,7 +312,7 @@ func TestSeriesFingerprintPreservesLegacyMatches(t *testing.T) {
 			}
 
 			u.GrimmoryUsername = "another-fixture"
-			if _, err := newSeriesHub(ctx, db, u.connect()); err != nil {
+			if _, err := newSeriesHub(ctx, db, u.connect(), wallClock{}); err != nil {
 				t.Fatal(err)
 			}
 			var count int

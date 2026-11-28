@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ const (
 	syncthingObserver = "Syncthing"
 	hardcoverObserver = "Hardcover"
 	bridgeObserver    = "BookBridge progress"
+	observerGrace     = 3 // consecutive failures before dropping old observations
 )
 
 type observerHealth struct {
@@ -43,10 +45,12 @@ type journeyObservations struct {
 	bookdrop  func(context.Context) ([]adapters.BookdropFile, error)
 	syncthing func(context.Context) ([]adapters.FolderTransfer, error)
 
-	mu      sync.RWMutex
-	pending map[string]time.Time
-	syncing map[string]time.Time
-	folders []string
+	mu                sync.RWMutex
+	pending           map[string]time.Time
+	syncing           map[string]time.Time
+	folders           []string
+	bookdropFailures  int
+	syncthingFailures int
 }
 
 func (o *journeyObservations) pendingSince(id string) (time.Time, bool) {
@@ -80,35 +84,61 @@ func (h *seriesHub) refreshBookdrop(ctx context.Context, clock pollClock) error 
 	files, err := h.observations.bookdrop(ctx)
 	var pending map[string]time.Time
 	if err == nil {
-		pending, err = h.recordJourneyObservations(ctx, stageInbox, clock.Now(), true, func(journeys []journey) map[string]time.Time {
+		pending, err = h.recordJourneyObservations(ctx, stageInbox, nowUTC(clock), true, func(journeys []journey) map[string]time.Time {
 			return matchBookdrop(journeys, files)
 		})
 	}
-	h.observations.mu.Lock()
-	h.observations.pending = pending
-	h.observations.mu.Unlock()
-	if ctx.Err() == nil {
-		h.observerHealth.record(bookdropObserver, err)
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
+	o := &h.observations
+	o.mu.Lock()
+	if err == nil {
+		o.pending, o.bookdropFailures = pending, 0
+	} else {
+		o.bookdropFailures = min(o.bookdropFailures+1, observerGrace)
+		if o.bookdropFailures == observerGrace {
+			o.pending = nil
+		}
+	}
+	o.mu.Unlock()
+	h.observerHealth.record(bookdropObserver, err)
 	return err
 }
 
 func (h *seriesHub) refreshSyncthing(ctx context.Context, clock pollClock) error {
 	transfers, fetchErr := h.observations.syncthing(ctx)
-	now := clock.Now()
+	now := nowUTC(clock)
 	var folders []string
 	syncing, err := h.recordJourneyObservations(ctx, stageSyncing, now, fetchErr == nil, func(journeys []journey) map[string]time.Time {
 		var matches map[string]time.Time
 		matches, folders = matchTransfers(journeys, transfers, now)
 		return matches
 	})
-	h.observations.mu.Lock()
-	h.observations.folders, h.observations.syncing = folders, syncing
-	h.observations.mu.Unlock()
 	err = errors.Join(fetchErr, err)
-	if ctx.Err() == nil {
-		h.observerHealth.record(syncthingObserver, err)
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
+	o := &h.observations
+	o.mu.Lock()
+	if err == nil {
+		o.syncthingFailures = 0
+	} else {
+		o.syncthingFailures = min(o.syncthingFailures+1, observerGrace)
+		if o.syncthingFailures < observerGrace {
+			// A partial response can add observations during the grace window.
+			retained := make(map[string]time.Time, len(o.syncing)+len(syncing))
+			maps.Copy(retained, o.syncing)
+			maps.Copy(retained, syncing)
+			syncing = retained
+			folders = slices.Concat(o.folders, folders)
+			slices.Sort(folders)
+			folders = slices.Compact(folders)
+		}
+	}
+	o.folders, o.syncing = folders, syncing
+	o.mu.Unlock()
+	h.observerHealth.record(syncthingObserver, err)
 	return err
 }
 

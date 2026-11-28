@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -12,6 +13,41 @@ import (
 type tick struct {
 	delay time.Duration
 	fire  chan time.Time
+}
+
+func TestScheduleSlowFailureAndZeroDelay(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		interval           time.Duration
+		elapsed            time.Duration
+		err                error
+		minDelay, maxDelay time.Duration
+	}{
+		{"slow failed retry", time.Minute, 53 * time.Second, errors.New("fixture failure"), 30 * time.Second, 30 * time.Second},
+		{"slow successful refresh", time.Minute, 53 * time.Second, nil, time.Second, 13 * time.Second},
+		{"zero delay", 0, time.Nanosecond, nil, 0, 0},
+		{"nanosecond interval", time.Nanosecond, 2 * time.Nanosecond, nil, time.Nanosecond, time.Nanosecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			clock := &fakeClock{ticks: make(chan tick, 1)}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				schedule(ctx, clock, tc.interval, nil, func(context.Context) error {
+					clock.now = clock.now.Add(tc.elapsed)
+					return tc.err
+				})
+			}()
+			timer := await(t, clock.ticks)
+			if timer.delay < tc.minDelay || timer.delay > tc.maxDelay {
+				t.Errorf("delay = %v, want %v–%v", timer.delay, tc.minDelay, tc.maxDelay)
+			}
+			cancel()
+			await(t, done)
+		})
+	}
 }
 
 type fakeClock struct {
@@ -138,7 +174,7 @@ func TestLibraryAndMatchRefreshBackoff(t *testing.T) {
 }
 
 func TestPollerStalenessAndRetainedData(t *testing.T) {
-	clock := &fakeClock{now: time.Date(2024, 8, 1, 12, 0, 0, 0, time.UTC)}
+	clock := &fakeClock{now: time.Date(2024, 8, 1, 12, 0, 0, 0, time.FixedZone("Fixture", 3600))}
 	p := &poller{clock: clock, data: map[string]snapshot{}, db: testDB(t, filepath.Join(t.TempDir(), "hub.db"))}
 	fetchErr := error(nil)
 	job := adapterJob{id: absID, sourceKey: "fixture", interval: 5 * time.Minute, fetch: func(context.Context) (adapters.Data, error) {
@@ -152,7 +188,7 @@ func TestPollerStalenessAndRetainedData(t *testing.T) {
 	check := func(updated, stale time.Time, failure bool) {
 		t.Helper()
 		s := p.get(job.id, job.interval)
-		if !s.updatedAt.Equal(updated) || !s.staleSince.Equal(stale) ||
+		if s.updatedAt != updated.UTC() || s.staleSince != stale.UTC() ||
 			(s.failure != nil) != failure || len(s.data.Counts) != 1 || s.data.Counts[0].Value != 12 {
 			t.Fatalf("unexpected snapshot %+v", s)
 		}

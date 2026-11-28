@@ -62,7 +62,7 @@ func (h *Server) serveAcquisitionBook(w http.ResponseWriter, r *http.Request, wh
 	book.State, book.StateClass, book.Percent = reader.reading(id)
 	book.Ebook = badge("Ebook", journeyAvailability(links, journeys, "ebook"))
 	book.Audio = badge("Audiobook", journeyAvailability(links, journeys, "audiobook"))
-	renderTemplate(w, http.StatusOK, "book", seriesPage{pageIdentity: pageIdentity{Title: book.Title, Name: who.Name, Version: h.version},
+	renderTemplate(w, http.StatusOK, "book", seriesPage{Now: h.pageNow(), pageIdentity: pageIdentity{Title: book.Title, Name: who.Name, Version: h.version},
 		Book: &book, Admin: true, Journeys: timelines})
 }
 
@@ -126,7 +126,7 @@ func (h *Server) serveReadingBook(w http.ResponseWriter, r *http.Request, who vi
 				book.State, book.StateClass, book.Percent = "In progress", "progress", item.Percent
 			}
 			renderTemplate(w, http.StatusOK, "book", seriesPage{
-				pageIdentity: pageIdentity{Title: book.Title, Name: who.Name, Version: h.version}, Book: &book,
+				Now: h.pageNow(), pageIdentity: pageIdentity{Title: book.Title, Name: who.Name, Version: h.version}, Book: &book,
 			})
 			return
 		}

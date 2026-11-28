@@ -242,7 +242,7 @@ func (h *Server) renderSeries(w http.ResponseWriter, r *http.Request, who visito
 			return
 		}
 	}
-	view := seriesPage{pageIdentity: pageIdentity{Title: result.Name, Name: who.Name, Version: h.version},
+	view := seriesPage{Now: h.pageNow(), pageIdentity: pageIdentity{Title: result.Name, Name: who.Name, Version: h.version},
 		ID: result.ID, Admin: who.Admin, Author: result.Author.Name, Description: result.Description, Followed: followed, CanFollow: who.Admin,
 		CSRF: h.csrfToken(who), NovelsOnly: r.URL.Query().Get("novels") == "1"}
 	canQueue := who.Admin && h.series.lazy != nil

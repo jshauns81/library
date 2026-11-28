@@ -30,7 +30,7 @@
 </body>
 </html>
 {{end}}
-{{define "time"}}{{with pageTime .}}{{if .ISO}}<time datetime="{{.ISO}}" title="{{.ISO}}"><span>{{.Age}}</span> · <span data-local-time>{{.Local}}</span></time>{{end}}{{end}}{{end}}
+{{define "time"}}{{if .ISO}}<time datetime="{{.ISO}}" title="{{.ISO}}"><span>{{.Age}}</span> · <span data-local-time>{{.Local}}</span></time>{{end}}{{end}}
 
 {{template "head" .}}
 <main aria-labelledby="home-title">
@@ -39,7 +39,7 @@
 
 <section id="continue" aria-labelledby="continue-title" data-refresh="{{.RefreshMillis}}">
 <h2 id="continue-title" class="section-title">Continue</h2>
-{{range .Continue.Freshness}}<p class="detail stale">{{.Name}} · {{if .UpdatedAt}}Stale since {{template "time" .StaleSince}}{{else}}Library unavailable{{end}}</p>{{end}}
+{{range .Continue.Freshness}}<p class="detail stale">{{.Name}} · {{if .UpdatedAt}}Stale since {{template "time" (pageTime .StaleSince $.Now)}}{{else}}Library unavailable{{end}}</p>{{end}}
 {{if .Continue.Personal}}
 <div class="shelf">{{template "continue-books" .Continue.Personal}}</div>
 {{if .Continue.Recent}}<details class="panel supplemental"><summary>Recently added</summary>{{template "continue-books" .Continue.Recent}}</details>{{end}}
@@ -82,7 +82,7 @@
 <li class="panel journey-card">
 <h3><a href="{{.URL}}">{{.Title}}</a></h3>
 <p class="detail">{{.Format}} · {{.Stage}}</p>
-<p class="detail">Since {{template "time" .Since}}</p>
+<p class="detail">Since {{template "time" (pageTime .Since $.Now)}}</p>
 <ol class="journey-rail" aria-label="Journey stages" role="list">
 {{range .Rail}}<li class="{{.State}}"{{if eq .State "current"}} aria-current="step"{{end}}>{{.Label}}<span>{{.Marker}}</span></li>{{end}}
 </ol>
@@ -107,8 +107,8 @@
 </div>
 {{if or .Blurb .LAN}}<p class="detail">{{.Blurb}}{{if .LAN}} <a href="{{.LAN}}" aria-label="{{.Name}} LAN">LAN</a>{{end}}</p>{{end}}
 {{if .Counts}}<div class="badges">{{range .Counts}}<span class="tag">{{.Label}} {{.Value}}</span>{{end}}</div>{{end}}
-{{if and .StaleSince .UpdatedAt}}<p class="detail stale">Stale since {{template "time" .StaleSince}}</p>
-{{else if .UpdatedAt}}<p class="detail">Updated {{template "time" .UpdatedAt}}</p>{{end}}
+{{if and .StaleSince .UpdatedAt}}<p class="detail stale">Stale since {{template "time" (pageTime .StaleSince $.Now)}}</p>
+{{else if .UpdatedAt}}<p class="detail">Updated {{template "time" (pageTime .UpdatedAt $.Now)}}</p>{{end}}
 </li>
 {{end}}
 </ul>
@@ -167,7 +167,7 @@
 <h3>{{if .URL}}<a href="{{.URL}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</h3>
 <span class="tag attention-badge {{.Class}}">{{.Category}}</span>
 </div>
-{{if .Since}}<p class="detail">Stale since {{template "time" .Since}}</p>{{end}}
+{{if .Since}}<p class="detail">Stale since {{template "time" (pageTime .Since $.Now)}}</p>{{end}}
 {{if .Problem}}<p class="detail">{{.Problem}}</p>{{end}}
 {{if .Fix.URL}}<a href="{{.Fix.URL}}">{{.Fix.Name}}</a>{{end}}
 </li>

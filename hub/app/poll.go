@@ -152,6 +152,10 @@ type wallClock struct{}
 func (wallClock) Now() time.Time                         { return time.Now() }
 func (wallClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
 
+func nowUTC(clock pollClock) time.Time {
+	return clock.Now().UTC()
+}
+
 func jitter(interval time.Duration) time.Duration {
 	spread := interval / 10
 	return interval - spread + rand.N(2*spread+1)
@@ -162,15 +166,16 @@ func schedule(ctx context.Context, clock pollClock, interval time.Duration, wake
 	retries := [...]time.Duration{30 * time.Second, time.Minute, 2 * time.Minute}
 	failures := 0
 	for ctx.Err() == nil {
-		started := clock.Now()
+		started := nowUTC(clock)
 		err := run(ctx)
 		delay := jitter(interval)
-		if elapsed := clock.Now().Sub(started); elapsed > 0 {
-			delay -= elapsed % delay
-		}
 		if err == nil {
 			failures = 0
+			if elapsed := nowUTC(clock).Sub(started); delay > 0 && elapsed > 0 {
+				delay -= elapsed % delay
+			}
 		} else if failures < len(retries) {
+			// Wait the full retry delay after the failed attempt finishes.
 			delay = min(delay, retries[failures])
 			failures++
 		}
@@ -202,7 +207,7 @@ type poller struct {
 
 func (p *poller) refresh(ctx context.Context, job adapterJob) error {
 	data, err := job.fetch(ctx)
-	now := p.clock.Now().UTC()
+	now := nowUTC(p.clock)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -249,5 +254,5 @@ func (s snapshot) withAge(now time.Time, interval time.Duration) snapshot {
 func (p *poller) get(id string, interval time.Duration) snapshot {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return p.data[id].withAge(p.clock.Now(), interval)
+	return p.data[id].withAge(nowUTC(p.clock), interval)
 }

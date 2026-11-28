@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jshauns81/library/hub/adapters"
 )
@@ -20,6 +21,7 @@ type pageIdentity struct {
 
 type seriesPage struct {
 	pageIdentity
+	Now                 time.Time
 	ID, Total, Read     int
 	Admin               bool
 	Journeys            []journeyTimeline

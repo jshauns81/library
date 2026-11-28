@@ -6,9 +6,71 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestHardcoverSeriesPagination(t *testing.T) {
+	var requests atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Variables map[string]int
+		}
+		page := int(requests.Add(1) - 1)
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || page > 1 ||
+			request.Variables["offset"] != page*seriesPageSize || request.Variables["limit"] != seriesPageSize {
+			t.Errorf("unexpected Hardcover page %d: %v, %v", page, request.Variables, err)
+			http.Error(w, "bad page", http.StatusBadRequest)
+			return
+		}
+		// A full unnumbered group must trigger another page even when the
+		// numbered group has fewer than the limit.
+		var numbered, unnumbered []SeriesBook
+		switch page {
+		case 0:
+			for id := 1; id <= seriesPageSize; id++ {
+				var book SeriesBook
+				book.Book.ID, book.Book.Title = id, fmt.Sprintf("Fixture Book %d", id)
+				unnumbered = append(unnumbered, book)
+			}
+		case 1:
+			position := 1.0
+			for _, id := range []int{seriesPageSize + 1, seriesPageSize} {
+				var book SeriesBook
+				book.Book.ID, book.Book.Title = id, fmt.Sprintf("Fixture Book %d", id)
+				book.Position = &position
+				numbered = append(numbered, book)
+			}
+		}
+		err := json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{"series": []any{map[string]any{
+				"id": 17, "name": "Fixture Series", "numbered": numbered, "unnumbered": unnumbered,
+			}}},
+		})
+		if err != nil {
+			t.Error(err)
+		}
+	}))
+	defer upstream.Close()
+	h, err := NewHardcover(upstream.URL, "fixture-token", 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := h.Series(t.Context(), 17)
+	if err != nil || requests.Load() != 2 || len(got.Books) != seriesPageSize+1 {
+		t.Fatalf("got %d Books in %d requests, error = %v", len(got.Books), requests.Load(), err)
+	}
+	for i, book := range got.Books {
+		want := i
+		if i == 0 {
+			want = seriesPageSize + 1
+		}
+		if book.Book.ID != want {
+			t.Errorf("Book at index %d = %d, want %d", i, book.Book.ID, want)
+		}
+	}
+}
 
 func TestHardcoverSeries(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

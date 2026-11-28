@@ -37,6 +37,7 @@ type seriesCatalog struct {
 }
 
 type seriesHub struct {
+	clock          pollClock
 	journeySource  string
 	db             *snapshotDB
 	source         seriesDirectory
@@ -56,8 +57,8 @@ type seriesHub struct {
 	positions   map[string]map[int]adapters.ReadPosition
 }
 
-func newSeriesHub(ctx context.Context, db *snapshotDB, clients upstreamClients) (*seriesHub, error) {
-	h := &seriesHub{db: db, wake: make(chan struct{}, 1), lazySlot: make(chan struct{}, 1),
+func newSeriesHub(ctx context.Context, db *snapshotDB, clients upstreamClients, clock pollClock) (*seriesHub, error) {
+	h := &seriesHub{clock: clock, db: db, wake: make(chan struct{}, 1), lazySlot: make(chan struct{}, 1),
 		loads: make(chan int, 8), loading: make(map[int]seriesLoad),
 		positions: make(map[string]map[int]adapters.ReadPosition)}
 	u := clients.upstreams
@@ -156,7 +157,7 @@ func (h *seriesHub) run(ctx context.Context, clock pollClock, interval time.Dura
 	}
 	attempts := make(map[int]time.Time)
 	schedule(ctx, clock, min(interval, time.Hour), h.wake, func(ctx context.Context) error {
-		err := h.refresh(ctx, clock.Now, attempts)
+		err := h.refresh(ctx, func() time.Time { return nowUTC(clock) }, attempts)
 		if err != nil && ctx.Err() == nil {
 			logFailure("refresh followed series", err)
 		}
@@ -179,7 +180,7 @@ func (h *seriesHub) lookup(ctx context.Context, id int, allowFetch bool) (cached
 
 	h.loadMutex.Lock()
 	defer h.loadMutex.Unlock()
-	now := time.Now()
+	now := nowUTC(h.clock)
 	for key, state := range h.loading {
 		if !state.retryAt.IsZero() && !now.Before(state.retryAt) {
 			delete(h.loading, key)
@@ -198,22 +199,26 @@ func (h *seriesHub) lookup(ctx context.Context, id int, allowFetch bool) (cached
 }
 
 func (h *seriesHub) loadPreviews(ctx context.Context) {
-	for ctx.Err() == nil {
-		select {
-		case <-ctx.Done():
-			return
-		case id := <-h.loads:
-			fetchCtx, cancel := context.WithTimeout(ctx, seriesLoadTimeout)
-			err := h.loadPreview(fetchCtx, id)
-			cancel()
-			h.loadMutex.Lock()
-			if err == nil {
-				delete(h.loading, id)
-			} else {
-				h.loading[id] = seriesLoad{err: err, retryAt: time.Now().Add(10 * time.Second)}
-			}
-			h.loadMutex.Unlock()
+	for ctx.Err() == nil && h.loadNextPreview(ctx) {
+	}
+}
+
+func (h *seriesHub) loadNextPreview(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case id := <-h.loads:
+		fetchCtx, cancel := context.WithTimeout(ctx, seriesLoadTimeout)
+		err := h.loadPreview(fetchCtx, id)
+		cancel()
+		h.loadMutex.Lock()
+		if err == nil {
+			delete(h.loading, id)
+		} else {
+			h.loading[id] = seriesLoad{err: err, retryAt: nowUTC(h.clock).Add(10 * time.Second)}
 		}
+		h.loadMutex.Unlock()
+		return true
 	}
 }
 
@@ -229,7 +234,11 @@ func (h *seriesHub) loadPreview(ctx context.Context, id int) error {
 	if err != nil {
 		return err
 	}
-	return h.db.saveSeries(ctx, value, time.Now())
+	err = h.db.saveSeries(ctx, value, nowUTC(h.clock))
+	if err != nil && ctx.Err() == nil {
+		logFailure("save series preview", err)
+	}
+	return err
 }
 
 func (h *seriesHub) refresh(ctx context.Context, observedAt func() time.Time, attempts map[int]time.Time) error {

@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 type CatalogBook struct {
@@ -78,8 +80,7 @@ func absCatalogAuthors(raw string) []string {
 	raw = strings.ReplaceAll(strings.ReplaceAll(raw, " & ", ";"), " and ", ";")
 	for group := range strings.SplitSeq(raw, ";") {
 		group = strings.TrimSpace(group)
-		first, rest, comma := strings.Cut(group, ",")
-		if comma && len(strings.Fields(first)) == 1 && strings.TrimSpace(rest) != "" && !strings.Contains(rest, ",") {
+		if invertedCatalogAuthor(group) {
 			authors = append(authors, group)
 			continue
 		}
@@ -90,6 +91,27 @@ func absCatalogAuthors(raw string) []string {
 		}
 	}
 	return authors
+}
+
+func invertedCatalogAuthor(group string) bool {
+	first, rest, comma := strings.Cut(group, ",")
+	surname, given := strings.Fields(first), strings.Fields(rest)
+	if !comma || len(given) == 0 || strings.Contains(rest, ",") {
+		return false
+	}
+	if len(surname) == 2 {
+		switch strings.ToLower(strings.TrimSuffix(surname[1], ".")) {
+		case "jr", "sr", "ii", "iii", "iv":
+			return true
+		}
+	}
+	if len(surname) != 1 {
+		return false
+	}
+	// A full name after the comma is usually a second author. An initial
+	// followed by a given name is a common inverted-name form.
+	initial, size := utf8.DecodeRuneInString(given[0])
+	return len(given) == 1 || (unicode.IsLetter(initial) && given[0][size:] == ".")
 }
 
 func (g *Grimmory) Catalog(ctx context.Context, emit func(CatalogBook)) error {

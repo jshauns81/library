@@ -62,7 +62,7 @@ func setupSeries(t *testing.T) (*Server, *snapshotDB) {
 		{ID: lazyLibrarianID, Name: "Synthetic Admin Tile", Admin: true},
 	}})
 	server := &Server{configPath: cfg, adminGroup: "test-admins", csrfKey: [32]byte{17},
-		series: &seriesHub{db: db, lazySlot: make(chan struct{}, 1), wake: make(chan struct{}, 1),
+		series: &seriesHub{clock: wallClock{}, db: db, lazySlot: make(chan struct{}, 1), wake: make(chan struct{}, 1),
 			loads: make(chan int, 8), loading: make(map[int]seriesLoad)},
 		intervals: map[string]time.Duration{absID: time.Minute},
 		poller:    &poller{clock: wallClock{}, data: make(map[string]snapshot)}}
@@ -116,6 +116,64 @@ func TestFollowedCacheRefresh(t *testing.T) {
 	}
 }
 
+func TestBridgeItemID(t *testing.T) {
+	for _, tc := range []struct{ source, want string }{
+		{absID, "fixture-book"},
+		{grimmoryID, "booklore:fixture-book"},
+		{lazyLibrarianID, ""},
+	} {
+		if got := bridgeItemID(bookMatch{Source: tc.source, ItemID: "fixture-book"}); got != tc.want {
+			t.Errorf("%s bridge item ID = %q, want %q", tc.source, got, tc.want)
+		}
+	}
+}
+
+func TestSeriesActionErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name, action, format string
+		admin, followed      bool
+		bookID, status       int
+		closeDB              bool
+	}{
+		{name: "reader follows", action: "follow", status: http.StatusForbidden},
+		{name: "follow from book", action: "follow", admin: true, bookID: 101, status: http.StatusForbidden},
+		{name: "expired preview", action: "follow", admin: true, status: http.StatusSeeOther},
+		{name: "follow write fails", action: "follow", admin: true, closeDB: true, status: http.StatusInternalServerError},
+		{name: "reader wants", action: "want", followed: true, bookID: 101, status: http.StatusForbidden},
+		{name: "read unfollowed book", action: "read", bookID: 101, status: http.StatusNotFound},
+		{name: "read without book", action: "read", followed: true, status: http.StatusNotFound},
+		{name: "read write fails", action: "read", followed: true, bookID: 101, closeDB: true, status: http.StatusInternalServerError},
+		{name: "unread write fails", action: "unread", followed: true, bookID: 101, closeDB: true, status: http.StatusInternalServerError},
+		{name: "invalid format", action: "want", format: "unknown", admin: true, followed: true, bookID: 101, status: http.StatusBadRequest},
+		{name: "unavailable queue", action: "want", format: "ebook", admin: true, followed: true, bookID: 101, status: http.StatusServiceUnavailable},
+		{name: "unknown action", action: "unknown", admin: true, status: http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, db := setupSeries(t)
+			if tc.closeDB {
+				if err := db.db.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const seriesID = 17
+			path := seriesPath(seriesID)
+			if tc.bookID != 0 {
+				path = seriesBookPath(seriesID, tc.bookID)
+			}
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil)
+			r.PostForm = url.Values{"action": {tc.action}, "format": {tc.format}}
+			w := httptest.NewRecorder()
+			h.seriesAction(w, r, visitor{Username: "test-reader", Admin: tc.admin}, seriesID, tc.bookID, tc.followed)
+			if w.Code != tc.status {
+				t.Fatalf("status = %d, want %d: %s", w.Code, tc.status, w.Body)
+			}
+			if w.Code == http.StatusSeeOther && w.Header().Get("Location") != path {
+				t.Errorf("redirect = %q, want %q", w.Header().Get("Location"), path)
+			}
+		})
+	}
+}
+
 type blockingDirectory struct {
 	fixtureDirectory
 	started chan struct{}
@@ -134,16 +192,18 @@ func (f *blockingDirectory) Series(ctx context.Context, _ int) (adapters.Series,
 
 func TestSeriesPreviewLoadsAfterRequestEnds(t *testing.T) {
 	h, db := setupSeries(t)
+	now := time.Date(2026, 1, 4, 12, 0, 0, 0, time.FixedZone("Fixture", 3600))
+	h.series.clock = &fakeClock{now: now}
 	source := &blockingDirectory{
 		fixtureDirectory: fixtureDirectory{result: testSeries(t, 17, "Example Series")},
 		started:          make(chan struct{}), release: make(chan struct{}),
 	}
 	h.series.source = source
 	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
+	done := make(chan bool, 1)
 	go func() {
 		defer close(done)
-		h.series.loadPreviews(ctx)
+		done <- h.series.loadNextPreview(ctx)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -165,11 +225,7 @@ func TestSeriesPreviewLoadsAfterRequestEnds(t *testing.T) {
 	if res := get(true); res.Code != http.StatusAccepted || !strings.Contains(res.Body.String(), "Loading series") {
 		t.Fatalf("initial preview = %d %s", res.Code, res.Body)
 	}
-	select {
-	case <-source.started:
-	case <-time.After(time.Second):
-		t.Fatal("preview worker did not start")
-	}
+	await(t, source.started)
 	if res := get(true); res.Code != http.StatusAccepted {
 		t.Fatalf("second preview = %d", res.Code)
 	}
@@ -177,16 +233,41 @@ func TestSeriesPreviewLoadsAfterRequestEnds(t *testing.T) {
 		t.Fatalf("unfollowed preview visible to reader: %d", res.Code)
 	}
 	close(source.release)
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := db.getSeries(t.Context(), 17); err == nil {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !await(t, done) {
+		t.Fatal("preview worker exited before loading the Series")
+	}
+	if got, err := db.getSeries(t.Context(), 17); err != nil || got.fetchedAt != now.UTC() {
+		t.Fatalf("preview timestamp = %v, error = %v", got.fetchedAt, err)
 	}
 	if res := get(true); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "Example Series") {
 		t.Fatalf("loaded preview = %d %s", res.Code, res.Body)
 	}
+}
+
+func TestSeriesPreviewRetriesUsingClock(t *testing.T) {
+	h, _ := setupSeries(t)
+	clock := &fakeClock{now: time.Date(2026, 1, 4, 12, 0, 0, 0, time.FixedZone("Fixture", 3600))}
+	h.series.clock = clock
+	failure := errors.New("fixture failure")
+	h.series.source = &fixtureDirectory{err: failure}
+	const id = 17
+	lookup := func(want error) {
+		t.Helper()
+		if _, err := h.series.lookup(t.Context(), id, true); !errors.Is(err, want) {
+			t.Fatalf("lookup error = %v, want %v", err, want)
+		}
+	}
+	lookup(errSeriesLoading)
+	if !h.series.loadNextPreview(t.Context()) {
+		t.Fatal("preview worker did not consume the request")
+	}
+	if got, want := h.series.loading[id].retryAt, clock.now.UTC().Add(10*time.Second); got != want {
+		t.Fatalf("retry at %v, want %v", got, want)
+	}
+	clock.now = clock.now.Add(9 * time.Second)
+	lookup(failure)
+	clock.now = clock.now.Add(time.Second)
+	lookup(errSeriesLoading)
 }
 
 func TestFollowUpdatesWhileLazyLibrarianIsBusy(t *testing.T) {

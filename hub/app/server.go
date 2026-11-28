@@ -82,7 +82,7 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 		journeyLimits: journeyLimits{opts.WantedLimit, opts.DownloadingLimit, opts.BookdropLimit},
 	}
 	clients := opts.Upstreams.connect()
-	h.series, err = newSeriesHub(startup, db, clients)
+	h.series, err = newSeriesHub(startup, db, clients, h.poller.clock)
 	if err != nil {
 		db.db.Close()
 		return nil, err
@@ -119,7 +119,7 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 		schedule(runCtx, h.poller.clock, cacheTTL, nil, func(ctx context.Context) error {
 			cfg, err := loadConfig(h.configPath)
 			if err == nil {
-				h.cache.refresh(ctx, client, cfg.Services)
+				h.cache.refresh(ctx, client, cfg.Services, h.poller.clock)
 			} else if ctx.Err() == nil {
 				logFailure("load services configuration", err)
 			}
@@ -288,6 +288,7 @@ func (h *Server) render(w http.ResponseWriter, r *http.Request, cfg config, who 
 	}
 	pageData := struct {
 		pageIdentity
+		Now              time.Time
 		Admin            bool
 		Journeys         []journeyCard
 		SyncingFolders   []string
@@ -301,12 +302,20 @@ func (h *Server) render(w http.ResponseWriter, r *http.Request, cfg config, who 
 		RefreshMillis    int64
 	}{
 		pageIdentity: pageIdentity{Title: title, Name: who.Name, CacheSeconds: int(cacheTTL / time.Second), Version: h.version},
+		Now:          h.pageNow(),
 		Admin:        admin, Continue: homeContinue(continueReading), Services: tiles, Next: next,
 		Journeys: journeys, SyncingFolders: syncingFolders, Attention: attention, AcquisitionError: acquisitionErr != nil,
 		SeriesSearch: who.Admin && strings.TrimSpace(who.Username) != "" && h.series != nil && h.series.source != nil,
 		SeriesError:  err != nil, RefreshMillis: cacheTTL.Milliseconds(),
 	}
 	renderTemplate(w, http.StatusOK, "hub", pageData)
+}
+
+func (h *Server) pageNow() time.Time {
+	if h.poller == nil {
+		return nowUTC(wallClock{})
+	}
+	return nowUTC(h.poller.clock)
 }
 
 func executeTemplate(w http.ResponseWriter, code int, name string, data any) error {

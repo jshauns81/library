@@ -9,7 +9,7 @@ type pageTime struct {
 	ISO, Local, Age string
 }
 
-func formatPageTime(value any) pageTime {
+func formatPageTime(value any, now time.Time) pageTime {
 	var at time.Time
 	switch value := value.(type) {
 	case time.Time:
@@ -19,7 +19,7 @@ func formatPageTime(value any) pageTime {
 			at = *value
 		}
 	}
-	return describeTime(at, time.Now(), time.Local)
+	return describeTime(at, now, time.Local)
 }
 
 func describeTime(at, now time.Time, local *time.Location) pageTime {

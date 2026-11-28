@@ -1,15 +1,57 @@
 package adapters
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestSyncthingTransferPagination(t *testing.T) {
+	var pages atomic.Int32
+	want := make([]string, 101)
+	for i := range want {
+		want[i] = fmt.Sprintf("Fixture Book/track-%d.m4b", i+1)
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/rest/db/status":
+			fmt.Fprint(w, `{"state":"syncing"}`)
+		case "/rest/db/need":
+			page := int(pages.Add(1))
+			q := r.URL.Query()
+			if page > 2 || q.Get("page") != strconv.Itoa(page) || q.Get("perpage") != "100" || q.Get("folder") != "audio" {
+				t.Errorf("unexpected Syncthing page %d: %v", page, q)
+				http.Error(w, "bad page", http.StatusBadRequest)
+				return
+			}
+			var progress []map[string]string
+			for _, name := range want[(page-1)*100 : min(page*100, len(want))] {
+				progress = append(progress, map[string]string{"name": name})
+			}
+			if err := json.NewEncoder(w).Encode(map[string]any{"progress": progress}); err != nil {
+				t.Error(err)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	s, err := NewSyncthing(upstream.URL, "fixture-key", "audio", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Transfers(t.Context())
+	if err != nil || pages.Load() != 2 || len(got) != 1 || got[0].Folder != "audio" || !slices.Equal(got[0].Paths, want) {
+		t.Fatalf("Syncthing returned %d transfers in %d pages, error = %v", len(got), pages.Load(), err)
+	}
+}
 
 func TestGrimmoryPendingBookdrop(t *testing.T) {
 	var forbidden atomic.Bool

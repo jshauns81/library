@@ -120,7 +120,7 @@
 {{if $.Followed}}{{template "book-actions" (actionLinks . $.NovelsOnly false)}}{{end}}
 </div></article>
 {{end}}
-{{if and .Admin (or .Followed .Journeys)}}{{template "journey-timeline" .Journeys}}{{end}}
+{{if and .Admin (or .Followed .Journeys)}}{{template "journey-timeline" .}}{{end}}
 {{if .Followed}}{{template "shared-dialog" .CSRF}}{{end}}
 </main>
 {{template "foot" .}}
@@ -137,13 +137,13 @@
 {{define "journey-timeline"}}
 <section class="journey-history" aria-labelledby="timeline-title">
 <h2 id="timeline-title" class="section-title">Journey timeline</h2>
-{{range .}}
+{{range .Journeys}}
 {{$format := .Format}}
 <div class="panel">
 <h3>{{.Format}} · {{.Current}}</h3>
 {{template "journey-warning" .Warning}}
 <ol>
-{{range .Steps}}<li><span>{{stageLabel .Stage $format}}</span> {{template "time" .At}}</li>{{end}}
+{{range .Steps}}<li><span>{{stageLabel .Stage $format}}</span> {{template "time" (pageTime .At $.Now)}}</li>{{end}}
 </ol>
 {{if .Unobserved}}<p class="detail">Not observed{{range $index, $stage := .Unobserved}}{{if $index}},{{else}} ·{{end}} {{$stage}}{{end}}</p>{{end}}
 </div>

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestLoadConfig(t *testing.T) {
@@ -57,7 +58,11 @@ func TestStatusFiltersSharedCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler.cache.refresh(t.Context(), target.Client(), cfg.Services)
+	now := time.Date(2026, 1, 4, 12, 0, 0, 0, time.FixedZone("Fixture", 3600))
+	handler.cache.refresh(t.Context(), target.Client(), cfg.Services, &fakeClock{now: now})
+	if _, updated := handler.cache.get(); updated != now.UTC() {
+		t.Fatalf("status cache timestamp = %v, want %v", updated, now.UTC())
+	}
 	for _, admin := range []bool{false, true, false} {
 		request := httptest.NewRequest(http.MethodGet, "/api/status?refresh=1", nil)
 		request.Header.Set("X-authentik-username", "test-reader")

@@ -24,7 +24,7 @@ func (s *snapshotDB) getSeries(ctx context.Context, id int) (cachedSeries, error
 	if err != nil {
 		return data, err
 	}
-	data.fetchedAt = time.Unix(seconds, 0)
+	data.fetchedAt = time.Unix(seconds, 0).UTC()
 	if err := json.Unmarshal([]byte(payload), &data.Series); err != nil {
 		return data, err
 	}
@@ -64,7 +64,7 @@ func (s *snapshotDB) followed(ctx context.Context) ([]cachedSeries, error) {
 		if err := json.Unmarshal([]byte(payload), &data.Series); err != nil {
 			return nil, err
 		}
-		data.fetchedAt = time.Unix(seconds, 0)
+		data.fetchedAt = time.Unix(seconds, 0).UTC()
 		adapters.SortReadingOrder(data.Books)
 		result = append(result, data)
 	}

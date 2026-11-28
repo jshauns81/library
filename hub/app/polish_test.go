@@ -69,8 +69,45 @@ func TestPageTime(t *testing.T) {
 			t.Errorf("time at age %s = %+v, want %+v", tc.offset, got, want)
 		}
 	}
-	if got := formatPageTime((*time.Time)(nil)); got != (pageTime{}) {
+	if got := formatPageTime((*time.Time)(nil), at); got != (pageTime{}) {
 		t.Errorf("missing time = %+v", got)
+	}
+}
+
+func TestHomeRendersRelativeTimeFromClock(t *testing.T) {
+	h, _ := setupSeries(t)
+	at := time.Date(2026, 1, 2, 1, 4, 5, 0, time.FixedZone("Fixture", 3600))
+	h.poller.clock = &fakeClock{now: at.Add(2 * time.Minute)}
+	h.poller.data[absID] = snapshot{updatedAt: at.UTC()}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `datetime="2026-01-02T00:04:05Z" title="2026-01-02T00:04:05Z"><span>2m ago</span>`) {
+		t.Errorf("home page did not use the injected time: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestCollapseCompleted(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		count           int
+		completed, want bool
+	}{
+		{"six series with a complete series", 6, true, false},
+		{"seven series without a complete series", 7, false, false},
+		{"seven series with a complete series", 7, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entries := make([]nextSeries, tc.count)
+			for i := range entries[:len(entries)-1] {
+				entries[i] = nextSeries{Book: &seriesBookView{}, Total: 1}
+			}
+			if tc.completed {
+				entries[len(entries)-1] = nextSeries{Total: 1, Read: 1}
+			}
+			if got := collapseCompleted(entries); got != tc.want {
+				t.Errorf("collapseCompleted = %t, want %t", got, tc.want)
+			}
+		})
 	}
 }
 
