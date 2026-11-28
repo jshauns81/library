@@ -29,15 +29,12 @@ var assets embed.FS
 const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 var page = template.Must(template.Must(template.New("hub").Funcs(template.FuncMap{
-	"stageLabel": stageLabel,
-	"shortTime":  func(t *time.Time) string { return t.Local().Format("15:04") },
-	"bookActions": func(book seriesBookView, token string, timeline bool) any {
-		return struct {
-			seriesBookView
-			CSRF     string
-			Timeline bool
-		}{book, token, timeline}
-	},
+	"stageLabel":        stageLabel,
+	"pageTime":          formatPageTime,
+	"novelsURL":         novelsURL,
+	"actionLinks":       actionLinks,
+	"dialogFormats":     func() formatChoices { return formatChoices{QueueEbook: true, QueueAudio: true, Dialog: true} },
+	"collapseCompleted": collapseCompleted,
 }).Parse(pageHTML)).Parse(seriesHTML))
 
 type Options struct {
@@ -243,7 +240,7 @@ func (h *Server) render(w http.ResponseWriter, r *http.Request, cfg config, who 
 		Journeys         []journeyCard
 		Attention        []attentionItem
 		AcquisitionError bool
-		Continue         []continueSection
+		Continue         continueShelf
 		Services         []dashboardTile
 		Next             []nextSeries
 		SeriesSearch     bool
@@ -251,7 +248,7 @@ func (h *Server) render(w http.ResponseWriter, r *http.Request, cfg config, who 
 		RefreshMillis    int64
 	}{
 		pageIdentity: pageIdentity{title, who.Name, int(cacheTTL / time.Second)},
-		Admin:        admin, Continue: continueReading, Services: tiles, Next: next,
+		Admin:        admin, Continue: homeContinue(continueReading), Services: tiles, Next: next,
 		Journeys: journeys, Attention: attention, AcquisitionError: acquisitionErr != nil,
 		SeriesSearch: who.Admin && strings.TrimSpace(who.Username) != "" && h.series != nil && h.series.source != nil,
 		SeriesError:  err != nil, RefreshMillis: cacheTTL.Milliseconds(),

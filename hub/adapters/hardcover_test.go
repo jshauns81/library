@@ -34,13 +34,14 @@ func TestHardcoverSeries(t *testing.T) {
 		}
 		fmt.Fprint(w, `{"data":{"series":[{"id":17,"name":"Oz","author":{"name":"L. Frank Baum"},
 		  "numbered":[
+			{"position":3,"book":{"id":3,"title":"Ozma of Oz","book_category_id":1}},
 			{"position":3.5,"book":{"id":35,"title":"Little Wizard Stories of Oz","book_category_id":2}},
 			{"position":1,"book":{"id":1,"title":"The Wonderful Wizard of Oz","book_category_id":1}},
 			{"position":2.5,"book":{"id":25,"title":"A partial work","is_partial_book":true}},
 			{"position":2,"book":{"id":2,"title":"A merged work","canonical_id":1}},
 			{"position":1.5,"book":{"id":15,"title":"The Cowardly Lion and the Hungry Tiger","book_category_id":3}}
 		  ],
-		  "compilations":[{"position":1,"details":"1-3","compilation":true,"book":{"id":33,"title":"The First Three Oz Tales"}}],
+		  "compilations":[{"position":null,"details":"1–3","compilation":true,"book":{"id":33,"title":"The First Three Oz Tales"}}],
 		  "unnumbered":[{"book":{"id":99,"title":"An Oz Companion"}}],
 		  "collections":[
 		    {"details":null,"compilation":true,"book":{"id":100,"title":"Collection Without a Range"}},
@@ -54,16 +55,16 @@ func TestHardcoverSeries(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := adapter.Series(t.Context(), 17)
-	if err != nil || got.Name != "Oz" || got.Author.Name != "L. Frank Baum" || len(got.Books) != 7 {
+	if err != nil || got.Name != "Oz" || got.Author.Name != "L. Frank Baum" || len(got.Books) != 8 {
 		t.Fatalf("series metadata = %+v, err = %v", got, err)
 	}
-	for i, id := range []int{1, 33, 15, 35, 99, 100, 101} {
+	for i, id := range []int{1, 15, 3, 33, 35, 99, 100, 101} {
 		if got.Books[i].Book.ID != id {
 			t.Fatalf("wrong position %d: %+v", i, got.Books[i])
 		}
 	}
-	if !got.Books[1].Compilation || got.Books[1].Details != "1-3" ||
-		got.Books[2].Book.Category != 3 || got.Books[3].Book.Category != 2 || *got.Books[3].Position != 3.5 {
+	if !got.Books[3].Compilation || got.Books[3].Details != "1–3" || got.Books[3].Position != nil ||
+		got.Books[1].Book.Category != 3 || got.Books[4].Book.Category != 2 || *got.Books[4].Position != 3.5 {
 		t.Fatalf("incorrect compilation or shorter work: %+v", got.Books)
 	}
 }

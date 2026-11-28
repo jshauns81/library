@@ -1,8 +1,10 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -24,17 +26,21 @@ type seriesPage struct {
 	Followed, CanFollow bool
 	CSRF                string
 	Books               []seriesBookView
+	NovelsOnly          bool
+	NextUnread          *seriesBookView
+	Switcher            []adapters.SeriesInfo
+	Confirm             *bookConfirmation
 	Book                *seriesBookView
 }
 
 type seriesBookView struct {
-	ID, Year                               int
-	Title, Position, Kind, Author, URL     string
-	Omnibus, Short, QueueEbook, QueueAudio bool
-	Ebook, Audio                           formatBadge
-	State, StateClass                      string
-	Percent                                int
-	Links                                  []bookLink
+	ID, Year                                           int
+	Title, Position, Kind, Author, URL                 string
+	Omnibus, Short, QueueEbook, QueueAudio, ManualRead bool
+	Ebook, Audio                                       formatBadge
+	State, StateClass                                  string
+	Percent                                            int
+	Links                                              []bookLink
 }
 
 type bookLink struct {
@@ -51,6 +57,7 @@ type nextSeries struct {
 	Name        string
 	Book        *seriesBookView
 	Total, Read int
+	HasProgress bool
 }
 
 type seriesReader struct {
@@ -144,6 +151,7 @@ func (v seriesReader) book(series adapters.SeriesInfo, member adapters.SeriesBoo
 		return result
 	}
 	result.State, result.StateClass, result.Percent = v.reading(id)
+	result.ManualRead = v.manual[id]
 	ebook := journeyAvailability(v.matches[id], v.journeys[id], "ebook")
 	audio := journeyAvailability(v.matches[id], v.journeys[id], "audiobook")
 	result.Ebook = visibleFormatBadge("Ebook", ebook, admin)
@@ -254,7 +262,8 @@ func (h *Server) homeSeries(r *http.Request, cfg config, who visitor, sections [
 				continue
 			}
 			card.Total++
-			state, _, _ := reader.reading(id)
+			state, _, percent := reader.reading(id)
+			card.HasProgress = card.HasProgress || percent > 0
 			if state == "Read" {
 				card.Read++
 			} else if card.Book == nil {
@@ -269,10 +278,39 @@ func (h *Server) homeSeries(r *http.Request, cfg config, who visitor, sections [
 			item := &sections[s].Items[i]
 			if path := links[sections[s].ID+"\x00"+item.ID]; path != "" {
 				item.BookURL = path
+				series, _, _ := strings.Cut(path, "/books/")
+				item.TimelineURL = series + "#book-" + strings.TrimPrefix(path, series+"/books/")
 			}
 		}
 	}
+	slices.SortStableFunc(result, func(a, b nextSeries) int {
+		return cmp.Compare(a.rank(), b.rank())
+	})
 	return result, nil
+}
+
+func (s nextSeries) rank() int {
+	switch {
+	case s.Book != nil && (s.Read > 0 || s.HasProgress):
+		return 0
+	case s.Book != nil:
+		return 1
+	default:
+		return 2
+	}
+}
+
+func (s nextSeries) Complete() bool { return s.Total > 0 && s.Book == nil }
+
+func collapseCompleted(entries []nextSeries) bool {
+	return len(entries) > 6 && slices.ContainsFunc(entries, nextSeries.Complete)
+}
+
+func novelsURL(path string, novels bool) string {
+	if novels {
+		return path + "?novels=1"
+	}
+	return path
 }
 
 func seriesPath(id int) string { return "/series/" + strconv.Itoa(id) }

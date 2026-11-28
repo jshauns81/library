@@ -23,8 +23,6 @@ const (
 	stageLibrary     = "in_library"
 )
 
-var journeyStages = []string{stageWanted, stageDownloading, stageSyncing, stageInbox, stageLibrary}
-
 type journey struct {
 	ID, BookKey, Format, Stage string
 	Book                       adapters.CatalogBook

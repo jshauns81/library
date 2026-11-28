@@ -394,10 +394,25 @@ func TestSeriesReadingAndActions(t *testing.T) {
 	assertPage(get("/series/17", reader, false),
 		[]string{"Novels only", "Short story", "Novella", "1–3", "is-omnibus", "Audiobook: Owned", "In progress · 70%", "&lt;script&gt;", "&lt;img src=x&gt;"},
 		[]string{"<script>title</script>", "<img src=x>", "Want this", "Unfollow series", "test-private-catalog-id"})
-	assertPage(get(book, reader, false), []string{"In progress · 70%", "Mark as read?"}, []string{"Want this", "Ebook: On the way", "Journey timeline"})
-	assertPage(get(book, "test-admin", true), []string{"Want this Book?", "name=\"format\" value=\"audiobook\"", "Unread"}, []string{"value=\"ebook\""})
-	assertPage(get("/series/17/books/101", reader, false), []string{"Audiobook: Owned", "reading-state read"}, []string{"Mark as read?"})
+	assertPage(get(book, reader, false), []string{"In progress · 70%", ">Mark as read</a>"}, []string{"Want this", "Ebook: On the way", "Journey timeline"})
+	assertPage(get(book, "test-admin", true), []string{`data-dialog="want" data-audiobook`, "Unread"}, []string{"data-ebook"})
+	assertPage(get(book+"?confirm=want", "test-admin", true), []string{"Want this Book?", `name="format" value="audiobook"`}, []string{`value="ebook"`})
+	assertPage(get("/series/17/books/101", reader, false), []string{"Audiobook: Owned", "reading-state read"}, []string{">Mark as read</a>"})
 	assertPage(get("/series/17/books/103", reader, false), []string{"Ebook: Owned", "Range 1–3"}, nil)
+
+	assertPage(get(book+"?confirm=read&novels=1&return=timeline", reader, false),
+		[]string{"Mark as read?", `name="return" value="timeline"`, `action="/series/17/books/102?novels=1"`, `href="/series/17?novels=1#book-102"`, readerToken},
+		[]string{`<dialog`, `name="format"`})
+	if got := get(book+"?confirm=want", reader, false); got.Code != http.StatusNotFound {
+		t.Fatalf("Reader could open the Admin confirmation: %d", got.Code)
+	}
+	timeline := get("/series/17", "test-admin", true).Body.String()
+	if strings.Count(timeline, "<dialog ") != 1 || strings.Count(timeline, `<form method="post"`) != 2 {
+		t.Fatal("Series must render one shared action dialog and the Follow form")
+	}
+	assertPage(get("/series/17?novels=1", reader, false),
+		[]string{"1 of 2 read", `href="/series/17/books/104?novels=1"`, `href="/series/18?novels=1"`},
+		[]string{"Little Wizard Stories", "The Cowardly Lion"})
 
 	post(book, reader, domain, readerToken, false, "want", http.StatusForbidden)
 	post(book, "", domain, readerToken, true, "want", http.StatusUnauthorized)
@@ -417,8 +432,8 @@ func TestSeriesReadingAndActions(t *testing.T) {
 	if queued.Load() != 1 {
 		t.Fatalf("duplicate request reached LazyLibrarian: %d", queued.Load())
 	}
-	assertPage(get("/series/18/books/102", reader, false), []string{"reading-state read"}, []string{"Mark as read?", "Audiobook: Wanted"})
-	assertPage(get(book, "test-other", false), []string{"Unread", "Mark as read?"}, []string{"In progress · 70%"})
+	assertPage(get("/series/18/books/102", reader, false), []string{"reading-state read"}, []string{">Mark as read</a>", "Audiobook: Wanted"})
+	assertPage(get(book, "test-other", false), []string{"Unread", ">Mark as read</a>"}, []string{"In progress · 70%"})
 	if get("/series/19", reader, false).Code != http.StatusNotFound {
 		t.Fatal("unfollowed series was visible to a non-admin")
 	}
@@ -429,5 +444,25 @@ func TestSeriesReadingAndActions(t *testing.T) {
 	}
 	post("/series/17", "test-admin", domain, adminToken, true, "follow", http.StatusSeeOther)
 	assertPage(get("/series/17", reader, false), []string{"2.5", "3 of 4 read"}, nil)
-	assertPage(get("/series/search?q=Oz", "test-admin", true), []string{"Find a series", "/series/17"}, nil)
+	assertPage(get("/series/search?q=Oz", "test-admin", true), []string{"Find a series", "/series/17", `class="tag">Followed`}, nil)
+	assertPage(get("/series/search", "test-admin", true), []string{"Followed series", "Oz Companion Reading"}, []string{"Oz Preview"})
+
+	const other = "test-other"
+	otherToken := h.csrfToken(visitor{Username: other})
+	post(book, other, domain, otherToken, false, "read", http.StatusSeeOther)
+	assertPage(get(book+"?confirm=unread", reader, false), []string{"Mark as unread?", readerToken}, []string{otherToken})
+	post(book, reader, domain, otherToken, false, "unread", http.StatusForbidden)
+	post(book, reader, "https://elsewhere.example.org", readerToken, false, "unread", http.StatusForbidden)
+	assertPage(get(book, reader, false), []string{"Mark as unread", "reading-state read"}, nil)
+	post(book, reader, domain, readerToken, false, "unread", http.StatusSeeOther)
+	post(book, reader, domain, readerToken, false, "unread", http.StatusSeeOther)
+	assertPage(get(book, reader, false), []string{"In progress · 70%"}, []string{"Mark as unread"})
+	assertPage(get(book, other, false), []string{"Mark as unread", "reading-state read"}, nil)
+	const upstreamRead = "/series/17/books/101"
+	post(upstreamRead, reader, domain, readerToken, false, "read", http.StatusSeeOther)
+	post(upstreamRead, reader, domain, readerToken, false, "unread", http.StatusSeeOther)
+	assertPage(get(upstreamRead, reader, false), []string{"reading-state read"}, []string{"Mark as unread"})
+	if got := get(book+"?confirm=unread", reader, false); got.Code != http.StatusNotFound {
+		t.Fatalf("Reader without a manual mark could open the undo confirmation: %d", got.Code)
+	}
 }

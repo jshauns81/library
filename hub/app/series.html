@@ -1,10 +1,24 @@
 {{define "series-loading"}}
 {{template "head" .}}
 <main>
-<p class="back"><a href="/series/search">← Find a series</a></p>
+<p class="back"><a href="/">← Home</a><a href="/series/search">Find a series</a></p>
+<div class="panel">
 <h1 class="section-title">Loading series</h1>
-<p role="status">Fetching the reading order from Hardcover.</p>
-<p><a id="series-loading" href="{{.URL}}">Check again</a></p>
+<div class="loading-status" role="status"><span class="spinner" aria-hidden="true"></span>Fetching the Reading order from Hardcover.</div>
+<a id="series-loading" href="{{.URL}}">Check again</a>
+</div>
+</main>
+{{template "foot" .}}
+{{end}}
+
+{{define "page-error"}}
+{{template "head" .}}
+<main>
+<p class="back"><a href="/">← Home</a></p>
+<div class="panel">
+<h1 class="section-title">{{.Title}}</h1>
+<p>{{.Message}}</p>
+</div>
 </main>
 {{template "foot" .}}
 {{end}}
@@ -14,18 +28,22 @@
 <main>
 <p class="back"><a href="/">← Home</a></p>
 <h1 class="section-title">Find a series</h1>
+{{if .CanSearch}}
 <form class="search-form" method="get" action="/series/search">
 <label for="q">Series name</label>
-<div><input id="q" name="q" type="search" maxlength="150" value="{{.Query}}" required>
+<div><input id="q" name="q" type="search" maxlength="150" value="{{.Query}}">
 <button class="button" type="submit">Search</button></div>
 </form>
+{{else}}<p class="detail">Configure a Hardcover token to find and follow a Series.</p>{{end}}
 {{if .Error}}<p class="detail search-result">{{.Error}}</p>{{end}}
+{{if not .Query}}<h2 class="search-result">Followed series</h2>{{end}}
 {{if .Results}}<ul class="search-results" role="list">
 {{range .Results}}
-<li class="panel"><h2><a href="/series/{{.ID}}">{{.Name}}</a></h2>
+<li class="panel"><div class="shelf-head"><h2><a href="/series/{{.ID}}">{{.Name}}</a></h2>
+{{if and .Followed $.Query}}<span class="tag">Followed</span>{{end}}</div>
 {{if .Author.Name}}<p class="detail">{{.Author.Name}}</p>{{end}}</li>
 {{end}}
-</ul>{{end}}
+</ul>{{else if not .Query}}<p class="detail">No series followed yet.</p>{{end}}
 </main>
 {{template "foot" .}}
 {{end}}
@@ -33,43 +51,51 @@
 {{define "series"}}
 {{template "head" .}}
 <main class="series-page">
+{{$seriesURL := printf "/series/%d" .ID}}
 <p class="back"><a href="/">← Home</a>{{if .CanFollow}} <a href="/series/search">Find a series</a>{{end}}</p>
+{{if .Switcher}}
+<nav class="series-switcher" aria-label="Other Followed series"><ul role="list">
+{{range .Switcher}}<li><a href="{{novelsURL (printf "/series/%d" .ID) $.NovelsOnly}}">{{.Name}}</a></li>{{end}}
+</ul></nav>{{end}}
 <header class="series-hero panel">
 <div class="series-heading">
 <div><h1>{{.Title}}</h1>{{if .Author}}<p class="detail">{{.Author}}</p>{{end}}</div>
-{{if .CanFollow}}<form method="post" action="/series/{{.ID}}">
+{{if .CanFollow}}<form method="post" action="{{novelsURL $seriesURL .NovelsOnly}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <button class="button" type="submit" name="action" value="{{if .Followed}}unfollow{{else}}follow{{end}}">{{if .Followed}}Unfollow series{{else}}Follow series{{end}}</button>
 </form>{{end}}
 </div>
 {{if .Description}}<p class="series-description">{{.Description}}</p>{{end}}
-{{if .Books}}
+{{if or .Books .NovelsOnly}}
 <div class="series-controls">
-<label><input id="novels-only" type="checkbox"> Novels only</label>
+<a class="button filter-pill" href="{{$seriesURL}}?novels={{if .NovelsOnly}}0{{else}}1{{end}}" data-novels="{{if .NovelsOnly}}0{{else}}1{{end}}">Novels only <span>{{if .NovelsOnly}}On{{else}}Off{{end}}</span></a>
 {{if .Followed}}<span class="detail">{{.Read}} of {{.Total}} read</span>{{end}}
+{{if .NextUnread}}<a href="#book-{{.NextUnread.ID}}">Next unread{{if .NextUnread.Position}} (Position {{.NextUnread.Position}}){{end}} ↓</a>{{end}}
 </div>
 {{end}}
 </header>
 
 {{if .Books}}<ol class="timeline" aria-label="Reading order" role="list">
 {{range .Books}}
-<li id="book-{{.ID}}" class="timeline-item{{if .Short}} is-short{{end}}{{if .Omnibus}} is-omnibus{{end}}">
+<li id="book-{{.ID}}" tabindex="-1" class="timeline-item{{if .Short}} is-short{{end}}{{if .Omnibus}} is-omnibus{{end}}">
 <span class="timeline-position {{.StateClass}}">{{if .Position}}<span class="visually-hidden">Position </span>{{.Position}}{{else}}<span aria-hidden="true">·</span>{{end}}</span>
 <article class="timeline-card panel">
-<div class="cover cover-small{{if .Omnibus}} oxblood{{else if .Short}} gold{{end}}" aria-hidden="true">
-<span>{{.Kind}}</span><strong>{{.Title}}</strong><span>{{.Author}}</span></div>
+<div class="cover cover-small" aria-hidden="true"><span>{{.Kind}}</span><strong>{{.Title}}</strong></div>
 <div class="timeline-main">
 {{template "book-meta" .}}
-<h2><a href="{{.URL}}">{{.Title}}</a></h2>
+<h2><a href="{{novelsURL .URL $.NovelsOnly}}">{{.Title}}</a></h2>
 {{if .Author}}<p class="detail">{{.Author}}</p>{{end}}
+{{if .Omnibus}}{{template "omnibus-note"}}{{end}}
 {{template "format-badges" .}}
 {{if .Percent}}<progress aria-label="{{.Title}} progress" value="{{.Percent}}" max="100"></progress>{{end}}
-{{if $.Followed}}{{template "book-actions" (bookActions . $.CSRF true)}}{{end}}
+{{template "owning-links" .Links}}
+{{if $.Followed}}{{template "book-actions" (actionLinks . $.NovelsOnly true)}}{{end}}
 </div></article>
 </li>
 {{end}}
 </ol>
-{{else}}<p class="detail search-result">Hardcover has no books listed here.</p>{{end}}
+{{else}}<p class="detail search-result">{{if .NovelsOnly}}No Books match this filter. Turn off Novels only to see the full Reading order.{{else}}Hardcover has no Books listed here.{{end}}</p>{{end}}
+{{if .Followed}}{{template "shared-dialog" .CSRF}}{{end}}
 </main>
 {{template "foot" .}}
 {{end}}
@@ -77,9 +103,9 @@
 {{define "book"}}
 {{template "head" .}}
 <main>
-<p class="back">{{if .ID}}<a href="/series/{{.ID}}">← Reading order</a>{{else}}<a href="/">← Home</a>{{end}}</p>
+<p class="back">{{if .ID}}<a href="{{novelsURL (printf "/series/%d" .ID) .NovelsOnly}}">← Reading order</a>{{else}}<a href="/">← Home</a>{{end}}</p>
 {{with .Book}}
-<article class="timeline-card panel book-detail">
+<article class="timeline-card panel book-detail{{if .Short}} is-short{{end}}">
 <div class="cover{{if .Omnibus}} oxblood{{else if .Short}} gold{{end}}" aria-hidden="true">
 <span>{{.Kind}}</span><strong>{{.Title}}</strong><span>{{.Author}}</span></div>
 <div class="timeline-main">
@@ -87,18 +113,25 @@
 <h1>{{.Title}}</h1>
 {{if .Author}}<p class="detail">{{.Author}}</p>{{end}}
 {{if .Position}}<p class="detail">{{if .Omnibus}}Range{{else}}Position{{end}} {{.Position}}</p>{{end}}
-{{if .Omnibus}}<p class="detail">This Omnibus has its own Formats.</p>{{end}}
+{{if .Omnibus}}{{template "omnibus-note"}}{{end}}
 {{template "format-badges" .}}
 {{if .Percent}}<progress aria-label="{{.Title}} progress" value="{{.Percent}}" max="100"></progress>{{end}}
-{{if .Links}}<ul class="owning-services" role="list">
-{{range .Links}}<li><a href="{{.URL}}">Open in {{.Name}}</a></li>{{end}}
-</ul>{{end}}
-{{if $.Followed}}{{template "book-actions" (bookActions . $.CSRF false)}}{{end}}
+{{template "owning-links" .Links}}
+{{if $.Followed}}{{template "book-actions" (actionLinks . $.NovelsOnly false)}}{{end}}
 </div></article>
 {{end}}
 {{if and .Admin (or .Followed .Journeys)}}{{template "journey-timeline" .Journeys}}{{end}}
+{{if .Followed}}{{template "shared-dialog" .CSRF}}{{end}}
 </main>
 {{template "foot" .}}
+{{end}}
+
+{{define "omnibus-note"}}<p class="detail omnibus-note">Ownership of the Books inside this Omnibus is tracked separately.</p>{{end}}
+
+{{define "owning-links"}}
+{{if .}}<ul class="owning-services" role="list">
+{{range .}}<li><a href="{{.URL}}">Open in {{.Name}}</a></li>{{end}}
+</ul>{{end}}
 {{end}}
 
 {{define "journey-timeline"}}
@@ -108,8 +141,9 @@
 {{$format := .Format}}
 <div class="panel">
 <h3>{{.Format}} · {{.Current}}</h3>
+{{template "journey-warning" .Warning}}
 <ol>
-{{range .Steps}}<li><span>{{stageLabel .Stage $format}}</span> {{template "journey-time" .At}}</li>{{end}}
+{{range .Steps}}<li><span>{{stageLabel .Stage $format}}</span> {{template "time" .At}}</li>{{end}}
 </ol>
 {{if .Unobserved}}<p class="detail">Not observed{{range $index, $stage := .Unobserved}}{{if $index}},{{else}} ·{{end}} {{$stage}}{{end}}</p>{{end}}
 </div>
@@ -117,41 +151,57 @@
 </section>
 {{end}}
 
-{{define "journey-time"}}<time datetime="{{.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{.UTC.Format "2 Jan 2006, 15:04 UTC"}}</time>{{end}}
-
 {{define "book-actions"}}
-<div class="book-actions" hidden>
-{{if ne .State "Read"}}<button type="button" class="button" data-dialog="read-confirm-{{.ID}}">Mark as read</button>{{end}}
-{{if or .QueueEbook .QueueAudio}}<button type="button" class="button" data-dialog="want-confirm-{{.ID}}">Want this</button>{{end}}
+{{if or .ReadURL .WantURL}}<div class="book-actions" data-book-title="{{.Title}}">
+{{if .ReadURL}}<a class="button" href="{{.ReadURL}}" data-dialog="{{.ReadAction}}">{{.ReadLabel}}</a>{{end}}
+{{if .WantURL}}<a class="button" href="{{.WantURL}}" data-dialog="want"{{if .QueueEbook}} data-ebook{{end}}{{if .QueueAudio}} data-audiobook{{end}}>Want this</a>{{end}}
+</div>{{end}}
+{{end}}
+
+{{define "shared-dialog"}}
+<dialog id="book-dialog" aria-labelledby="book-dialog-title" aria-describedby="book-dialog-description">
+<h2 id="book-dialog-title"></h2>
+<p id="book-dialog-description"></p>
+<form method="post">
+<input type="hidden" name="csrf" value="{{.}}">
+<input type="hidden" name="return" value="timeline" disabled>
+{{template "format-choices" (dialogFormats)}}
+<div class="confirm-actions">
+<button type="button" class="button" data-close autofocus>Cancel</button>
+<button class="button primary" type="submit" name="action" value=""></button>
 </div>
-{{if ne .State "Read"}}
-<dialog id="read-confirm-{{.ID}}" aria-labelledby="read-title-{{.ID}}">
-<h2 id="read-title-{{.ID}}">Mark as read?</h2>
-<p>Save <strong>{{.Title}}</strong> as read for you in Book Hoard.</p>
-<form method="post" action="{{.URL}}">
-<input type="hidden" name="csrf" value="{{.CSRF}}">
-{{if .Timeline}}<input type="hidden" name="return" value="timeline">{{end}}
-<button type="button" class="button" data-close autofocus>Cancel</button>
-<button class="button primary" type="submit" name="action" value="read">Mark as read</button>
 </form>
 </dialog>
 {{end}}
-{{if or .QueueEbook .QueueAudio}}
-<dialog id="want-confirm-{{.ID}}" aria-labelledby="want-title-{{.ID}}">
-<h2 id="want-title-{{.ID}}">Want this Book?</h2>
-<p>Add <strong>{{.Title}}</strong> to LazyLibrarian as Wanted.</p>
+
+{{define "book-confirm"}}
+{{template "head" .}}
+<main>
+{{with .Confirm}}
+<p class="back"><a href="{{.Cancel}}">← Back</a></p>
+<div class="panel confirmation">
+<h1 class="section-title">{{.Heading}}</h1>
+<p>{{.Description}}</p>
 <form method="post" action="{{.URL}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 {{if .Timeline}}<input type="hidden" name="return" value="timeline">{{end}}
-<fieldset><legend>Format</legend>
-{{if .QueueEbook}}<label><input type="radio" name="format" value="ebook" required {{if not .QueueAudio}}checked{{end}}> Ebook</label>{{end}}
-{{if .QueueAudio}}<label><input type="radio" name="format" value="audiobook" required {{if not .QueueEbook}}checked{{end}}> Audiobook</label>{{end}}
+{{if eq .Action "want"}}{{template "format-choices" .}}{{end}}
+<div class="confirm-actions">
+<a class="button" href="{{.Cancel}}">Cancel</a>
+<button class="button primary" type="submit" name="action" value="{{.Action}}">{{.Label}}</button>
+</div>
+</form>
+</div>
+{{end}}
+</main>
+{{template "foot" .}}
+{{end}}
+
+{{define "format-choices"}}
+<fieldset class="format-choices"{{if .Dialog}} hidden disabled{{end}}><legend>Format</legend>
+{{if .QueueEbook}}<label class="format-choice"><input type="radio" name="format" value="ebook" required{{if not .QueueAudio}} checked{{end}}> Ebook</label>{{end}}
+{{if .QueueAudio}}<label class="format-choice"><input type="radio" name="format" value="audiobook" required{{if not .QueueEbook}} checked{{end}}> Audiobook</label>{{end}}
 </fieldset>
-<button type="button" class="button" data-close autofocus>Cancel</button>
-<button class="button primary" type="submit" name="action" value="want">Confirm</button>
-</form>
-</dialog>
-{{end}}
 {{end}}
 
 {{define "book-meta"}}

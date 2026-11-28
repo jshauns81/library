@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -162,15 +163,23 @@ func (h *Hardcover) Series(ctx context.Context, id int) (Series, error) {
 			break
 		}
 	}
-	slices.SortStableFunc(result.Books, func(a, b SeriesBook) int {
+	SortReadingOrder(result.Books)
+	return result, nil
+}
+
+// SortReadingOrder also handles previously cached Series with unpositioned Omnibuses.
+func SortReadingOrder(books []SeriesBook) {
+	slices.SortStableFunc(books, func(a, b SeriesBook) int {
+		aPosition, aOK := readingPosition(a)
+		bPosition, bOK := readingPosition(b)
 		switch {
-		case a.Position == nil && b.Position == nil:
-		case a.Position == nil:
+		case !aOK && !bOK:
+		case !aOK:
 			return 1
-		case b.Position == nil:
+		case !bOK:
 			return -1
 		default:
-			if n := cmp.Compare(*a.Position, *b.Position); n != 0 {
+			if n := cmp.Compare(aPosition, bPosition); n != 0 {
 				return n
 			}
 		}
@@ -182,7 +191,27 @@ func (h *Hardcover) Series(ctx context.Context, id int) (Series, error) {
 		}
 		return cmp.Compare(a.Book.ID, b.Book.ID)
 	})
-	return result, nil
+}
+
+func readingPosition(book SeriesBook) (float64, bool) {
+	if book.Position != nil {
+		return *book.Position, true
+	}
+	if !book.Compilation {
+		return 0, false
+	}
+	details := strings.TrimSpace(book.Details)
+	end := len(details)
+	start := end
+	for start > 0 {
+		ch := details[start-1]
+		if (ch < '0' || ch > '9') && ch != '.' {
+			break
+		}
+		start--
+	}
+	position, err := strconv.ParseFloat(details[start:end], 64)
+	return position, err == nil
 }
 
 func (h *Hardcover) query(ctx context.Context, query string, vars map[string]any, dest any) error {

@@ -19,7 +19,8 @@ Continue shows the viewer's own in-progress audiobooks and ebooks when the servi
 provides them. Audiobookshelf matches Authentik username, then email, without
 regard to case. A username alias in the optional `identity_mappings` object is
 used first. Ambiguous matches fall back to recently added books, as do accounts
-with no progress. Grimmory always shows recently added books.
+with no progress. Grimmory supplies recently added Books. Home combines personal progress on one shelf
+and places recents in a disclosure when that shelf has Books.
 
 ```json
 {
@@ -94,7 +95,9 @@ private.
 
 An administrator can find a series by name on Home and follow it from its reading
 order page. Followed series are shared. Reading progress and manually marked books
-belong to the signed-in reader, including when a book appears in several series.
+belong to the signed-in Reader, including when a Book appears in several Series. A Reader can confirm
+Mark as unread to remove their own manual record. Service progress still counts. Book actions use a shared
+dialog with a full confirmation page available without JavaScript.
 A new preview loads in the background. Followed Hardcover metadata is refreshed
 daily, and unfollowed previews expire after seven days. Matching compares
 the followed books with audiobook and ebook catalogue pages and with the
@@ -131,7 +134,9 @@ Audiobookshelf.
 
 Book pages give Readers their read state and links into Services that hold their
 Books. Admins can also see acquisition states and the Journey timeline. The
-timeline records when the hub observed each stage in UTC. Syncing, Bookdrop and
+timeline displays relative age with the Reader’s local time, or the hub’s local time without JavaScript.
+The exact UTC value is in the time element. On the way and
+Book pages show Stuck and Failed warnings with a link to LazyLibrarian. Syncing, Bookdrop and
 Audiobook inbox stay unobserved until Book Hoard can read Syncthing and mover
 signals. SQLite keeps Journey history across restarts and expires it 90 days
 after arrival or after the Format leaves LazyLibrarian's active lists.
@@ -141,7 +146,7 @@ LazyLibrarian attempt for a Wanted Format when `getHistory` is accessible, and
 ambiguous or failed Matches for Books in Followed series. A failed Match requires
 evidence of a possible copy, such as the same Book name and author with conflicting identity
 details. Stale or Unavailable Services also appear here. The page links to Books
-and the Services where Admins can investigate.
+and the Services where Admins can investigate. On Home, Needs attention appears above Continue when it has items.
 
 ## HTTP endpoints
 
@@ -152,7 +157,7 @@ and the Services where Admins can investigate.
 | `GET /series/{id}`, `GET /series/{id}/books/{bookId}` | Reading order and book detail |
 | `GET /books/reading/{service}/{itemId}` | Visible Continue Book outside a Followed series |
 | `GET /books/acquisition/{key}` | Admin-only Book detail for a tracked Journey outside a Followed series |
-| `POST /series/{id}`, `POST /series/{id}/books/{bookId}` | Follow or unfollow, mark as read, and request a format |
+| `POST /series/{id}`, `POST /series/{id}/books/{bookId}` | Follow or unfollow, Mark as read or unread, and Want this for one Format |
 | `GET /api/continue` | Visible library sections with personal progress or household recents |
 | `GET /api/services` | Visible service tiles with counts, health and freshness |
 | `GET /api/status` | Legacy viewer and visible tile-probe statuses |
@@ -167,8 +172,8 @@ headers are evaluated per request. Responses use `Cache-Control: no-store`.
 From the repository root, try the image with synthetic identity headers.
 
 ```sh
-docker build -t library-hub:0.6.0 hub/
-docker run -d --rm --name library-hub-smoke -p 127.0.0.1:8080:8080 library-hub:0.6.0
+docker build -t library-hub:0.7.0 hub/
+docker run -d --rm --name library-hub-smoke -p 127.0.0.1:8080:8080 library-hub:0.7.0
 curl -fsS -H 'X-authentik-username: test-reader' http://localhost:8080/
 curl -fsS -H 'X-authentik-groups: readers|authentik Admins' http://localhost:8080/api/services
 docker exec library-hub-smoke /library-hub healthcheck

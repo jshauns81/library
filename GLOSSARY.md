@@ -106,6 +106,22 @@ _Avoid_: Link, mapping, pairing
 A Format of a Book goes from Wanted through Downloading, Syncing and either Bookdrop or Audiobook inbox before it is in the library.
 _Avoid_: Pipeline, workflow
 
+**Downloading**:
+A Journey stage observed when LazyLibrarian reports a snatched Format.
+
+**Syncing**:
+The Journey stage when a Format moves from the seedbox towards Bookdrop or Audiobook inbox.
+
+**In the library**:
+The final Journey stage, observed when a Format has a fresh Match in Grimmory or Audiobookshelf.
+Use Owned to describe the Format outside the Journey.
+
+**Stuck**:
+A Journey that remains Wanted or Downloading past its wait limit.
+
+**Failed**:
+A Journey whose latest download attempt failed or was rejected by LazyLibrarian.
+
 **Bookdrop**:
 The staging folder Grimmory imports ebooks from.
 _Avoid_: Inbox (for ebooks), import folder
@@ -142,6 +158,9 @@ _Avoid_: Down, offline (when data exists but is old, it is Stale)
 **Mark as read**:
 A Reader recording in Book Hoard that they have Read a Book. It changes only Book Hoard's own records.
 _Avoid_: Finish, complete
+
+**Mark as unread**:
+A Reader removing their own Mark as read from Book Hoard. Read state reported by a Service still counts.
 
 **Want this**:
 An Admin asking LazyLibrarian to find one Format of one Book.

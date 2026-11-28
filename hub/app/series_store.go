@@ -24,7 +24,11 @@ func (s *snapshotDB) getSeries(ctx context.Context, id int) (cachedSeries, error
 		return data, err
 	}
 	data.fetchedAt = time.Unix(seconds, 0)
-	return data, json.Unmarshal([]byte(payload), &data.Series)
+	if err := json.Unmarshal([]byte(payload), &data.Series); err != nil {
+		return data, err
+	}
+	adapters.SortReadingOrder(data.Books)
+	return data, nil
 }
 
 func (s *snapshotDB) saveSeries(ctx context.Context, result adapters.Series, when time.Time) error {
@@ -60,6 +64,7 @@ func (s *snapshotDB) followed(ctx context.Context) ([]cachedSeries, error) {
 			return nil, err
 		}
 		data.fetchedAt = time.Unix(seconds, 0)
+		adapters.SortReadingOrder(data.Books)
 		result = append(result, data)
 	}
 	return result, rows.Err()
@@ -261,6 +266,15 @@ func (s *snapshotDB) markRead(ctx context.Context, reader string, seriesID, book
 		INSERT INTO series_read
 		SELECT ?, ? FROM followed_series WHERE id = ?
 		ON CONFLICT DO NOTHING
+	`, reader, bookID, seriesID)
+	return err
+}
+
+func (s *snapshotDB) markUnread(ctx context.Context, reader string, seriesID, bookID int) error {
+	_, err := s.db.ExecContext(ctx, `
+		DELETE FROM series_read
+		WHERE reader = ? AND book_id = ?
+		  AND EXISTS (SELECT 1 FROM followed_series WHERE id = ?)
 	`, reader, bookID, seriesID)
 	return err
 }

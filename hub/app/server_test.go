@@ -124,7 +124,7 @@ func TestPageEscapesFieldsAndFiltersTiles(t *testing.T) {
 				t.Errorf("page missing %q", want)
 			}
 		}
-		if strings.Contains(body, "Admin Only") != admin || strings.Contains(body, `class="tag">admin`) != admin {
+		if strings.Contains(body, "Admin Only") != admin || strings.Contains(body, `class="tag">Admin`) != admin {
 			t.Errorf("incorrect admin tile visibility for admin=%t", admin)
 		}
 	}

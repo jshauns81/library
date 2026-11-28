@@ -122,7 +122,7 @@ func TestDashboardFiltersSectionsAndEscapesProgress(t *testing.T) {
 			t.Errorf("stale service did not retain its count and red badge: %s", services)
 		}
 		html := call("/", "alpha@example.org", group)
-		if !strings.Contains(html, "&lt;img src=x") || !strings.Contains(html, "stale since") ||
+		if !strings.Contains(html, "&lt;img src=x") || !strings.Contains(html, "Stale since") ||
 			!strings.Contains(html, "42%") || strings.Contains(html, "<img src=x") ||
 			strings.Contains(html, "The Time Machine") {
 			t.Errorf("unexpected continue rendering for admin=%t: %s", admin, html)
@@ -204,7 +204,7 @@ func TestNeverFetchedServiceIsUnavailableNotStale(t *testing.T) {
 	if services := get("/api/services"); !strings.Contains(services, `"state":"Unavailable"`) || strings.Contains(services, `"state":"Stale"`) {
 		t.Errorf("never-fetched service should be unavailable, not stale: %s", services)
 	}
-	if html := get("/"); strings.Contains(html, "stale since") || !strings.Contains(html, "Library unavailable") {
+	if html := get("/"); strings.Contains(html, "Stale since") || !strings.Contains(html, "Library unavailable") {
 		t.Errorf("never-fetched library rendered as stale: %s", html)
 	}
 }

@@ -32,14 +32,26 @@ func (l journeyLimits) stuck(j journey, now time.Time) bool {
 	return !j.Hidden && limit > 0 && now.Sub(j.Since) > limit
 }
 
+type journeyWarning struct {
+	Label, Class string
+	Fix          bookLink
+}
+
+type journeyRailStep struct {
+	Label, State, Marker string
+}
+
 type journeyCard struct {
 	Title, Format, Stage, URL string
 	Since                     time.Time
+	Rail                      []journeyRailStep
+	Warning                   journeyWarning
 }
 
 type attentionItem struct {
-	Title, Problem, URL string
-	Fix                 bookLink
+	Title, Problem, URL, Category, Class string
+	Since                                *time.Time
+	Fix                                  bookLink
 }
 
 type journeyTimeline struct {
@@ -47,6 +59,7 @@ type journeyTimeline struct {
 	Current    string
 	Steps      []journeyStep
 	Unobserved []string
+	Warning    journeyWarning
 }
 
 func stageLabel(stage, format string) string {
@@ -103,11 +116,13 @@ func (h *Server) journeyOverview(ctx context.Context, services []dashboardTile) 
 		tiles[tile.ID] = tile.service
 		switch tile.State {
 		case "Unavailable", "Stale", "Unreachable":
-			problem := "Book Hoard could not reach this Service."
+			item := attentionItem{Title: tile.Name, Category: tile.State, Class: "stale", Fix: serviceFix(tile.service, "")}
 			if tile.State == "Stale" {
-				problem = "This Service has Stale data since " + tile.StaleSince.UTC().Format("2 Jan 2006, 15:04 UTC") + "."
+				item.Since = tile.StaleSince
+			} else {
+				item.Problem = "Book Hoard could not reach this Service."
 			}
-			attention = append(attention, attentionItem{Title: tile.Name, Problem: problem, Fix: serviceFix(tile.service, "")})
+			attention = append(attention, item)
 		}
 	}
 	followed, err := h.series.db.followed(ctx)
@@ -132,18 +147,24 @@ func (h *Server) journeyOverview(ctx context.Context, services []dashboardTile) 
 			title = "Untitled Book"
 		}
 		format, stage := formatName(j.Format), stageLabel(j.Stage, j.Format)
-		cards = append(cards, journeyCard{title, format, stage, path, j.Since})
+		warning := h.journeyWarning(j, now, tiles[lazyLibrarianID])
+		cards = append(cards, journeyCard{title, format, stage, path, j.Since, journeyRail(j), warning})
 		problem := ""
 		switch {
 		case j.Failed:
 			problem = "LazyLibrarian’s latest download attempt for the " + strings.ToLower(format) + " failed or was rejected."
-		case h.journeyLimits.stuck(j, now) && j.Stage == stageWanted:
+		case warning.Label == "Stuck" && j.Stage == stageWanted:
 			problem = "The " + strings.ToLower(format) + " has been Wanted past the wait limit."
-		case h.journeyLimits.stuck(j, now):
+		case warning.Label == "Stuck":
 			problem = "The " + strings.ToLower(format) + " has been Downloading past the wait limit without a Match in the library."
 		}
 		if problem != "" {
-			attention = append(attention, attentionItem{title, problem, path, serviceFix(tiles[lazyLibrarianID], "/history")})
+			category := warning.Label
+			if category == "Stuck" {
+				category = "Wait limit"
+			}
+			attention = append(attention, attentionItem{Title: title, Problem: problem, URL: path,
+				Category: category, Class: warning.Class, Fix: warning.Fix})
 		}
 	}
 	issues, err := h.series.db.matchIssues(ctx)
@@ -160,7 +181,7 @@ func (h *Server) journeyOverview(ctx context.Context, services []dashboardTile) 
 		if issue.Reason == "ambiguous" {
 			problem = "Book Hoard found more than one possible Match in " + tile.Name + ". Check the copies’ identifiers."
 		}
-		attention = append(attention, attentionItem{book.Title, problem, book.URL, serviceFix(tile, "")})
+		attention = append(attention, attentionItem{Title: book.Title, Problem: problem, URL: book.URL, Category: "Match", Class: "match", Fix: serviceFix(tile, "")})
 	}
 	return cards, attention, nil
 }
@@ -193,18 +214,26 @@ func (h *seriesHub) bookJourneys(ctx context.Context, followed []cachedSeries) (
 	return journeys, canonical, nil
 }
 
-func (s *snapshotDB) journeyTimelines(ctx context.Context, journeys []journey) ([]journeyTimeline, error) {
+func (h *Server) journeyTimelines(ctx context.Context, journeys []journey, services []service) ([]journeyTimeline, error) {
+	var lazy service
+	for _, tile := range services {
+		if tile.ID == lazyLibrarianID {
+			lazy = tile
+			break
+		}
+	}
+	now := h.poller.clock.Now()
 	var timelines []journeyTimeline
 	for _, j := range journeys {
-		steps, err := s.journeySteps(ctx, j.ID)
+		steps, err := h.series.db.journeySteps(ctx, j.ID)
 		if err != nil {
 			return nil, err
 		}
-		timeline := journeyTimeline{Format: formatName(j.Format), Current: stageLabel(j.Stage, j.Format), Steps: steps}
+		timeline := journeyTimeline{Format: formatName(j.Format), Current: stageLabel(j.Stage, j.Format), Steps: steps, Warning: h.journeyWarning(j, now, lazy)}
 		if j.Hidden {
 			timeline.Current = "No longer Wanted or Downloading"
 		}
-		for _, stage := range journeyStages {
+		for _, stage := range []string{stageSyncing, stageInbox} {
 			observed := false
 			for _, step := range steps {
 				if step.Stage == stage {
@@ -219,4 +248,43 @@ func (s *snapshotDB) journeyTimelines(ctx context.Context, journeys []journey) (
 		timelines = append(timelines, timeline)
 	}
 	return timelines, nil
+}
+
+func (h *Server) journeyWarning(j journey, now time.Time, lazy service) journeyWarning {
+	if j.Hidden || j.Stage == stageLibrary {
+		return journeyWarning{}
+	}
+	var warning journeyWarning
+	switch {
+	case j.Failed:
+		warning.Label, warning.Class = "Failed", "failed"
+	case h.journeyLimits.stuck(j, now):
+		warning.Label, warning.Class = "Stuck", "waiting"
+	default:
+		return warning
+	}
+	warning.Fix = serviceFix(lazy, "/history")
+	if warning.Fix.URL != "" {
+		warning.Fix.Name = "Fix in LazyLibrarian"
+	}
+	return warning
+}
+
+func journeyRail(j journey) []journeyRailStep {
+	rail := make([]journeyRailStep, 0, 4)
+	current := false
+	for _, stage := range []string{stageWanted, stageDownloading, stageSyncing, stageLibrary} {
+		step := journeyRailStep{Label: stageLabel(stage, j.Format), State: "next", Marker: "Next"}
+		switch {
+		case stage == j.Stage:
+			step.State, step.Marker = "current", "Current"
+			current = true
+		case stage == stageSyncing:
+			step.State, step.Marker = "unobserved", "Unobserved"
+		case !current:
+			step.State, step.Marker = "done", "Passed"
+		}
+		rail = append(rail, step)
+	}
+	return rail
 }

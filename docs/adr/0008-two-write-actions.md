@@ -5,6 +5,8 @@ records, hub database only) and Want this (Admins, one Format of one Book sent t
 a link into the Service that owns it. This keeps the hub from becoming a second, conflicting place to manage the
 library. POSTs require a same-origin check and a per-Reader token.
 
+A confirmed Mark as unread undoes only the current Reader’s own Mark as read and counts as the same action.
+
 ## Considered options
 
 - A general "get the next one" button was rejected: LazyLibrarian already wants every ebook in a series it tracks, so

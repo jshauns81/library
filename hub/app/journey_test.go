@@ -305,18 +305,24 @@ func TestJourneyPagesAndNeedsAttention(t *testing.T) {
 	}
 	const path = "/series/17/books/104"
 	external := acquisitionBookPath(journeyBookKey(h.series.journeySource, fail.Book.ID))
-	assertBody(get("/", "test-admin", true),
+	adminHome := get("/", "test-admin", true)
+	body := adminHome.Body.String()
+	attentionIndex, continueIndex := strings.Index(body, `id="needs-attention"`), strings.Index(body, `id="continue"`)
+	if attentionIndex < 0 || continueIndex < 0 || attentionIndex >= continueIndex {
+		t.Fatal("Needs attention must appear before Continue when it has items")
+	}
+	assertBody(adminHome,
 		[]string{"On the way", "Needs attention", "Wanted past the wait limit", "Downloading past the wait limit",
-			"failed or was rejected", "could not be matched", "Stale data since", "could not reach this Service",
+			"failed or was rejected", "could not be matched", "Stale since", "could not reach this Service", "Fix in LazyLibrarian", ">Failed</span>", ">Wait limit</span>", ">Match</span>",
 			"&lt;img src=x&gt;", "&lt;script&gt;external&lt;/script&gt;", "&lt;LazyLibrarian&gt;", path, external,
 			"https://staff.example.org/seedbox/history"},
 		[]string{"<img src=x>", "<script>external</script>", fail.Book.ID})
 	assertBody(get(path, "test-admin", true),
 		[]string{"Journey timeline", "Ebook: Wanted", "Audiobook: Owned", "2026-01-01T04:00:00Z", "Syncing", "Bookdrop",
-			"Not observed", "https://audio.example.org/item/audio-104"},
+			"Not observed · Syncing, Bookdrop", "Fix in LazyLibrarian", "https://audio.example.org/item/audio-104"},
 		[]string{"<img src=x>", "In progress · 45%"})
 	assertBody(get(path, "test-reader", false),
-		[]string{"In progress · 45%", "Audiobook: Owned", "Mark as read?", "https://audio.example.org/item/audio-104"},
+		[]string{"In progress · 45%", "Audiobook: Owned", ">Mark as read</a>", "https://audio.example.org/item/audio-104"},
 		[]string{"Wanted", "Downloading", "Journey timeline", "Syncing", "Want this", "2026-01-01T04:00:00Z"})
 	assertBody(get("/", "test-reader", false), nil,
 		[]string{"id=\"on-the-way\"", "Needs attention", "Harbor of Lanterns", "staff.example.org", external, "Waiting for"})

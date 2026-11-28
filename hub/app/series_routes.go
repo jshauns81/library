@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -65,15 +66,21 @@ func (h *Server) validPost(w http.ResponseWriter, r *http.Request, who visitor) 
 	return true
 }
 
+type seriesSearchResult struct {
+	adapters.SeriesInfo
+	Followed bool
+}
+
 type seriesSearchPage struct {
 	pageIdentity
 	Query, Error string
-	Results      []adapters.SeriesInfo
+	Results      []seriesSearchResult
+	CanSearch    bool
 }
 
 func (h *Server) serveSeries(w http.ResponseWriter, r *http.Request, who visitor) {
 	if h.series == nil || strings.TrimSpace(who.Username) == "" {
-		http.NotFound(w, r)
+		renderPageError(w, who, http.StatusNotFound)
 		return
 	}
 	path := strings.TrimPrefix(r.URL.EscapedPath(), "/series/")
@@ -86,14 +93,14 @@ func (h *Server) serveSeries(w http.ResponseWriter, r *http.Request, who visitor
 	id, err := strconv.Atoi(parts[0])
 	if err != nil || seriesPath(id) != "/series/"+parts[0] || id <= 0 ||
 		(len(parts) != 1 && (len(parts) != 3 || parts[1] != "books")) {
-		http.NotFound(w, r)
+		renderPageError(w, who, http.StatusNotFound)
 		return
 	}
 	var bookID int
 	if len(parts) == 3 {
 		bookID, err = strconv.Atoi(parts[2])
 		if err != nil || bookID <= 0 || strconv.Itoa(bookID) != parts[2] {
-			http.NotFound(w, r)
+			renderPageError(w, who, http.StatusNotFound)
 			return
 		}
 	}
@@ -103,7 +110,7 @@ func (h *Server) serveSeries(w http.ResponseWriter, r *http.Request, who visitor
 		return
 	}
 	if !followed && !who.Admin {
-		http.NotFound(w, r)
+		renderPageError(w, who, http.StatusNotFound)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
@@ -118,13 +125,13 @@ func (h *Server) serveSeries(w http.ResponseWriter, r *http.Request, who visitor
 			renderTemplate(w, http.StatusAccepted, "series-loading", struct {
 				pageIdentity
 				URL string
-			}{pageIdentity: pageIdentity{Title: "Loading series", Name: who.Name}, URL: r.URL.EscapedPath()})
+			}{pageIdentity: pageIdentity{Title: "Loading series", Name: who.Name}, URL: novelsURL(r.URL.EscapedPath(), r.URL.Query().Get("novels") == "1")})
 		case errors.Is(err, sql.ErrNoRows) || failure.Status == http.StatusNotFound:
-			http.NotFound(w, r)
+			renderPageError(w, who, http.StatusNotFound)
 		case failure.Code == "series_queue_full":
-			http.Error(w, "series loader is busy", http.StatusServiceUnavailable)
+			renderPageError(w, who, http.StatusServiceUnavailable)
 		default:
-			http.Error(w, "series is unavailable", http.StatusBadGateway)
+			renderPageError(w, who, http.StatusBadGateway)
 		}
 		return
 	}
@@ -138,7 +145,7 @@ func (h *Server) serveSeries(w http.ResponseWriter, r *http.Request, who visitor
 			}
 		}
 		if member == nil {
-			http.NotFound(w, r)
+			renderPageError(w, who, http.StatusNotFound)
 			return
 		}
 	}
@@ -150,27 +157,48 @@ func (h *Server) serveSeries(w http.ResponseWriter, r *http.Request, who visitor
 }
 
 func (h *Server) searchSeries(w http.ResponseWriter, r *http.Request, who visitor) {
-	if !who.Admin || h.series.source == nil {
-		http.NotFound(w, r)
+	if !who.Admin {
+		renderPageError(w, who, http.StatusNotFound)
 		return
 	}
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
-	view := seriesSearchPage{pageIdentity: pageIdentity{Title: "Find a series", Name: who.Name}, Query: query}
+	view := seriesSearchPage{
+		pageIdentity: pageIdentity{Title: "Find a series", Name: who.Name},
+		Query:        query, CanSearch: h.series.source != nil,
+	}
+	followed, err := h.series.db.followed(r.Context())
+	if err != nil {
+		renderPageError(w, who, http.StatusServiceUnavailable)
+		return
+	}
 	code := http.StatusOK
 	switch {
+	case query == "":
+		for _, entry := range followed {
+			view.Results = append(view.Results, seriesSearchResult{entry.SeriesInfo, true})
+		}
 	case len(query) > 150:
-		view.Error, code = "Enter a shorter series name.", http.StatusBadRequest
-	case query != "":
+		view.Error, code = "Enter a shorter Series name.", http.StatusBadRequest
+	case !view.CanSearch:
+		renderPageError(w, who, http.StatusServiceUnavailable)
+		return
+	default:
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()
 		results, err := h.series.source.Search(ctx, query)
 		if err != nil {
-			view.Error, code = "Hardcover search is unavailable.", http.StatusBadGateway
-		} else {
-			view.Results = results
-			if len(results) == 0 {
-				view.Error = "No series found."
-			}
+			renderPageError(w, who, http.StatusBadGateway)
+			return
+		}
+		ids := make(map[int]bool, len(followed))
+		for _, entry := range followed {
+			ids[entry.ID] = true
+		}
+		for _, entry := range results {
+			view.Results = append(view.Results, seriesSearchResult{entry, ids[entry.ID]})
+		}
+		if len(results) == 0 {
+			view.Error = "No Series found."
 		}
 	}
 	renderTemplate(w, code, "search", view)
@@ -187,31 +215,46 @@ func (h *Server) renderSeries(w http.ResponseWriter, r *http.Request, who visito
 		http.Error(w, "could not load reading state", http.StatusInternalServerError)
 		return
 	}
-	if who.Admin && (followed || member != nil) && h.series.journeySource != "" {
-		entries, err := h.series.db.followed(r.Context())
+	loadJourneys := who.Admin && (followed || member != nil) && h.series.journeySource != ""
+	var entries []cachedSeries
+	if member == nil || loadJourneys {
+		entries, err = h.series.db.followed(r.Context())
 		if err != nil {
-			http.Error(w, "could not load Journeys", http.StatusInternalServerError)
+			renderPageError(w, who, http.StatusServiceUnavailable)
 			return
 		}
+	}
+	if loadJourneys {
+		journeyEntries := entries
 		if !followed {
-			entries = append(entries, result)
+			journeyEntries = append(slices.Clone(entries), result)
 		}
-		if err := reader.loadJourneys(r.Context(), h.series, entries); err != nil {
+		if err := reader.loadJourneys(r.Context(), h.series, journeyEntries); err != nil {
 			http.Error(w, "could not load Journeys", http.StatusInternalServerError)
 			return
 		}
 	}
 	view := seriesPage{pageIdentity: pageIdentity{Title: result.Name, Name: who.Name},
 		ID: result.ID, Admin: who.Admin, Author: result.Author.Name, Description: result.Description, Followed: followed, CanFollow: who.Admin,
-		CSRF: h.csrfToken(who)}
+		CSRF: h.csrfToken(who), NovelsOnly: r.URL.Query().Get("novels") == "1"}
 	canQueue := who.Admin && h.series.lazy != nil
 	services := visibleServices(cfg.Services, who)
 	if member != nil {
 		book := reader.book(result.SeriesInfo, *member, followed, who.Admin, canQueue, services)
 		view.Book = &book
 		view.Title = book.Title
+		if action := r.URL.Query().Get("confirm"); action != "" {
+			confirmation, ok := confirmBook(book, action, view.NovelsOnly, r.URL.Query().Get("return") == "timeline", result.ID, view.CSRF)
+			if !ok {
+				renderPageError(w, who, http.StatusNotFound)
+				return
+			}
+			view.Confirm = &confirmation
+			renderTemplate(w, http.StatusOK, "book-confirm", view)
+			return
+		}
 		if who.Admin {
-			view.Journeys, err = h.series.db.journeyTimelines(r.Context(), reader.journeys[book.ID])
+			view.Journeys, err = h.journeyTimelines(r.Context(), reader.journeys[book.ID], services)
 			if err != nil {
 				http.Error(w, "could not load Journey history", http.StatusInternalServerError)
 				return
@@ -220,9 +263,20 @@ func (h *Server) renderSeries(w http.ResponseWriter, r *http.Request, who visito
 		renderTemplate(w, http.StatusOK, "book", view)
 		return
 	}
+	for _, entry := range entries {
+		if entry.ID != result.ID {
+			view.Switcher = append(view.Switcher, entry.SeriesInfo)
+		}
+	}
 	for _, item := range result.Books {
-		book := reader.book(result.SeriesInfo, item, followed, who.Admin, canQueue, nil)
+		book := reader.book(result.SeriesInfo, item, followed, who.Admin, canQueue, services)
+		if view.NovelsOnly && book.Short {
+			continue
+		}
 		view.Books = append(view.Books, book)
+		if followed && !book.Omnibus && book.State != "Read" && view.NextUnread == nil {
+			view.NextUnread = &book
+		}
 		if !book.Omnibus {
 			view.Total++
 			if book.State == "Read" {
@@ -251,21 +305,26 @@ func (h *Server) seriesAction(w http.ResponseWriter, r *http.Request, who visito
 			http.Error(w, "could not update followed series", http.StatusInternalServerError)
 			return
 		}
-	case "read", "want":
+	case "read", "unread", "want":
 		if action == "want" && !who.Admin {
 			http.Error(w, "book requests are restricted to administrators", http.StatusForbidden)
 			return
 		}
 		if !followed || bookID == 0 {
-			http.NotFound(w, r)
+			renderPageError(w, who, http.StatusNotFound)
 			return
 		}
-		if action == "read" {
-			if err := h.series.db.markRead(ctx, strings.TrimSpace(who.Username), seriesID, bookID); err != nil {
-				http.Error(w, "could not mark book as read", http.StatusInternalServerError)
+		switch action {
+		case "read", "unread":
+			write := h.series.db.markRead
+			if action == "unread" {
+				write = h.series.db.markUnread
+			}
+			if err := write(ctx, strings.TrimSpace(who.Username), seriesID, bookID); err != nil {
+				http.Error(w, "could not update reading state", http.StatusInternalServerError)
 				return
 			}
-		} else {
+		case "want":
 			format := r.PostForm.Get("format")
 			if format != "ebook" && format != "audiobook" {
 				http.Error(w, "invalid book format", http.StatusBadRequest)
@@ -280,9 +339,10 @@ func (h *Server) seriesAction(w http.ResponseWriter, r *http.Request, who visito
 		http.Error(w, "invalid series action", http.StatusBadRequest)
 		return
 	}
-	redirect := r.URL.EscapedPath()
+	novelsOnly := r.URL.Query().Get("novels") == "1"
+	redirect := novelsURL(r.URL.EscapedPath(), novelsOnly)
 	if bookID != 0 && r.PostForm.Get("return") == "timeline" {
-		redirect = seriesPath(seriesID) + "#book-" + strconv.Itoa(bookID)
+		redirect = novelsURL(seriesPath(seriesID), novelsOnly) + "#book-" + strconv.Itoa(bookID)
 	}
 	http.Redirect(w, r, redirect, http.StatusSeeOther)
 }
@@ -292,4 +352,20 @@ func renderTemplate(w http.ResponseWriter, code int, name string, data any) {
 		log.Print("could not render hub page")
 		http.Error(w, "could not render page", http.StatusInternalServerError)
 	}
+}
+
+func renderPageError(w http.ResponseWriter, who visitor, code int) {
+	title, message := "Page unavailable", "Try opening the page again in a moment."
+	switch code {
+	case http.StatusNotFound:
+		title, message = "Page not found", "This Book or Series may have moved or may be unavailable to you."
+	case http.StatusBadGateway:
+		title, message = "Hardcover unavailable", "Book Hoard could not load this Series from Hardcover. Try again in a moment."
+	case http.StatusServiceUnavailable:
+		title = "Book Hoard is busy"
+	}
+	renderTemplate(w, code, "page-error", struct {
+		pageIdentity
+		Message string
+	}{pageIdentity{Title: title, Name: who.Name}, message})
 }

@@ -27,9 +27,11 @@ func timeOrNil(t time.Time) *time.Time {
 
 type dashboardItem struct {
 	adapters.Item
-	URL     string `json:"url,omitempty"`
-	BookURL string `json:"-"`
-	Percent int    `json:"-"`
+	URL         string `json:"url,omitempty"`
+	BookURL     string `json:"-"`
+	Service     string `json:"-"`
+	TimelineURL string `json:"-"`
+	Percent     int    `json:"-"`
 }
 
 type continueSection struct {
@@ -68,7 +70,7 @@ func (h *Server) continueSections(cfg config, who visitor, services []service) [
 		}
 		section.Items = make([]dashboardItem, 0, len(items))
 		for _, item := range items {
-			entry := dashboardItem{Item: item, URL: itemLink(tile, item.ID)}
+			entry := dashboardItem{Item: item, URL: itemLink(tile, item.ID), Service: tile.Name}
 			if strings.TrimSpace(who.Username) != "" {
 				entry.BookURL = readingBookPath(section.ID, item.ID)
 			}
@@ -147,4 +149,24 @@ func (h *Server) dashboardTiles(who visitor, services []service) []dashboardTile
 		tiles = append(tiles, entry)
 	}
 	return tiles
+}
+
+type continueShelf struct {
+	Personal, Recent []dashboardItem
+	Freshness        []continueSection
+}
+
+func homeContinue(sections []continueSection) continueShelf {
+	var shelf continueShelf
+	for _, section := range sections {
+		if section.StaleSince != nil {
+			shelf.Freshness = append(shelf.Freshness, section)
+		}
+		if section.Mode == "continue" {
+			shelf.Personal = append(shelf.Personal, section.Items...)
+		} else {
+			shelf.Recent = append(shelf.Recent, section.Items...)
+		}
+	}
+	return shelf
 }

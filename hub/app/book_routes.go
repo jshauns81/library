@@ -9,12 +9,12 @@ import (
 
 func (h *Server) serveAcquisitionBook(w http.ResponseWriter, r *http.Request, who visitor) {
 	if h.series == nil || !who.Admin || strings.TrimSpace(who.Username) == "" || r.Method != http.MethodGet {
-		http.NotFound(w, r)
+		renderPageError(w, who, http.StatusNotFound)
 		return
 	}
 	key := strings.TrimPrefix(r.URL.EscapedPath(), "/books/acquisition/")
 	if decoded, err := hex.DecodeString(key); err != nil || len(decoded) != 32 {
-		http.NotFound(w, r)
+		renderPageError(w, who, http.StatusNotFound)
 		return
 	}
 
@@ -25,7 +25,7 @@ func (h *Server) serveAcquisitionBook(w http.ResponseWriter, r *http.Request, wh
 		return
 	}
 	if len(journeys) == 0 {
-		http.NotFound(w, r)
+		renderPageError(w, who, http.StatusNotFound)
 		return
 	}
 	cfg, err := loadConfig(h.configPath)
@@ -43,7 +43,8 @@ func (h *Server) serveAcquisitionBook(w http.ResponseWriter, r *http.Request, wh
 		http.Error(w, "could not load Matches", http.StatusInternalServerError)
 		return
 	}
-	timelines, err := h.series.db.journeyTimelines(ctx, journeys)
+	services := visibleServices(cfg.Services, who)
+	timelines, err := h.journeyTimelines(ctx, journeys, services)
 	if err != nil {
 		http.Error(w, "could not load Journey history", http.StatusInternalServerError)
 		return
@@ -54,7 +55,7 @@ func (h *Server) serveAcquisitionBook(w http.ResponseWriter, r *http.Request, wh
 	links = append(links, reader.matches[id]...)
 	reader.matches[id] = links
 	book := seriesBookView{ID: id, Title: catalog.Title, Author: strings.Join(catalog.Authors, ", "),
-		Kind: "Book", Links: owningLinks(links, visibleServices(cfg.Services, who))}
+		Kind: "Book", Links: owningLinks(links, services)}
 	if strings.TrimSpace(book.Title) == "" {
 		book.Title = "Untitled Book"
 	}
@@ -94,14 +95,14 @@ func readingBookPath(source, id string) string {
 
 func (h *Server) serveReadingBook(w http.ResponseWriter, r *http.Request, who visitor) {
 	if r.Method != http.MethodGet || strings.TrimSpace(who.Username) == "" {
-		http.NotFound(w, r)
+		renderPageError(w, who, http.StatusNotFound)
 		return
 	}
 	source, rawID, ok := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/books/reading/"), "/")
 	id, err := url.PathUnescape(rawID)
 	if !ok || err != nil || id == "" || (source != absID && source != grimmoryID) ||
 		readingBookPath(source, id) != r.URL.EscapedPath() {
-		http.NotFound(w, r)
+		renderPageError(w, who, http.StatusNotFound)
 		return
 	}
 	cfg, err := loadConfig(h.configPath)
@@ -130,5 +131,5 @@ func (h *Server) serveReadingBook(w http.ResponseWriter, r *http.Request, who vi
 			return
 		}
 	}
-	http.NotFound(w, r)
+	renderPageError(w, who, http.StatusNotFound)
 }

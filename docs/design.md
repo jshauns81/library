@@ -20,26 +20,30 @@ counts underneath.
   plus a manual link/unlink correction stored in SQLite.
 - SQLite in the hub's appdata folder holds Journey history for 90 days after arrival or after a Format leaves
   LazyLibrarian's active lists. Manual links are kept indefinitely.
-- When a service is down, the hub shows its last known data with a "stale since" marker and a red badge.
+- When a service is down, the hub shows its last known data with a "Stale since" marker and a red badge.
 
 ## Page
 
 Server-rendered `html/template` with a small amount of hand-written JavaScript, all embedded with `go:embed`. No
-frontend build step. Phone-first layout, keeping the current dark palette.
+frontend build step. Phone-first layout with light and dark palettes, 44 px controls and a reduced-motion loading
+indicator.
 
 Series first (decided 2026-11-28): the hub is built around the series the household follows. It never lists or
 reconciles the whole library; Grimmory and Audiobookshelf stay the places to browse thousands of books.
 
 1. **Continue** (everyone): the viewer's own reading and listening progress, matched from their Authentik
-   identity, where each API allows it. Otherwise household-wide recently added.
-2. **Next in your series** (everyone): for each followed series, the next unread book and whether it is owned.
+   identity, where each API allows it. Personal progress shares one shelf. Household-wide recents move into a
+   disclosure when personal progress is available.
+2. **Next in your series** (everyone): the next unread Book and Owned Formats for each Followed series, with first-run
+   guidance for Readers and Admins. Series search lists Followed series when the query is empty.
 3. **On the way** (Admins) shows each Format while it is Wanted or Downloading. In 0.6.0 the hub records Wanted,
    Downloading and In the library from LazyLibrarian's per-Format state and fresh Matches in Grimmory or
    Audiobookshelf. The Journey timeline shows when the hub observed each stage. Syncing, Bookdrop and Audiobook
    inbox are unobserved.
-4. **Needs attention** (Admins) lists Journeys past the wait limit (72 hours Wanted or 24 hours Downloading by
-   default), failed or rejected LazyLibrarian attempts for Wanted Formats when history is accessible, possible
-   copies with conflicting or ambiguous identity evidence for Books in Followed series, and Stale or Unavailable Services.
+4. **Needs attention** (Admins) moves above Continue when it has items. A compact disclosure groups multiple items.
+   Category badges distinguish Journeys past the wait limit (72 hours Wanted or 24 hours Downloading by default),
+   failed or rejected LazyLibrarian attempts for Wanted Formats, possible copies with conflicting or ambiguous
+   identity evidence for Books in Followed series, and Stale or Unavailable Services.
    Mover failures can appear here once mover events are available. Existing notifications continue through ntfy.
 5. **Services**: the existing tiles with health and count badges.
 
@@ -57,15 +61,16 @@ their visible Home card. Book pages are reached through those cards or a Series.
   ID first (LazyLibrarian `hc_id`, Grimmory `hardcover_book_id`), then ISBN/ASIN, then title plus author surname.
 - Novellas and short stories sit in order as smaller cards, with a "novels only" toggle. A book in several series
   appears in each and shares its state. Omnibuses are their own card at their position, labelled with their range,
-  and don't count as owning the books inside unless linked by hand (no source lists their contents).
+  and ownership is tracked independently for the Books inside. An Omnibus without an explicit Position sorts after
+  the final Position in its range.
 - Reading order is the order the series data gives (normally publication order). Alternative orders come later.
 - "Read" combines Audiobookshelf's per-user finished state (admin token), BookBridge positions where available,
   and a per-user **mark as read** stored only in the hub's database. Grimmory exposes read status only to the
   signed-in reader.
 
-**Actions.** Two only, each confirmed: **mark as read** (any viewer, own records, hub database only) and **want
-this** (admins: one book or one format sent to LazyLibrarian as Wanted via `queueBook`). Everything else is a
-link into the owning service.
+**Actions.** Two confirmed actions share one dialog per page with a server-rendered confirmation as the fallback: **mark as read** (any viewer, own records, hub database only) and **want
+this** (Admins: one Missing Format sent to LazyLibrarian as Wanted via `queueBook`). A Reader can undo their
+own Mark as read without changing Service records.
 
 **Look.** A deliberate design pass (cover art, shelf-like reading order, typography with character) chosen from
 two or three clickable prototypes before the series interface is built.
@@ -92,3 +97,5 @@ through Audiobook inbox before they reach Audiobookshelf.
 4. Shipped in 0.6.0. On the way, Book pages and 90 days of finished Journey history. The external `ebook-mover`
    Bookdrop change and direct observation of Syncing, Bookdrop and Audiobook inbox remain.
 5. Needs attention shipped in 0.6.0. Manual Match linking and mover failures remain.
+6. Shipped in 0.7.0. Shared Book confirmations, undo for a Reader’s own Read record, On the way stage rails and
+   warnings, local timestamps, first-run guidance, and a filterable Reading order with direct Owned Format links.
