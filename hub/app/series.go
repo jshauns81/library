@@ -15,7 +15,18 @@ import (
 	"github.com/jshauns81/library/hub/adapters"
 )
 
-const seriesRefresh = 24 * time.Hour
+const (
+	seriesRefresh     = 24 * time.Hour
+	seriesPreviewTTL  = 7 * 24 * time.Hour
+	seriesLoadTimeout = 2 * time.Minute
+)
+
+var errSeriesLoading = errors.New("series is loading")
+
+type seriesLoad struct {
+	err     error
+	retryAt time.Time
+}
 
 type seriesDirectory interface {
 	Search(context.Context, string) ([]adapters.SeriesInfo, error)
@@ -36,12 +47,17 @@ type seriesHub struct {
 	wake     chan struct{}
 	lazySlot chan struct{}
 
+	loads     chan int
+	loadMutex sync.Mutex
+	loading   map[int]seriesLoad
+
 	bridgeMutex sync.RWMutex
 	positions   map[string]map[int]adapters.ReadPosition
 }
 
 func newSeriesHub(ctx context.Context, db *snapshotDB, u Upstreams) (*seriesHub, error) {
 	h := &seriesHub{db: db, wake: make(chan struct{}, 1), lazySlot: make(chan struct{}, 1),
+		loads: make(chan int, 8), loading: make(map[int]seriesLoad),
 		positions: make(map[string]map[int]adapters.ReadPosition)}
 	timeout := u.Timeout
 	if timeout <= 0 {
@@ -50,7 +66,7 @@ func newSeriesHub(ctx context.Context, db *snapshotDB, u Upstreams) (*seriesHub,
 	if strings.TrimSpace(u.HardcoverToken) != "" {
 		source, err := adapters.NewHardcover(adapters.HardcoverEndpoint, u.HardcoverToken, timeout)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("configure Hardcover: %w", err)
 		}
 		h.source = source
 	}
@@ -85,10 +101,10 @@ func newSeriesHub(ctx context.Context, db *snapshotDB, u Upstreams) (*seriesHub,
 			})
 		}
 	}
-	if u.BookBridgeSyncURL != "" && u.BookBridgeAccounts != "" {
-		bridge, err := adapters.NewBookBridgeProgress(u.BookBridgeSyncURL, u.BookBridgeAccounts, timeout)
+	if u.BookBridgeAccounts != "" {
+		bridge, err := adapters.NewBookBridgeProgress(u.BookBridgeURL, u.BookBridgeAccounts, timeout)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("configure BookBridge progress: %w", err)
 		}
 		h.bridge = bridge
 	}
@@ -133,18 +149,66 @@ func (h *seriesHub) signal() {
 
 func (h *seriesHub) lookup(ctx context.Context, id int, allowFetch bool) (cachedSeries, error) {
 	entry, err := h.db.getSeries(ctx, id)
-	if errors.Is(err, sql.ErrNoRows) && allowFetch && h.source != nil {
-		value, err := h.source.Series(ctx, id)
-		if err != nil {
-			return cachedSeries{}, err
-		}
-		now := time.Now()
-		return cachedSeries{Series: value, fetchedAt: now}, h.db.saveSeries(ctx, value, now)
+	if !errors.Is(err, sql.ErrNoRows) || !allowFetch || h.source == nil {
+		return entry, err
 	}
-	return entry, err
+
+	h.loadMutex.Lock()
+	defer h.loadMutex.Unlock()
+	now := time.Now()
+	for key, state := range h.loading {
+		if !state.retryAt.IsZero() && !now.Before(state.retryAt) {
+			delete(h.loading, key)
+		}
+	}
+	if state, ok := h.loading[id]; ok {
+		return cachedSeries{}, state.err
+	}
+	select {
+	case h.loads <- id:
+		h.loading[id] = seriesLoad{err: errSeriesLoading}
+		return cachedSeries{}, errSeriesLoading
+	default:
+		return cachedSeries{}, adapters.Failure{Code: "series_queue_full", Status: http.StatusServiceUnavailable}
+	}
+}
+
+func (h *seriesHub) loadPreviews(ctx context.Context) {
+	for ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+			return
+		case id := <-h.loads:
+			fetchCtx, cancel := context.WithTimeout(ctx, seriesLoadTimeout)
+			err := h.loadPreview(fetchCtx, id)
+			cancel()
+			h.loadMutex.Lock()
+			if err == nil {
+				delete(h.loading, id)
+			} else {
+				h.loading[id] = seriesLoad{err: err, retryAt: time.Now().Add(10 * time.Second)}
+			}
+			h.loadMutex.Unlock()
+		}
+	}
+}
+
+func (h *seriesHub) loadPreview(ctx context.Context, id int) error {
+	// A request may have missed the cache just before an earlier load saved it.
+	if _, err := h.db.getSeries(ctx, id); !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	value, err := h.source.Series(ctx, id)
+	if err != nil {
+		return err
+	}
+	return h.db.saveSeries(ctx, value, time.Now())
 }
 
 func (h *seriesHub) refresh(ctx context.Context, now time.Time, attempts map[int]time.Time) error {
+	if err := h.db.expireSeriesPreviews(ctx, now.Add(-seriesPreviewTTL)); err != nil {
+		return err
+	}
 	followed, err := h.db.followed(ctx)
 	if err != nil {
 		return err
@@ -155,7 +219,9 @@ func (h *seriesHub) refresh(ctx context.Context, now time.Time, attempts map[int
 			continue
 		}
 		attempts[entry.ID] = now
-		value, err := h.source.Series(ctx, entry.ID)
+		fetchCtx, cancel := context.WithTimeout(ctx, seriesLoadTimeout)
+		value, err := h.source.Series(fetchCtx, entry.ID)
+		cancel()
 		if err != nil {
 			if ctx.Err() == nil {
 				log.Print("could not refresh Hardcover series")
@@ -252,10 +318,8 @@ func (h *seriesHub) acquireLazy(ctx context.Context) error {
 func (h *seriesHub) releaseLazy() { <-h.lazySlot }
 
 func (h *seriesHub) setFollowed(ctx context.Context, id int, follow bool) error {
-	if err := h.acquireLazy(ctx); err != nil {
-		return err
-	}
-	defer h.releaseLazy()
+	// Refresh uses a snapshot of the followed IDs. Waking it schedules a
+	// fresh snapshot even when the current pass is still matching books.
 	if err := h.db.setFollowed(ctx, id, follow); err != nil {
 		return err
 	}

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -61,7 +62,8 @@ func setupSeries(t *testing.T) (*Server, *snapshotDB) {
 		{ID: lazyLibrarianID, Name: "Synthetic Admin Tile", Admin: true},
 	}})
 	server := &Server{configPath: cfg, adminGroup: "test-admins", csrfKey: [32]byte{17},
-		series:    &seriesHub{db: db, lazySlot: make(chan struct{}, 1), wake: make(chan struct{}, 1)},
+		series: &seriesHub{db: db, lazySlot: make(chan struct{}, 1), wake: make(chan struct{}, 1),
+			loads: make(chan int, 8), loading: make(map[int]seriesLoad)},
 		intervals: map[string]time.Duration{absID: time.Minute},
 		poller:    &poller{clock: wallClock{}, data: make(map[string]snapshot)}}
 	return server, db
@@ -74,6 +76,9 @@ func TestFollowedCacheRefresh(t *testing.T) {
 	source := &fixtureDirectory{result: entry}
 	h.series.source = source
 
+	if err := h.series.loadPreview(t.Context(), entry.ID); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		got, err := h.series.lookup(t.Context(), entry.ID, true)
 		if err != nil || got.Name != "Oz" {
@@ -108,6 +113,145 @@ func TestFollowedCacheRefresh(t *testing.T) {
 	got, err = db.getSeries(t.Context(), entry.ID)
 	if err != nil || got.Name != source.result.Name || source.calls != 3 || !got.fetchedAt.Equal(now.Add(time.Hour)) {
 		t.Fatalf("cache = %+v, calls = %d, err = %v", got, source.calls, err)
+	}
+}
+
+type blockingDirectory struct {
+	fixtureDirectory
+	started chan struct{}
+	release chan struct{}
+}
+
+func (f *blockingDirectory) Series(ctx context.Context, _ int) (adapters.Series, error) {
+	close(f.started)
+	select {
+	case <-f.release:
+		return f.result, nil
+	case <-ctx.Done():
+		return adapters.Series{}, ctx.Err()
+	}
+}
+
+func TestSeriesPreviewLoadsAfterRequestEnds(t *testing.T) {
+	h, db := setupSeries(t)
+	source := &blockingDirectory{
+		fixtureDirectory: fixtureDirectory{result: testSeries(t, 17, "Example Series")},
+		started:          make(chan struct{}), release: make(chan struct{}),
+	}
+	h.series.source = source
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.series.loadPreviews(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	get := func(admin bool) *httptest.ResponseRecorder {
+		requestCtx, finish := context.WithCancel(t.Context())
+		defer finish()
+		req := httptest.NewRequestWithContext(requestCtx, http.MethodGet, "/series/17", nil)
+		req.Header.Set("X-Authentik-Username", "test-reader")
+		if admin {
+			req.Header.Set("X-Authentik-Groups", "test-admins")
+		}
+		res := httptest.NewRecorder()
+		h.ServeHTTP(res, req)
+		return res
+	}
+	if res := get(true); res.Code != http.StatusAccepted || !strings.Contains(res.Body.String(), "Loading series") {
+		t.Fatalf("initial preview = %d %s", res.Code, res.Body)
+	}
+	select {
+	case <-source.started:
+	case <-time.After(time.Second):
+		t.Fatal("preview worker did not start")
+	}
+	if res := get(true); res.Code != http.StatusAccepted {
+		t.Fatalf("second preview = %d", res.Code)
+	}
+	if res := get(false); res.Code != http.StatusNotFound {
+		t.Fatalf("unfollowed preview visible to reader: %d", res.Code)
+	}
+	close(source.release)
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := db.getSeries(t.Context(), 17); err == nil {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if res := get(true); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "Example Series") {
+		t.Fatalf("loaded preview = %d %s", res.Code, res.Body)
+	}
+}
+
+func TestFollowUpdatesWhileLazyLibrarianIsBusy(t *testing.T) {
+	h, db := setupSeries(t)
+	entry := testSeries(t, 17, "Example Series")
+	if err := db.saveSeries(t.Context(), entry, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.series.acquireLazy(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer h.series.releaseLazy()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	for _, follow := range []bool{true, false} {
+		if err := h.series.setFollowed(ctx, entry.ID, follow); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := db.follows(ctx, entry.ID); err != nil || got != follow {
+			t.Fatalf("followed = %v, %v, want %v", got, err, follow)
+		}
+	}
+}
+
+func TestSeriesPreviewExpiry(t *testing.T) {
+	h, db := setupSeries(t)
+	now := time.Now()
+	for _, id := range []int{17, 18, 19} {
+		fetched := now
+		if id != 19 {
+			fetched = now.Add(-seriesPreviewTTL - time.Hour)
+		}
+		if err := db.saveSeries(t.Context(), testSeries(t, id, "Example Series"), fetched); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.setFollowed(t.Context(), 18, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.series.refresh(t.Context(), now, make(map[int]time.Time)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.getSeries(t.Context(), 17); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expired preview lookup = %v", err)
+	}
+	if err := db.setFollowed(t.Context(), 17, true); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("following an expired preview = %v", err)
+	}
+	for _, id := range []int{18, 19} {
+		if _, err := db.getSeries(t.Context(), id); err != nil {
+			t.Fatalf("preview %d removed too soon: %v", id, err)
+		}
+	}
+}
+
+func TestSurnameFormats(t *testing.T) {
+	for name, want := range map[string]string{
+		"Sample, Casey":     "sample",
+		"Casey Sample Jr.":  "sample",
+		"Casey Sample, Jr.": "sample",
+		"Sample III, Casey": "sample",
+	} {
+		if got := surname(name); got != want {
+			t.Errorf("surname(%q) = %q, want %q", name, got, want)
+		}
 	}
 }
 
@@ -210,7 +354,7 @@ func TestSeriesReadingAndActions(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "http://hub.example.org"+path, strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Origin", origin)
-		req.Header.Set("X-Forwarded-Proto", "https")
+		req.Header.Set("X-Forwarded-Proto", " HTTPS , http")
 		req.Header.Set("X-authentik-username", reader)
 		if admin {
 			req.Header.Set("X-authentik-groups", "test-admins")

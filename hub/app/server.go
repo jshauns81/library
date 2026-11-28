@@ -89,6 +89,9 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 	runCtx, stop := context.WithCancel(ctx)
 	h.stop = stop
 	h.workers.Go(func() { h.series.run(runCtx, opts.Upstreams.LibraryInterval) })
+	if h.series.source != nil {
+		h.workers.Go(func() { h.series.loadPreviews(runCtx) })
+	}
 	for _, job := range jobs {
 		h.workers.Go(func() {
 			schedule(runCtx, h.poller.clock, job.interval, func(ctx context.Context) {

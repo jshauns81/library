@@ -108,8 +108,26 @@ func normalizedWords(value string) []string {
 	})
 }
 
+func nameSuffix(word string) bool {
+	switch word {
+	case "jr", "sr", "ii", "iii", "iv", "v", "vi":
+		return true
+	}
+	return false
+}
+
 func surname(name string) string {
+	if first, rest, ok := strings.Cut(name, ","); ok {
+		// Both "Last, First" and "First Last, Jr." use the left side.
+		// For "Last Jr., First" the suffix is stripped below.
+		if strings.TrimSpace(first) != "" && strings.TrimSpace(rest) != "" {
+			name = first
+		}
+	}
 	words := normalizedWords(name)
+	for len(words) > 1 && nameSuffix(words[len(words)-1]) {
+		words = words[:len(words)-1]
+	}
 	if len(words) == 0 {
 		return ""
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -51,6 +52,10 @@ func serve(ctx context.Context, port string) error {
 	if err != nil {
 		return err
 	}
+	accounts, err := bookBridgeAccounts(os.Getenv("BOOKBRIDGE_PROGRESS_ACCOUNTS"), os.Getenv("BOOKBRIDGE_PROGRESS_ACCOUNTS_FILE"))
+	if err != nil {
+		return err
+	}
 	handler, err := app.Open(ctx, app.Options{
 		ConfigPath: env("HUB_CONFIG", "/config/services.json"),
 		Title:      os.Getenv("HUB_TITLE"),
@@ -63,13 +68,12 @@ func serve(ctx context.Context, port string) error {
 			LazyLibrarianURL: os.Getenv("LAZYLIBRARIAN_URL"), LazyAPIKey: os.Getenv("LAZYLIBRARIAN_API_KEY"),
 			BookBridgeURL:      os.Getenv("BOOKBRIDGE_URL"),
 			HardcoverToken:     os.Getenv("HARDCOVER_TOKEN"),
-			BookBridgeSyncURL:  os.Getenv("BOOKBRIDGE_KOSYNC_URL"),
-			BookBridgeAccounts: os.Getenv("BOOKBRIDGE_KOSYNC_ACCOUNTS"),
+			BookBridgeAccounts: accounts,
 			LibraryInterval:    libraryInterval, DownloadInterval: downloadInterval, Timeout: timeout,
 		},
 	})
 	if err != nil {
-		return fmt.Errorf("open hub database: %w", err)
+		return fmt.Errorf("initialize hub: %w", err)
 	}
 	defer handler.Close()
 	srv := &http.Server{
@@ -93,6 +97,30 @@ func serve(ctx context.Context, port string) error {
 		}
 		return nil
 	}
+}
+
+func bookBridgeAccounts(inline, path string) (string, error) {
+	if path == "" {
+		return inline, nil
+	}
+	if inline != "" {
+		return "", errors.New("set only one of BOOKBRIDGE_PROGRESS_ACCOUNTS and BOOKBRIDGE_PROGRESS_ACCOUNTS_FILE")
+	}
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return "", errors.New("could not open BOOKBRIDGE_PROGRESS_ACCOUNTS_FILE")
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+		return "", errors.New("BOOKBRIDGE_PROGRESS_ACCOUNTS_FILE must be a regular file with mode 0600")
+	}
+	const maxAccountsSize = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(file, maxAccountsSize+1))
+	if err != nil || len(data) == 0 || len(data) > maxAccountsSize {
+		return "", errors.New("could not read BOOKBRIDGE_PROGRESS_ACCOUNTS_FILE")
+	}
+	return string(data), nil
 }
 
 func durationEnv(name string, fallback time.Duration) (time.Duration, error) {

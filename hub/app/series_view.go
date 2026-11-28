@@ -75,7 +75,7 @@ func (h *Server) newSeriesReader(ctx context.Context, cfg config, who visitor) (
 		}
 	}
 	h.series.bridgeMutex.RLock()
-	value.bridge = h.series.positions[strings.TrimSpace(who.Username)]
+	value.bridge = h.series.positions[strings.ToLower(strings.TrimSpace(who.Username))]
 	h.series.bridgeMutex.RUnlock()
 	return value, nil
 }

@@ -45,7 +45,7 @@ with no progress. Grimmory always shows recently added books.
 | `LAZYLIBRARIAN_URL`, `LAZYLIBRARIAN_API_KEY` | Empty | Direct LazyLibrarian URL and API key. A read-only key supports status and matching. A full API key enables requests |
 | `BOOKBRIDGE_URL` | Empty | Direct BookBridge dashboard URL |
 | `HARDCOVER_TOKEN` | Empty | Hardcover access token for series search and refresh |
-| `BOOKBRIDGE_KOSYNC_URL`, `BOOKBRIDGE_KOSYNC_ACCOUNTS` | Empty | Optional direct KOSync URL and per-reader credentials for BookBridge positions |
+| `BOOKBRIDGE_PROGRESS_ACCOUNTS`, `BOOKBRIDGE_PROGRESS_ACCOUNTS_FILE` | Empty | Optional per-reader web sessions for BookBridge positions |
 
 Use upstream base URLs that the hub can reach from the SSO network. Include the
 deployment path if the service has one, such as `/lazylibrarian`. An empty base URL
@@ -86,19 +86,30 @@ private. The journey table is reserved for the next shipping step.
 An administrator can find a series by name on Home and follow it from its reading
 order page. Followed series are shared. Reading progress and manually marked books
 belong to the signed-in reader, including when a book appears in several series.
-Hardcover metadata is served from SQLite and refreshed daily. Matching compares
+A new preview loads in the background. Followed Hardcover metadata is refreshed
+daily, and unfollowed previews expire after seven days. Matching compares
 the followed books with audiobook and ebook catalogue pages and with the
 corresponding LazyLibrarian authors. SQLite keeps the matches and their
 provenance. Matching runs when the followed list changes and on the library
 polling interval, at least hourly.
 
 Book Hoard reads Audiobookshelf's per-user finished state using the configured
-admin token. To include BookBridge positions, point `BOOKBRIDGE_KOSYNC_URL` at the
-KOSync listener and set `BOOKBRIDGE_KOSYNC_ACCOUNTS` privately as a JSON object.
-Each key is an Authentik username, and each value has a `username` and `key` for
-that reader's KOSync account. The hub requests positions for matched
-Audiobookshelf items and Grimmory-backed BookBridge items in that reader's device
-manifest. It uses the reader's mapped KOSync position when one is available.
+admin token. To include BookBridge positions, point `BOOKBRIDGE_URL` at its web
+listener with web login enabled. Provide a JSON object keyed by Authentik username
+with a `session` value for each reader's BookBridge web session. Match each session
+to its own reader. Usernames are case-insensitive and must have no surrounding
+whitespace. Treat the session cookie value as a secret and replace it when it
+expires or is revoked.
+
+Set `BOOKBRIDGE_PROGRESS_ACCOUNTS_FILE` to a regular mode `0600` file, or provide
+the object through `BOOKBRIDGE_PROGRESS_ACCOUNTS`. The hub reads the file at
+startup. In Compose, bind-mount it read-only in a private override and use the
+path inside the container, readable by the hub user.
+
+The hub reads saved KoSync state through BookBridge's authenticated dashboard
+feed. BookBridge accepts the MD5 of a password as the key on its device listener.
+The dashboard feed uses a web session and the hub leaves device synchronization to
+KOReader.
 
 “Want this” requests the chosen format for an existing, unambiguous
 LazyLibrarian match. Use the full API key for this action. The auth proxy must

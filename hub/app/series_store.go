@@ -72,11 +72,30 @@ func (s *snapshotDB) follows(ctx context.Context, id int) (bool, error) {
 }
 
 func (s *snapshotDB) setFollowed(ctx context.Context, id int, follow bool) error {
-	query := "DELETE FROM followed_series WHERE id = ?"
-	if follow {
-		query = "INSERT INTO followed_series(id) VALUES (?) ON CONFLICT(id) DO NOTHING"
+	if !follow {
+		_, err := s.db.ExecContext(ctx, "DELETE FROM followed_series WHERE id = ?", id)
+		return err
 	}
-	_, err := s.db.ExecContext(ctx, query, id)
+	// A preview can expire between a request's cache read and its follow write.
+	result, err := s.db.ExecContext(ctx, `
+		INSERT INTO followed_series(id) SELECT id FROM series_cache WHERE id = ?
+		ON CONFLICT(id) DO UPDATE SET id = excluded.id
+	`, id)
+	if err != nil {
+		return err
+	}
+	rows, err := result.RowsAffected()
+	if err == nil && rows == 0 {
+		return sql.ErrNoRows
+	}
+	return err
+}
+
+func (s *snapshotDB) expireSeriesPreviews(ctx context.Context, before time.Time) error {
+	_, err := s.db.ExecContext(ctx, `
+		DELETE FROM series_cache WHERE fetched_at < ?
+		AND NOT EXISTS (SELECT 1 FROM followed_series WHERE followed_series.id = series_cache.id)
+	`, before.Unix())
 	return err
 }
 

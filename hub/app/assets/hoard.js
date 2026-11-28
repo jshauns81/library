@@ -31,6 +31,10 @@ document.addEventListener('DOMContentLoaded', () => {
     actions.hidden = false;
   }
 
+  if (document.getElementById('series-loading')) {
+    setTimeout(() => location.reload(), 2000);
+  }
+
   const refreshMillis = Number(document.getElementById('continue')?.dataset.refresh);
   if (!refreshMillis) return;
   let refreshing = false;

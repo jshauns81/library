@@ -1,3 +1,14 @@
+{{define "series-loading"}}
+{{template "head" .}}
+<main>
+<p class="back"><a href="/series/search">← Find a series</a></p>
+<h1 class="section-title">Loading series</h1>
+<p role="status">Fetching the reading order from Hardcover.</p>
+<p><a id="series-loading" href="{{.URL}}">Check again</a></p>
+</main>
+{{template "foot" .}}
+{{end}}
+
 {{define "search"}}
 {{template "head" .}}
 <main>

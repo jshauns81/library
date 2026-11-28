@@ -35,7 +35,8 @@ func sameOrigin(r *http.Request) bool {
 		return false
 	}
 	scheme := "http"
-	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+	forwardedProto, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Proto"), ",")
+	if r.TLS != nil || strings.EqualFold(strings.TrimSpace(forwardedProto), "https") {
 		scheme = "https"
 	}
 	return origin.Scheme == scheme && strings.EqualFold(origin.Host, r.Host)
@@ -110,9 +111,19 @@ func (h *Server) serveSeries(w http.ResponseWriter, r *http.Request, who visitor
 	result, err := h.series.lookup(ctx, id, who.Admin && r.Method == http.MethodGet)
 	if err != nil {
 		var failure adapters.Failure
-		if errors.Is(err, sql.ErrNoRows) || (errors.As(err, &failure) && failure.Status == http.StatusNotFound) {
+		errors.As(err, &failure)
+		switch {
+		case errors.Is(err, errSeriesLoading):
+			w.Header().Set("Retry-After", "2")
+			renderTemplate(w, http.StatusAccepted, "series-loading", struct {
+				pageIdentity
+				URL string
+			}{pageIdentity: pageIdentity{Title: "Loading series", Name: who.Name}, URL: r.URL.EscapedPath()})
+		case errors.Is(err, sql.ErrNoRows) || failure.Status == http.StatusNotFound:
 			http.NotFound(w, r)
-		} else {
+		case failure.Code == "series_queue_full":
+			http.Error(w, "series loader is busy", http.StatusServiceUnavailable)
+		default:
 			http.Error(w, "series is unavailable", http.StatusBadGateway)
 		}
 		return
@@ -212,6 +223,10 @@ func (h *Server) seriesAction(w http.ResponseWriter, r *http.Request, who visito
 			return
 		}
 		if err := h.series.setFollowed(ctx, seriesID, action == "follow"); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				http.Redirect(w, r, seriesPath(seriesID), http.StatusSeeOther)
+				return
+			}
 			http.Error(w, "could not update followed series", http.StatusInternalServerError)
 			return
 		}

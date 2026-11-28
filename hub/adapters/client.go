@@ -98,6 +98,7 @@ func (c client) requestWithHeaders(ctx context.Context, method, path, token stri
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	for key, values := range headers {
+		req.Header.Del(key)
 		for _, value := range values {
 			req.Header.Add(key, value)
 		}

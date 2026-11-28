@@ -86,14 +86,14 @@ const memberFields = `
   position details compilation
   book {
     id title release_year book_category_id is_partial_book canonical_id
-    contributions(where: {contribution: {_is_null: true}}) { author { name } }
+    contributions(where: {contributor_role: {slug: {_eq: "author"}}}) { author { name } }
     editions(where: {_or: [{isbn_10: {_is_null: false}}, {isbn_13: {_is_null: false}}, {asin: {_is_null: false}}]}) {
       isbn_10 isbn_13 asin
     }
   }
 `
 
-const seriesPageSize = 40
+const seriesPageSize = 100
 
 // Hardcover groups ordinary books by position and compilations by range.
 // Unpositioned entries are grouped by book so one null position doesn't hide the rest.
@@ -108,14 +108,14 @@ const seriesQuery = `query SeriesMembers($id: Int!, $limit: Int!, $offset: Int!)
       order_by: [{book_id: asc}],
       where: {book: {canonical_id: {_is_null: true}, is_partial_book: {_eq: false}},
         position: {_is_null: true}, compilation: {_eq: false}}) {` + memberFields + `}
-    compilations: book_series(distinct_on: [details, position], limit: $limit, offset: $offset,
-      order_by: [{details: asc}, {position: asc}, {book: {users_count: desc}}, {book_id: asc}],
+    compilations: book_series(distinct_on: details, limit: $limit, offset: $offset,
+      order_by: [{details: asc}, {book: {users_count: desc}}, {book_id: asc}],
       where: {book: {canonical_id: {_is_null: true}, is_partial_book: {_eq: false}},
-        details: {_is_null: false}, compilation: {_eq: true}}) {` + memberFields + `}
+        details: {_is_null: false, _neq: ""}, compilation: {_eq: true}}) {` + memberFields + `}
     collections: book_series(distinct_on: book_id, limit: $limit, offset: $offset,
       order_by: [{book_id: asc}],
       where: {book: {canonical_id: {_is_null: true}, is_partial_book: {_eq: false}},
-        details: {_is_null: true}, compilation: {_eq: true}}) {` + memberFields + `}
+        _or: [{details: {_is_null: true}}, {details: {_eq: ""}}], compilation: {_eq: true}}) {` + memberFields + `}
   }
 }`
 
