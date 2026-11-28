@@ -67,30 +67,68 @@ func (h *seriesHub) refreshSyncthing(ctx context.Context, clock pollClock) error
 
 func matchBookdrop(journeys []journey, files []adapters.BookdropFile) map[string]time.Time {
 	index := newMatchIndex()
-	ebooks := make(map[int]string)
 	for i, j := range journeys {
 		if j.Format == "ebook" {
 			index.add(i+1, j.Book)
-			ebooks[i+1] = j.ID
 		}
 	}
 	pending := make(map[string]time.Time)
 	for _, file := range files {
-		// Prefer an ISBN Match across original and fetched metadata. Abstain
-		// when equally strong metadata identifies different Books.
+		// Grimmory also queues audiobooks in Bookdrop.
+		switch strings.ToLower(path.Ext(file.FileName)) {
+		case ".pdf", ".epub", ".cbz", ".cbr", ".cb7", ".mobi", ".azw3", ".azw", ".fb2":
+		default:
+			continue
+		}
+
+		// Abstain when equally strong metadata identifies different Books.
+		const (
+			surnameOnly = iota + 1
+			fullAuthor
+			edition
+			hardcover
+		)
+		var strongest int
 		candidates := make(map[int]bool)
 		for _, metadata := range file.Metadata {
-			for _, isbn := range metadata.ISBNs {
-				for id := range index.byEdition[isbnKey(isbn)] {
+			add := func(id, strength int) {
+				if known := index.hardcover[id]; known > 0 && metadata.HardcoverID > 0 && known != metadata.HardcoverID {
+					return
+				}
+				if strength > strongest {
+					clear(candidates)
+					strongest = strength
+				}
+				if strength == strongest {
 					candidates[id] = true
 				}
 			}
-		}
-		if len(candidates) == 0 {
-			for _, metadata := range file.Metadata {
-				for _, author := range metadata.Authors {
-					for id := range index.byTitle[titleNameKey(metadata.Title, surname(author))] {
-						candidates[id] = true
+			for id := range index.byHardcover[metadata.HardcoverID] {
+				add(id, hardcover)
+			}
+			for _, isbn := range metadata.ISBNs {
+				for id := range index.byEdition[isbnKey(isbn)] {
+					add(id, edition)
+				}
+			}
+			if strongest >= edition {
+				continue
+			}
+			for _, author := range metadata.Authors {
+				last, name := surname(author), pathAuthor(author)
+				for id := range index.byTitle[titleNameKey(metadata.Title, last)] {
+					for _, journeyAuthor := range journeys[id-1].Book.Authors {
+						other := pathAuthor(journeyAuthor)
+						switch {
+						case name == other:
+							strength := surnameOnly
+							if strings.Contains(name, " ") {
+								strength = fullAuthor
+							}
+							add(id, strength)
+						case (!strings.Contains(name, " ") || !strings.Contains(other, " ")) && last == surname(journeyAuthor):
+							add(id, surnameOnly)
+						}
 					}
 				}
 			}
@@ -99,7 +137,7 @@ func matchBookdrop(journeys []journey, files []adapters.BookdropFile) map[string
 			continue
 		}
 		for candidate := range candidates {
-			id := ebooks[candidate]
+			id := journeys[candidate-1].ID
 			if previous := pending[id]; previous.IsZero() || (!file.CreatedAt.IsZero() && file.CreatedAt.Before(previous)) {
 				pending[id] = file.CreatedAt
 			}
@@ -112,6 +150,9 @@ func matchTransfers(journeys []journey, transfers []adapters.FolderTransfer, now
 	type pathKey struct{ format, author, title string }
 	index := make(map[pathKey]string)
 	for _, j := range journeys {
+		if j.Hidden && j.Stage == stageWanted {
+			continue
+		}
 		title := strings.Join(normalizedWords(j.Book.Title), " ")
 		for _, author := range j.Book.Authors {
 			key := pathKey{j.Format, pathAuthor(author), title}
@@ -127,14 +168,36 @@ func matchTransfers(journeys []journey, transfers []adapters.FolderTransfer, now
 	}
 	matches := make(map[string]time.Time)
 	var folders []string
+	type directory struct{ author, title string }
+	type transferFile struct {
+		dir    directory
+		ext    string
+		format string
+	}
 	for _, transfer := range transfers {
-		unmatched := len(transfer.Paths) == 0
-		for _, name := range transfer.Paths {
+		files := make([]transferFile, len(transfer.Paths))
+		audioDirs := make(map[directory]bool)
+		for i, name := range transfer.Paths {
 			parts := strings.Split(strings.ReplaceAll(name, "\\", "/"), "/")
-			format := transferFormat(path.Ext(name))
+			if len(parts) < 3 {
+				continue
+			}
+			dir := directory{parts[0], parts[1]}
+			ext := strings.ToLower(path.Ext(parts[len(parts)-1]))
+			format := transferFormat(ext)
+			files[i] = transferFile{dir, ext, format}
+			if format == "audiobook" {
+				audioDirs[dir] = true
+			}
+		}
+		unmatched := len(files) == 0
+		for _, file := range files {
+			if file.ext == ".pdf" && audioDirs[file.dir] {
+				continue
+			}
 			var id string
-			if format != "" && len(parts) >= 3 {
-				key := pathKey{format, pathAuthor(parts[0]), strings.Join(normalizedWords(parts[1]), " ")}
+			if file.format != "" {
+				key := pathKey{file.format, pathAuthor(file.dir.author), strings.Join(normalizedWords(file.dir.title), " ")}
 				id = index[key]
 			}
 			if id == "" {

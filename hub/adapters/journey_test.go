@@ -1,6 +1,7 @@
 package adapters
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -52,13 +53,80 @@ func TestGrimmoryPendingBookdrop(t *testing.T) {
 	if err != nil || len(files) != 2 || pages.Load() != 2 {
 		t.Fatalf("pending files = %+v, %v", files, err)
 	}
-	if first := files[0]; first.CreatedAt.Format(time.RFC3339) != "2026-01-04T12:03:05Z" ||
-		first.Metadata[0].Title != "Harbor of Lanterns" || first.Metadata[1].ISBNs[1] != "9780000000019" {
+	if first := files[0]; first.FileName != "harbor.epub" || first.CreatedAt.Format(time.RFC3339) != "2026-01-04T12:03:05Z" ||
+		first.Metadata[0].Title != "Harbor of Lanterns" || first.Metadata[1].ISBNs[1] != "9780000000019" ||
+		first.Metadata[1].HardcoverID != 101 {
 		t.Fatalf("unexpected pending file: %+v", first)
 	}
 	forbidden.Store(true)
 	if files, err := g.PendingBookdrop(t.Context()); files != nil || !statusIs(err, http.StatusForbidden) || logins.Load() != 1 {
 		t.Fatalf("denied Bookdrop = %+v, %v, logins %d", files, err, logins.Load())
+	}
+}
+
+func TestJourneyAdaptersRefuseRedirectsAndSanitizeErrors(t *testing.T) {
+	const credential = "fixture-credential"
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("adapter followed a redirect")
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer sink.Close()
+
+	for _, test := range []struct {
+		name   string
+		status int
+		want   Failure
+	}{
+		{name: "redirect", status: http.StatusFound, want: Failure{Code: "http_error", Status: http.StatusFound}},
+		{name: "malformed response", status: http.StatusOK, want: Failure{Code: "invalid_response"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/auth/login":
+					fmt.Fprintf(w, `{"accessToken":%q}`, credential)
+					return
+				case "/rest/db/status":
+					fmt.Fprint(w, `{"state":"syncing"}`)
+					return
+				case "/api/v1/bookdrop/files":
+					if r.Header.Get("Authorization") != "Bearer "+credential {
+						t.Error("Bookdrop request lacked the fixture bearer token")
+					}
+				case "/rest/db/need":
+					if r.Header.Get("X-API-Key") != credential {
+						t.Error("Syncthing request lacked the fixture API key")
+					}
+				default:
+					t.Errorf("unexpected path %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				if test.status == http.StatusFound {
+					w.Header().Set("Location", sink.URL+"/?fixture="+credential)
+				}
+				w.WriteHeader(test.status)
+				fmt.Fprint(w, credential)
+			}))
+			defer upstream.Close()
+
+			g, err := NewGrimmory(upstream.URL, "fixture-reader", "fixture-password", time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, err := NewSyncthing(upstream.URL, credential, "demo", time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, bookdropErr := g.PendingBookdrop(t.Context())
+			_, syncthingErr := s.Transfers(t.Context())
+			for adapter, err := range map[string]error{"Bookdrop": bookdropErr, "Syncthing": syncthingErr} {
+				var got Failure
+				if !errors.As(err, &got) || got != test.want || err.Error() != test.want.Code {
+					t.Errorf("%s returned %v, want %+v", adapter, err, test.want)
+				}
+			}
+		})
 	}
 }
 

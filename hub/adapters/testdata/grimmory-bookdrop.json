@@ -7,7 +7,7 @@
       "status": "PENDING_REVIEW",
       "createdAt": "2026-01-04T12:03:05Z",
       "originalMetadata": {"title": "Harbor of Lanterns", "authors": ["Example Writer"]},
-      "fetchedMetadata": {"title": "Harbor of Lanterns", "authors": ["Example Writer"], "isbn13": "9780000000019"}
+      "fetchedMetadata": {"title": "Harbor of Lanterns", "authors": ["Example Writer"], "isbn13": "9780000000019", "hardcoverBookId": "101"}
     },
     {"id": 24, "status": "FINALIZED", "originalMetadata": {"title": "Finished Book"}}
   ],

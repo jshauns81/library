@@ -8,15 +8,17 @@ import (
 )
 
 type BookdropFile struct {
+	FileName  string
 	CreatedAt time.Time
 	Metadata  []CatalogBook
 }
 
 type bookdropMetadata struct {
-	Title   string   `json:"title"`
-	Authors []string `json:"authors"`
-	ISBN10  string   `json:"isbn10"`
-	ISBN13  string   `json:"isbn13"`
+	Title           string   `json:"title"`
+	Authors         []string `json:"authors"`
+	ISBN10          string   `json:"isbn10"`
+	ISBN13          string   `json:"isbn13"`
+	HardcoverBookID string   `json:"hardcoverBookId"`
 }
 
 func (g *Grimmory) PendingBookdrop(ctx context.Context) ([]BookdropFile, error) {
@@ -33,6 +35,7 @@ func (g *Grimmory) PendingBookdrop(ctx context.Context) ([]BookdropFile, error) 
 		var page struct {
 			Content []struct {
 				Status    string           `json:"status"`
+				FileName  string           `json:"fileName"`
 				CreatedAt time.Time        `json:"createdAt"`
 				Original  bookdropMetadata `json:"originalMetadata"`
 				Fetched   bookdropMetadata `json:"fetchedMetadata"`
@@ -51,10 +54,10 @@ func (g *Grimmory) PendingBookdrop(ctx context.Context) ([]BookdropFile, error) 
 			if entry.Status != "PENDING_REVIEW" {
 				continue
 			}
-			file := BookdropFile{CreatedAt: entry.CreatedAt}
+			file := BookdropFile{FileName: entry.FileName, CreatedAt: entry.CreatedAt}
 			for _, metadata := range []bookdropMetadata{entry.Original, entry.Fetched} {
 				file.Metadata = append(file.Metadata, CatalogBook{Title: metadata.Title, Authors: metadata.Authors,
-					ISBNs: []string{metadata.ISBN10, metadata.ISBN13}})
+					ISBNs: []string{metadata.ISBN10, metadata.ISBN13}, HardcoverID: positiveID(metadata.HardcoverBookID)})
 			}
 			files = append(files, file)
 		}

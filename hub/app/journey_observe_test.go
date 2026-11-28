@@ -42,7 +42,7 @@ func TestJourneyObserversAndBookdropAttention(t *testing.T) {
 	}
 	bookdropAt := syncedAt.Add(time.Minute)
 	clock.now = bookdropAt.Add(time.Hour + time.Second)
-	pendingBook := adapters.BookdropFile{CreatedAt: bookdropAt,
+	pendingBook := adapters.BookdropFile{FileName: "harbor.m4b", CreatedAt: bookdropAt,
 		Metadata: []adapters.CatalogBook{{Title: "A Different Title", ISBNs: book.ISBNs}}}
 	h.series.observations.bookdrop = func(context.Context) ([]adapters.BookdropFile, error) {
 		return []adapters.BookdropFile{pendingBook}, nil
@@ -50,6 +50,10 @@ func TestJourneyObserversAndBookdropAttention(t *testing.T) {
 	if err := h.series.refreshBookdrop(t.Context(), clock); err != nil {
 		t.Fatal(err)
 	}
+	if j, steps := testJourney(t, db, source, book.ID, "ebook"); j.Stage != stageSyncing || len(steps) != 3 {
+		t.Fatalf("Bookdrop audiobook advanced the ebook Journey: %+v, steps %+v", j, steps)
+	}
+	pendingBook.FileName = "harbor.EPUB"
 	ebook.Failed = true
 	saveWantedBooks(t, db, clock.now, source, ebook, audio)
 	if err := h.series.refreshSyncthing(t.Context(), clock); err != nil {
@@ -152,7 +156,7 @@ func TestJourneyObservationOptionalAndAmbiguous(t *testing.T) {
 	book := adapters.CatalogBook{Title: "Harbor of Lanterns", Authors: []string{"Example Writer"}}
 	unique := journey{ID: "one", Format: "ebook", Book: book}
 	other := journey{ID: "two", Format: "ebook", Book: book}
-	file := adapters.BookdropFile{CreatedAt: now, Metadata: []adapters.CatalogBook{book}}
+	file := adapters.BookdropFile{FileName: "harbor.epub", CreatedAt: now, Metadata: []adapters.CatalogBook{book}}
 	if got := matchBookdrop([]journey{unique}, []adapters.BookdropFile{file}); len(got) != 1 || !got["one"].Equal(now) {
 		t.Errorf("title and author match = %v", got)
 	}
@@ -162,5 +166,88 @@ func TestJourneyObservationOptionalAndAmbiguous(t *testing.T) {
 	transfers := []adapters.FolderTransfer{{Folder: "demo", Paths: []string{"Example Writer/Harbor of Lanterns/harbor.epub"}}}
 	if got, folders := matchTransfers([]journey{unique, other}, transfers, now); len(got) != 0 || !slices.Equal(folders, []string{"demo"}) {
 		t.Errorf("ambiguous transfer = %v, %v", got, folders)
+	}
+}
+
+func TestBookdropAuthorAndHardcoverMatching(t *testing.T) {
+	book := adapters.CatalogBook{Title: "Harbor of Lanterns", Authors: []string{"Example Writer"}, HardcoverID: 101}
+	target := journey{ID: "harbor", Format: "ebook", Book: book}
+	surnameOnly := journey{ID: "surname", Format: "ebook", Book: adapters.CatalogBook{
+		Title: book.Title, Authors: []string{"Writer"},
+	}}
+	for _, test := range []struct {
+		name, author string
+		hardcoverID  int
+		journeys     []journey
+		want         string
+	}{
+		{name: "different given name", author: "Another Writer", journeys: []journey{target}},
+		{name: "full name preferred", author: "Writer, Example", journeys: []journey{target, surnameOnly}, want: target.ID},
+		{name: "surname-only metadata", author: "Writer", journeys: []journey{target}, want: target.ID},
+		{name: "conflicting Hardcover ID", author: book.Authors[0], hardcoverID: 102, journeys: []journey{target}},
+		{name: "exact Hardcover ID", hardcoverID: 101, journeys: []journey{target}, want: target.ID},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			file := adapters.BookdropFile{FileName: "harbor.epub", CreatedAt: journeyTestTime,
+				Metadata: []adapters.CatalogBook{{Title: book.Title, Authors: []string{test.author}, HardcoverID: test.hardcoverID}}}
+			got := matchBookdrop(test.journeys, []adapters.BookdropFile{file})
+			if test.want == "" {
+				if len(got) != 0 {
+					t.Fatalf("unexpected Bookdrop Match: %v", got)
+				}
+			} else if len(got) != 1 || !got[test.want].Equal(journeyTestTime) {
+				t.Fatalf("Bookdrop Matches = %v, want %s", got, test.want)
+			}
+		})
+	}
+}
+
+func TestSyncthingPDFCompanionAndHiddenWanted(t *testing.T) {
+	h, db := setupSeries(t)
+	const source = "synthetic-source"
+	h.series.journeySource = source
+	clock := &fakeClock{now: journeyTestTime}
+	book := adapters.CatalogBook{ID: "harbor", Title: "Harbor of Lanterns", Authors: []string{"Example Writer"}}
+	ebook := adapters.WantedBook{Book: book, Format: "ebook", State: "wanted"}
+	audio := adapters.WantedBook{Book: book, Format: "audiobook", State: "wanted"}
+	saveWantedBooks(t, db, clock.now, source, ebook, audio)
+
+	const dir = "Example Writer/Harbor of Lanterns/"
+	paths := []string{dir + "Booklet.pdf", dir + "Disc 1/track.opus"}
+	h.series.observations.syncthing = func(context.Context) ([]adapters.FolderTransfer, error) {
+		return []adapters.FolderTransfer{{Folder: "demo", Paths: paths}}, nil
+	}
+	clock.now = clock.now.Add(time.Minute)
+	if err := h.series.refreshSyncthing(t.Context(), clock); err != nil {
+		t.Fatal(err)
+	}
+	if j, steps := testJourney(t, db, source, book.ID, "ebook"); j.Stage != stageWanted || j.Hidden || len(steps) != 1 {
+		t.Fatalf("companion PDF advanced the ebook Journey: %+v, steps %+v", j, steps)
+	}
+	if j, _ := testJourney(t, db, source, book.ID, "audiobook"); j.Stage != stageSyncing {
+		t.Fatalf("audiobook transfer did not advance its Journey: %+v", j)
+	}
+
+	clock.now = clock.now.Add(time.Minute)
+	saveWantedBooks(t, db, clock.now, source, audio)
+	paths = []string{dir + "harbor.epub"}
+	if err := h.series.refreshSyncthing(t.Context(), clock); err != nil {
+		t.Fatal(err)
+	}
+	if j, steps := testJourney(t, db, source, book.ID, "ebook"); j.Stage != stageWanted || !j.Hidden || len(steps) != 1 {
+		t.Fatalf("Syncthing revived a Hidden Wanted Journey: %+v, steps %+v", j, steps)
+	}
+}
+
+func TestSyncthingPDFInSeparateFolderIsAnEbook(t *testing.T) {
+	book := adapters.CatalogBook{Title: "Harbor of Lanterns", Authors: []string{"Example Writer"}}
+	journeys := []journey{{ID: "ebook", Format: "ebook", Book: book}, {ID: "audio", Format: "audiobook", Book: book}}
+	transfers := []adapters.FolderTransfer{
+		{Folder: "audio", Paths: []string{"Example Writer/Harbor of Lanterns/track.m4b"}},
+		{Folder: "ebooks", Paths: []string{"Example Writer/Harbor of Lanterns/harbor.pdf"}},
+	}
+	got, folders := matchTransfers(journeys, transfers, journeyTestTime)
+	if len(got) != 2 || !got["ebook"].Equal(journeyTestTime) || !got["audio"].Equal(journeyTestTime) || len(folders) != 0 {
+		t.Fatalf("transfers = %v, unmatched folders = %v", got, folders)
 	}
 }

@@ -332,6 +332,7 @@ dialog form, .confirmation form { margin-top: 14px; }
 .button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 
 
+#on-the-way > .detail { margin-bottom: 8px; }
 .journey-grid {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr)); gap: 10px;
 }
