@@ -50,7 +50,7 @@ and places recents in a disclosure when that shelf has Books.
 | `GRIMMORY_URL`, `GRIMMORY_USERNAME`, `GRIMMORY_PASSWORD` | Empty | Direct Grimmory URL and a local service account with access to the household libraries |
 | `GRIMMORY_BOOKDROP` | `false` | Enable pending-file polling when the Grimmory service account has **Access Bookdrop** (`canAccessBookdrop`) |
 | `SYNCTHING_URL`, `SYNCTHING_API_KEY`, `SYNCTHING_FOLDERS` | Empty | Optional receiving Syncthing base URL, REST API key and comma-separated folder IDs. Set all three to enable polling |
-| `LAZYLIBRARIAN_URL`, `LAZYLIBRARIAN_API_KEY` | Empty | Direct LazyLibrarian URL and API key. A read-only key supports status and matching. A full API key enables requests |
+| `LAZYLIBRARIAN_URL`, `LAZYLIBRARIAN_API_KEY` | Empty | Direct LazyLibrarian URL and API key. A read-only key supports status and matching. A full API key enables Want this |
 | `BOOKBRIDGE_URL` | Empty | Direct BookBridge dashboard URL |
 | `HARDCOVER_TOKEN` | Empty | Hardcover access token for series search and refresh |
 | `BOOKBRIDGE_PROGRESS_READERS` | Empty | Comma-separated single sign-on usernames to read BookBridge positions for |
@@ -195,6 +195,21 @@ sanitised code and HTTP status when available. Admins see recovery hints in
 Needs attention for failed Services and Bookdrop, Syncthing, Hardcover and
 BookBridge progress checks.
 
+## Code map
+
+- `cmd/library-hub` reads process configuration and starts the HTTP server.
+- `app` wires the Services and workers together. It contains HTTP routes, Reader
+  identity, the POST guard, and the view models and embedded assets.
+- `adapters` translates Service APIs into the hub's shared catalogue, progress
+  and observation data.
+- `match` classifies file extensions and resolves Book identity for Followed
+  series, Journeys, Bookdrop and Syncthing.
+- `poll` schedules refreshes, probes Service health, tracks snapshot freshness
+  and runs the Bookdrop and Syncthing observers.
+- `store` owns SQLite and its transactions for snapshots, Followed series,
+  Matches, Read records and Journeys. The legacy `book_journeys.kind` column
+  stores Format and the persisted `inbox` stage labels Bookdrop for ebooks.
+
 ## Local checks and release
 
 From the repository root, try the image with synthetic identity headers. This
@@ -203,10 +218,10 @@ from any peer in that mode and warns at startup and in the Admin’s Needs
 attention. Set the address or CIDR of the sign-in proxy for deployed instances.
 
 ```sh
-docker build --build-arg VERSION=0.9.0 -t library-hub:0.9.0 hub/
+docker build --build-arg VERSION=0.10.0 -t library-hub:0.10.0 hub/
 docker run -d --rm --name library-hub-smoke --read-only --cap-drop=ALL \
   --security-opt=no-new-privileges:true --tmpfs /tmp:rw,noexec,nosuid,nodev \
-  -v /data -p 127.0.0.1:8080:8080 library-hub:0.9.0
+  -v /data -p 127.0.0.1:8080:8080 library-hub:0.10.0
 curl -fsS -H 'X-authentik-username: test-reader' http://localhost:8080/
 curl -fsS -H 'X-authentik-groups: readers|authentik Admins' http://localhost:8080/api/services
 docker exec library-hub-smoke /library-hub healthcheck

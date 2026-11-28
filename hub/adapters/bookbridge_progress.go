@@ -2,7 +2,6 @@ package adapters
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -67,22 +66,16 @@ func (b *BookBridgeProgress) Positions(ctx context.Context, reader string, ids m
 	headers := http.Header{"Accept": {"application/json"}}
 	// BookBridge can run with web login disabled, at which point the feed
 	// returns shared data. Require authentication before using it for a reader.
-	if _, err := b.progressFeed(ctx, path, headers); !statusIs(err, http.StatusUnauthorized) {
+	anonymous, cancel := context.WithTimeout(ctx, b.timeout)
+	_, err := b.requestWithHeaders(anonymous, http.MethodGet, path, "", nil, headers)
+	cancel()
+	if !statusIs(err, http.StatusUnauthorized) {
 		if err != nil {
 			return nil, err
 		}
 		return nil, Failure{Code: "bridge_web_auth_required"}
 	}
 	headers.Set(b.authHeader, reader)
-	body, err := b.progressFeed(ctx, path, headers)
-	if err != nil {
-		var failure Failure
-		if errors.As(err, &failure) && (failure.Status == http.StatusUnauthorized || failure.Status == http.StatusForbidden ||
-			failure.Status >= 300 && failure.Status < 400) {
-			return nil, Failure{Code: "bridge_remote_auth_refused", Status: failure.Status}
-		}
-		return nil, err
-	}
 	var status struct {
 		Mappings []struct {
 			ID     string `json:"abs_id"`
@@ -91,7 +84,18 @@ func (b *BookBridgeProgress) Positions(ctx context.Context, reader string, ids m
 			} `json:"states"`
 		} `json:"mappings"`
 	}
-	if err := json.Unmarshal(body, &status); err != nil || status.Mappings == nil {
+	authenticated, cancel := context.WithTimeout(ctx, b.timeout)
+	defer cancel()
+	err = b.jsonWithHeaders(authenticated, http.MethodGet, path, "", nil, headers, &status)
+	if err != nil {
+		var failure Failure
+		if errors.As(err, &failure) && (failure.Status == http.StatusUnauthorized || failure.Status == http.StatusForbidden ||
+			failure.Status >= 300 && failure.Status < 400) {
+			return nil, Failure{Code: "bridge_remote_auth_refused", Status: failure.Status}
+		}
+		return nil, err
+	}
+	if status.Mappings == nil {
 		return nil, invalidResponse()
 	}
 	for _, book := range status.Mappings {
@@ -107,10 +111,4 @@ func (b *BookBridgeProgress) Positions(ctx context.Context, reader string, ids m
 		}
 	}
 	return positions, nil
-}
-
-func (b *BookBridgeProgress) progressFeed(ctx context.Context, path string, headers http.Header) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, b.timeout)
-	defer cancel()
-	return b.requestWithHeaders(ctx, http.MethodGet, path, "", nil, headers)
 }

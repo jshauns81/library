@@ -10,6 +10,9 @@ import (
 	"time"
 
 	"github.com/jshauns81/library/hub/adapters"
+	"github.com/jshauns81/library/hub/match"
+	"github.com/jshauns81/library/hub/poll"
+	"github.com/jshauns81/library/hub/store"
 )
 
 func TestJourneyObserversAndBookdropAttention(t *testing.T) {
@@ -18,7 +21,7 @@ func TestJourneyObserversAndBookdropAttention(t *testing.T) {
 		ID: grimmoryID, Name: "Grimmory", URL: "https://read.example.org/",
 	}}})
 	clock := &fakeClock{now: journeyTestTime}
-	h.poller.clock = clock
+	h.poller = poll.New(clock)
 	const source = "synthetic-source"
 	h.series.journeySource = source
 	book := adapters.CatalogBook{ID: "harbor", Title: "Harbor of Lanterns", Authors: []string{"Example Writer"}, ISBNs: []string{"9780000000019"}}
@@ -31,7 +34,7 @@ func TestJourneyObserversAndBookdropAttention(t *testing.T) {
 
 	clock.now = clock.now.Add(time.Minute)
 	syncedAt := clock.now
-	h.series.observations.syncthing = func(context.Context) ([]adapters.FolderTransfer, error) {
+	h.series.observations.Syncthing = func(context.Context) ([]adapters.FolderTransfer, error) {
 		return []adapters.FolderTransfer{
 			{Folder: "ebook-demo", Paths: []string{"Example Writer/Harbor of Lanterns/harbor.epub"}},
 			{Folder: "audio-demo", Paths: []string{"Writer, Example/Harbor of Lanterns/Disc 1/track.mp3", "ambiguous-track.mp3"}},
@@ -44,13 +47,13 @@ func TestJourneyObserversAndBookdropAttention(t *testing.T) {
 	clock.now = bookdropAt.Add(time.Hour + time.Second)
 	pendingBook := adapters.BookdropFile{FileName: "harbor.m4b", CreatedAt: bookdropAt,
 		Metadata: []adapters.CatalogBook{{Title: "A Different Title", ISBNs: book.ISBNs}}}
-	h.series.observations.bookdrop = func(context.Context) ([]adapters.BookdropFile, error) {
+	h.series.observations.Bookdrop = func(context.Context) ([]adapters.BookdropFile, error) {
 		return []adapters.BookdropFile{pendingBook}, nil
 	}
 	if err := h.series.refreshBookdrop(t.Context(), clock); err != nil {
 		t.Fatal(err)
 	}
-	if j, steps := testJourney(t, db, source, book.ID, "ebook"); j.Stage != stageSyncing || len(steps) != 3 {
+	if j, steps := testJourney(t, db, source, book.ID, "ebook"); j.Stage != store.StageSyncing || len(steps) != 3 {
 		t.Fatalf("Bookdrop audiobook advanced the ebook Journey: %+v, steps %+v", j, steps)
 	}
 	pendingBook.FileName = "harbor.EPUB"
@@ -63,12 +66,12 @@ func TestJourneyObserversAndBookdropAttention(t *testing.T) {
 		t.Fatal(err)
 	}
 	j, steps := testJourney(t, db, source, book.ID, "ebook")
-	if j.Stage != stageInbox || j.Failed || j.Hidden || !j.Since.Equal(bookdropAt) ||
-		!slices.Equal(steps, []journeyStep{{stageWanted, journeyTestTime}, {stageDownloading, journeyTestTime.Add(time.Minute)},
-			{stageSyncing, syncedAt}, {stageInbox, bookdropAt}}) {
+	if j.Stage != store.StageBookdrop || j.Failed || j.Hidden || !j.Since.Equal(bookdropAt) ||
+		!slices.Equal(steps, []store.JourneyStep{{Stage: store.StageWanted, At: journeyTestTime}, {Stage: store.StageDownloading, At: journeyTestTime.Add(time.Minute)},
+			{Stage: store.StageSyncing, At: syncedAt}, {Stage: store.StageBookdrop, At: bookdropAt}}) {
 		t.Fatalf("ebook Journey = %+v, steps %+v", j, steps)
 	}
-	if j, steps := testJourney(t, db, source, book.ID, "audiobook"); j.Stage != stageSyncing || len(steps) != 3 {
+	if j, steps := testJourney(t, db, source, book.ID, "audiobook"); j.Stage != store.StageSyncing || len(steps) != 3 {
 		t.Fatalf("audio Journey = %+v, steps %+v", j, steps)
 	}
 	get := func(path string, admin bool) string {
@@ -102,7 +105,7 @@ func TestJourneyObserversAndBookdropAttention(t *testing.T) {
 		t.Fatal("Bookdrop threshold ignored")
 	}
 	h.journeyLimits.bookdrop = 0
-	h.series.observations.bookdrop = func(context.Context) ([]adapters.BookdropFile, error) {
+	h.series.observations.Bookdrop = func(context.Context) ([]adapters.BookdropFile, error) {
 		return nil, adapters.Failure{Code: "http_error", Status: http.StatusForbidden}
 	}
 	for attempt := 1; attempt <= 3; attempt++ {
@@ -115,14 +118,14 @@ func TestJourneyObserversAndBookdropAttention(t *testing.T) {
 	}
 
 	saveWantedBooks(t, db, clock.now, source, audio)
-	h.series.observations.bookdrop = func(context.Context) ([]adapters.BookdropFile, error) { return nil, nil }
+	h.series.observations.Bookdrop = func(context.Context) ([]adapters.BookdropFile, error) { return nil, nil }
 	if err := h.series.refreshBookdrop(t.Context(), clock); err != nil {
 		t.Fatal(err)
 	}
-	if j, _ := testJourney(t, db, source, book.ID, "ebook"); !j.Hidden || j.Stage != stageInbox {
+	if j, _ := testJourney(t, db, source, book.ID, "ebook"); !j.Hidden || j.Stage != store.StageBookdrop {
 		t.Fatalf("ebook should leave On the way with its last observation preserved: %+v", j)
 	}
-	index := newMatchIndex()
+	index := match.NewIndex[int]()
 	targets, err := h.series.journeyTargets(t.Context(), index)
 	if err != nil {
 		t.Fatal(err)
@@ -135,7 +138,7 @@ func TestJourneyObserversAndBookdropAttention(t *testing.T) {
 	if err := h.series.refreshMatches(t.Context(), library, index, targets, clock.Now); err != nil {
 		t.Fatal(err)
 	}
-	if j, steps := testJourney(t, db, source, "harbor", "ebook"); j.Stage != stageLibrary || j.Hidden || len(steps) != 5 {
+	if j, steps := testJourney(t, db, source, "harbor", "ebook"); j.Stage != store.StageLibrary || j.Hidden || len(steps) != 5 {
 		t.Fatalf("arrival should end the ebook Journey: %+v, steps %+v", j, steps)
 	}
 }
@@ -144,63 +147,14 @@ func TestJourneyObservationOptionalAndAmbiguous(t *testing.T) {
 	_, db := setupSeries(t)
 	u := Upstreams{LazyLibrarianURL: "https://downloads.example.org", GrimmoryURL: "https://read.example.org", GrimmoryUsername: "fixture-reader",
 		SyncthingURL: "https://sync.example.org", SyncthingFolders: "ebooks"}
-	h, err := newSeriesHub(t.Context(), db, u.connect(), wallClock{})
-	if err != nil || h.observations.bookdrop != nil || h.observations.syncthing != nil {
+	h, err := newSeriesHub(t.Context(), db, u.connect(), poll.WallClock{})
+	if err != nil || h.observations.Bookdrop != nil || h.observations.Syncthing != nil {
 		t.Fatalf("disabled observers enabled or returned an error: %v", err)
 	}
 	u.GrimmoryBookdrop, u.SyncthingAPIKey = true, "fixture-key"
-	h, err = newSeriesHub(t.Context(), db, u.connect(), wallClock{})
-	if err != nil || h.observations.bookdrop == nil || h.observations.syncthing == nil {
+	h, err = newSeriesHub(t.Context(), db, u.connect(), poll.WallClock{})
+	if err != nil || h.observations.Bookdrop == nil || h.observations.Syncthing == nil {
 		t.Fatalf("configured observers unavailable: %v", err)
-	}
-
-	now := journeyTestTime
-	book := adapters.CatalogBook{Title: "Harbor of Lanterns", Authors: []string{"Example Writer"}}
-	unique := journey{ID: "one", Format: "ebook", Book: book}
-	other := journey{ID: "two", Format: "ebook", Book: book}
-	file := adapters.BookdropFile{FileName: "harbor.epub", CreatedAt: now, Metadata: []adapters.CatalogBook{book}}
-	if got := matchBookdrop([]journey{unique}, []adapters.BookdropFile{file}); len(got) != 1 || !got["one"].Equal(now) {
-		t.Errorf("title and author match = %v", got)
-	}
-	if got := matchBookdrop([]journey{unique, other}, []adapters.BookdropFile{file}); len(got) != 0 {
-		t.Errorf("ambiguous match advanced a journey: %v", got)
-	}
-	transfers := []adapters.FolderTransfer{{Folder: "demo", Paths: []string{"Example Writer/Harbor of Lanterns/harbor.epub"}}}
-	if got, folders := matchTransfers([]journey{unique, other}, transfers, now); len(got) != 0 || !slices.Equal(folders, []string{"demo"}) {
-		t.Errorf("ambiguous transfer = %v, %v", got, folders)
-	}
-}
-
-func TestBookdropAuthorAndHardcoverMatching(t *testing.T) {
-	book := adapters.CatalogBook{Title: "Harbor of Lanterns", Authors: []string{"Example Writer"}, HardcoverID: 101}
-	target := journey{ID: "harbor", Format: "ebook", Book: book}
-	surnameOnly := journey{ID: "surname", Format: "ebook", Book: adapters.CatalogBook{
-		Title: book.Title, Authors: []string{"Writer"},
-	}}
-	for _, test := range []struct {
-		name, author string
-		hardcoverID  int
-		journeys     []journey
-		want         string
-	}{
-		{name: "different given name", author: "Another Writer", journeys: []journey{target}},
-		{name: "full name preferred", author: "Writer, Example", journeys: []journey{target, surnameOnly}, want: target.ID},
-		{name: "surname-only metadata", author: "Writer", journeys: []journey{target}, want: target.ID},
-		{name: "conflicting Hardcover ID", author: book.Authors[0], hardcoverID: 102, journeys: []journey{target}},
-		{name: "exact Hardcover ID", hardcoverID: 101, journeys: []journey{target}, want: target.ID},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			file := adapters.BookdropFile{FileName: "harbor.epub", CreatedAt: journeyTestTime,
-				Metadata: []adapters.CatalogBook{{Title: book.Title, Authors: []string{test.author}, HardcoverID: test.hardcoverID}}}
-			got := matchBookdrop(test.journeys, []adapters.BookdropFile{file})
-			if test.want == "" {
-				if len(got) != 0 {
-					t.Fatalf("unexpected Bookdrop Match: %v", got)
-				}
-			} else if len(got) != 1 || !got[test.want].Equal(journeyTestTime) {
-				t.Fatalf("Bookdrop Matches = %v, want %s", got, test.want)
-			}
-		})
 	}
 }
 
@@ -216,17 +170,17 @@ func TestSyncthingPDFCompanionAndHiddenWanted(t *testing.T) {
 
 	const dir = "Example Writer/Harbor of Lanterns/"
 	paths := []string{dir + "Booklet.pdf", dir + "Disc 1/track.opus"}
-	h.series.observations.syncthing = func(context.Context) ([]adapters.FolderTransfer, error) {
+	h.series.observations.Syncthing = func(context.Context) ([]adapters.FolderTransfer, error) {
 		return []adapters.FolderTransfer{{Folder: "demo", Paths: paths}}, nil
 	}
 	clock.now = clock.now.Add(time.Minute)
 	if err := h.series.refreshSyncthing(t.Context(), clock); err != nil {
 		t.Fatal(err)
 	}
-	if j, steps := testJourney(t, db, source, book.ID, "ebook"); j.Stage != stageWanted || j.Hidden || len(steps) != 1 {
+	if j, steps := testJourney(t, db, source, book.ID, "ebook"); j.Stage != store.StageWanted || j.Hidden || len(steps) != 1 {
 		t.Fatalf("companion PDF advanced the ebook Journey: %+v, steps %+v", j, steps)
 	}
-	if j, _ := testJourney(t, db, source, book.ID, "audiobook"); j.Stage != stageSyncing {
+	if j, _ := testJourney(t, db, source, book.ID, "audiobook"); j.Stage != store.StageSyncing {
 		t.Fatalf("audiobook transfer did not advance its Journey: %+v", j)
 	}
 
@@ -236,26 +190,13 @@ func TestSyncthingPDFCompanionAndHiddenWanted(t *testing.T) {
 	if err := h.series.refreshSyncthing(t.Context(), clock); err != nil {
 		t.Fatal(err)
 	}
-	if j, steps := testJourney(t, db, source, book.ID, "ebook"); j.Stage != stageWanted || !j.Hidden || len(steps) != 1 {
+	if j, steps := testJourney(t, db, source, book.ID, "ebook"); j.Stage != store.StageWanted || !j.Hidden || len(steps) != 1 {
 		t.Fatalf("Syncthing revived a Hidden Wanted Journey: %+v, steps %+v", j, steps)
 	}
 }
 
-func TestSyncthingPDFInSeparateFolderIsAnEbook(t *testing.T) {
-	book := adapters.CatalogBook{Title: "Harbor of Lanterns", Authors: []string{"Example Writer"}}
-	journeys := []journey{{ID: "ebook", Format: "ebook", Book: book}, {ID: "audio", Format: "audiobook", Book: book}}
-	transfers := []adapters.FolderTransfer{
-		{Folder: "audio", Paths: []string{"Example Writer/Harbor of Lanterns/track.m4b"}},
-		{Folder: "ebooks", Paths: []string{"Example Writer/Harbor of Lanterns/harbor.pdf"}},
-	}
-	got, folders := matchTransfers(journeys, transfers, journeyTestTime)
-	if len(got) != 2 || !got["ebook"].Equal(journeyTestTime) || !got["audio"].Equal(journeyTestTime) || len(folders) != 0 {
-		t.Fatalf("transfers = %v, unmatched folders = %v", got, folders)
-	}
-}
-
 func TestDroppedJourneyNeedsActiveObservation(t *testing.T) {
-	for _, stage := range []string{stageSyncing, stageInbox} {
+	for _, stage := range []string{store.StageSyncing, store.StageBookdrop} {
 		for _, observer := range []string{"disabled", "failing", "active", "empty"} {
 			t.Run(stage+"/"+observer, func(t *testing.T) {
 				h, db := setupSeries(t)
@@ -263,10 +204,10 @@ func TestDroppedJourneyNeedsActiveObservation(t *testing.T) {
 				clock := &fakeClock{now: journeyTestTime}
 				book := adapters.CatalogBook{ID: "fixture", Title: "Harbor of Lanterns", Authors: []string{"Example Writer"}}
 				wanted := adapters.WantedBook{Book: book, State: "transit", Format: "ebook"}
-				job := adapterJob{id: lazyLibrarianID, sourceKey: h.series.journeySource, observed: h.series.observations.active}
+				source := h.series.journeySource
 				save := func(want ...adapters.WantedBook) {
 					t.Helper()
-					if err := db.save(t.Context(), job, snapshot{updatedAt: clock.now, data: adapters.Data{WantedBooks: want}}); err != nil {
+					if err := db.SaveAcquisition(t.Context(), source, adapters.Data{WantedBooks: want}, clock.now, h.series.observations.Active); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -274,20 +215,20 @@ func TestDroppedJourneyNeedsActiveObservation(t *testing.T) {
 				clock.now = clock.now.Add(time.Minute)
 				var failure error
 				var empty bool
-				h.series.observations.bookdrop = func(context.Context) ([]adapters.BookdropFile, error) {
+				h.series.observations.Bookdrop = func(context.Context) ([]adapters.BookdropFile, error) {
 					if failure != nil || empty {
 						return nil, failure
 					}
 					return []adapters.BookdropFile{{FileName: "harbor.epub", Metadata: []adapters.CatalogBook{book}}}, nil
 				}
-				h.series.observations.syncthing = func(context.Context) ([]adapters.FolderTransfer, error) {
+				h.series.observations.Syncthing = func(context.Context) ([]adapters.FolderTransfer, error) {
 					if failure != nil || empty {
 						return nil, failure
 					}
 					return []adapters.FolderTransfer{{Paths: []string{"Example Writer/Harbor of Lanterns/harbor.epub"}}}, nil
 				}
 				refresh := h.series.refreshSyncthing
-				if stage == stageInbox {
+				if stage == store.StageBookdrop {
 					refresh = h.series.refreshBookdrop
 				}
 				if err := refresh(t.Context(), clock); err != nil {
@@ -295,7 +236,7 @@ func TestDroppedJourneyNeedsActiveObservation(t *testing.T) {
 				}
 				check := func(hidden bool) {
 					t.Helper()
-					j, steps := testJourney(t, db, job.sourceKey, book.ID, wanted.Format)
+					j, steps := testJourney(t, db, source, book.ID, wanted.Format)
 					if j.Stage != stage || j.Hidden != hidden || len(steps) != 2 {
 						t.Fatalf("after LazyLibrarian dropped the Format: Journey = %+v, steps = %+v", j, steps)
 					}
@@ -304,7 +245,7 @@ func TestDroppedJourneyNeedsActiveObservation(t *testing.T) {
 				switch observer {
 				case "disabled":
 					// A restart with the observer disabled has no active observations.
-					h.series.observations = journeyObservations{}
+					h.series.observations = poll.JourneyObservers{}
 				case "failing":
 					fail := func() {
 						t.Helper()

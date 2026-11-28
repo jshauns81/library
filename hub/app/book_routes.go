@@ -5,9 +5,11 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/jshauns81/library/hub/store"
 )
 
-func (h *Server) serveAcquisitionBook(w http.ResponseWriter, r *http.Request, who visitor) {
+func (h *Server) serveAcquisitionBook(w http.ResponseWriter, r *http.Request, who reader) {
 	if h.series == nil || !who.Admin || strings.TrimSpace(who.Username) == "" || r.Method != http.MethodGet {
 		h.renderPageError(w, who, http.StatusNotFound)
 		return
@@ -19,7 +21,7 @@ func (h *Server) serveAcquisitionBook(w http.ResponseWriter, r *http.Request, wh
 	}
 
 	ctx := r.Context()
-	journeys, err := readJourneys(ctx, h.series.db.db, h.series.journeySource, key)
+	journeys, err := h.series.db.Journeys(ctx, h.series.journeySource, key)
 	if err != nil {
 		http.Error(w, "could not load Book", http.StatusInternalServerError)
 		return
@@ -38,7 +40,7 @@ func (h *Server) serveAcquisitionBook(w http.ResponseWriter, r *http.Request, wh
 		http.Error(w, "could not load reading state", http.StatusInternalServerError)
 		return
 	}
-	links, err := h.series.db.journeyLinks(ctx, h.series.journeySource, key)
+	links, err := h.series.db.JourneyLinks(ctx, h.series.journeySource, key)
 	if err != nil {
 		http.Error(w, "could not load Matches", http.StatusInternalServerError)
 		return
@@ -51,7 +53,7 @@ func (h *Server) serveAcquisitionBook(w http.ResponseWriter, r *http.Request, wh
 	}
 
 	catalog := journeys[0].Book
-	id := journeyHardcoverID(journeys, matchedLazyIDs(reader.matches))
+	id := journeyHardcoverID(journeys, store.HardcoverByWantedItem(reader.matches))
 	links = append(links, reader.matches[id]...)
 	reader.matches[id] = links
 	book := seriesBookView{ID: id, Title: catalog.Title, Author: strings.Join(catalog.Authors, ", "),
@@ -66,8 +68,8 @@ func (h *Server) serveAcquisitionBook(w http.ResponseWriter, r *http.Request, wh
 		Book: &book, Admin: true, Journeys: timelines})
 }
 
-func journeyAvailability(matches []bookMatch, journeys []journey, format string) string {
-	value := availability(matches, format)
+func journeyAvailability(matches []store.BookMatch, journeys []store.Journey, format string) string {
+	value := store.Availability(matches, format)
 	if value == "owned" {
 		return value
 	}
@@ -77,9 +79,9 @@ func journeyAvailability(matches []bookMatch, journeys []journey, format string)
 			continue
 		}
 		switch j.Stage {
-		case stageDownloading, stageSyncing, stageInbox:
+		case store.StageDownloading, store.StageSyncing, store.StageBookdrop:
 			return "transit"
-		case stageWanted:
+		case store.StageWanted:
 			wanted = true
 		}
 	}
@@ -93,7 +95,7 @@ func readingBookPath(source, id string) string {
 	return "/books/reading/" + source + "/" + url.PathEscape(id)
 }
 
-func (h *Server) serveReadingBook(w http.ResponseWriter, r *http.Request, who visitor) {
+func (h *Server) serveReadingBook(w http.ResponseWriter, r *http.Request, who reader) {
 	if r.Method != http.MethodGet || strings.TrimSpace(who.Username) == "" {
 		h.renderPageError(w, who, http.StatusNotFound)
 		return

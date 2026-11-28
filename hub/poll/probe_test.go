@@ -1,4 +1,4 @@
-package app
+package poll
 
 import (
 	"net/http"
@@ -50,7 +50,7 @@ func TestProbeDoesNotFollowRedirect(t *testing.T) {
 	defer server.Close()
 
 	client := server.Client()
-	client.CheckRedirect = checkRedirect
+	client.CheckRedirect = CheckRedirect
 	result := probe(t.Context(), client, server.URL)
 	if !result.Up || result.Code == nil || *result.Code != http.StatusFound {
 		t.Errorf("unexpected redirect result: %+v", result)
@@ -65,7 +65,7 @@ func TestProbeTimeout(t *testing.T) {
 	client := server.Client()
 	client.Timeout = 50 * time.Millisecond
 
-	if result := probe(t.Context(), client, server.URL); result != (status{Error: "TimeoutError"}) {
+	if result := probe(t.Context(), client, server.URL); result != (Status{Error: "TimeoutError"}) {
 		t.Errorf("unexpected timeout result: %+v", result)
 	}
 }

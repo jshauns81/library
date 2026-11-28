@@ -1,4 +1,5 @@
-package app
+// Package store owns the Hub SQLite database and its transactions.
+package store
 
 import (
 	"context"
@@ -15,7 +16,9 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const databaseTimeout = 5 * time.Second
+const Timeout = 5 * time.Second
+
+var ErrNotFound = sql.ErrNoRows
 
 var migrations = []string{`
 	CREATE TABLE adapter_snapshots (
@@ -24,6 +27,7 @@ var migrations = []string{`
 		updated_at TEXT NOT NULL,
 		payload TEXT NOT NULL
 	);
+	-- kind stores the Format (ebook or audiobook). The column name is kept for existing databases.
 	CREATE TABLE book_journeys (
 		id TEXT PRIMARY KEY,
 		kind TEXT NOT NULL,
@@ -91,9 +95,11 @@ var migrations = []string{`
 	);
 `}
 
-type snapshotDB struct{ db *sql.DB }
+const LazyLibrarianID = "lazylibrarian"
 
-func openSnapshotDB(ctx context.Context, path string) (*snapshotDB, error) {
+type Store struct{ db *sql.DB }
+
+func Open(ctx context.Context, path string) (*Store, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -119,7 +125,7 @@ func openSnapshotDB(ctx context.Context, path string) (*snapshotDB, error) {
 		db.Close()
 		return nil, err
 	}
-	return &snapshotDB{db}, nil
+	return &Store{db}, nil
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {
@@ -147,17 +153,16 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	return tx.Commit()
 }
 
-func (s *snapshotDB) save(ctx context.Context, job adapterJob, value snapshot) error {
-	if job.id == lazyLibrarianID {
-		return s.saveAcquisition(ctx, job, value)
-	}
-	return saveSnapshot(ctx, s.db, job, value)
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) SaveSnapshot(ctx context.Context, id, source string, data adapters.Data, at time.Time) error {
+	return saveSnapshot(ctx, s.db, id, source, data, at)
 }
 
 func saveSnapshot(ctx context.Context, db interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, job adapterJob, value snapshot) error {
-	payload, err := json.Marshal(value.data)
+}, id, source string, data adapters.Data, at time.Time) error {
+	payload, err := json.Marshal(data)
 	if err != nil {
 		return err
 	}
@@ -165,28 +170,28 @@ func saveSnapshot(ctx context.Context, db interface {
 		INSERT INTO adapter_snapshots(adapter, source, updated_at, payload) VALUES (?, ?, ?, ?)
 		ON CONFLICT(adapter) DO UPDATE SET
 			source=excluded.source, updated_at=excluded.updated_at, payload=excluded.payload
-	`, job.id, job.sourceKey, value.updatedAt.Format(time.RFC3339Nano), string(payload))
+	`, id, source, at.Format(time.RFC3339Nano), string(payload))
 	return err
 }
 
-func (s *snapshotDB) load(ctx context.Context, job adapterJob) (snapshot, error) {
+func (s *Store) LoadSnapshot(ctx context.Context, id, source string) (adapters.Data, time.Time, error) {
 	var updatedAt, payload string
 	err := s.db.QueryRowContext(ctx, `
 		SELECT updated_at, payload FROM adapter_snapshots WHERE adapter = ? AND source = ?
-	`, job.id, job.sourceKey).Scan(&updatedAt, &payload)
+	`, id, source).Scan(&updatedAt, &payload)
 	if errors.Is(err, sql.ErrNoRows) {
-		return snapshot{}, nil
+		return adapters.Data{}, time.Time{}, nil
 	}
 	if err != nil {
-		return snapshot{}, err
+		return adapters.Data{}, time.Time{}, err
 	}
 	var data adapters.Data
 	if err := json.Unmarshal([]byte(payload), &data); err != nil {
-		return snapshot{}, err
+		return adapters.Data{}, time.Time{}, err
 	}
 	when, err := time.Parse(time.RFC3339Nano, updatedAt)
 	if err != nil {
-		return snapshot{}, err
+		return adapters.Data{}, time.Time{}, err
 	}
-	return snapshot{data: data, updatedAt: when, staleSince: when}, nil
+	return data, when, nil
 }

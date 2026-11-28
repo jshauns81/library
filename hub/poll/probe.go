@@ -1,4 +1,4 @@
-package app
+package poll
 
 import (
 	"context"
@@ -12,35 +12,39 @@ import (
 )
 
 const (
-	probeWorkers = 8
-	probeTimeout = 4 * time.Second
-	cacheTTL     = 20 * time.Second
+	probeWorkers  = 8
+	ProbeTimeout  = 4 * time.Second
+	ProbeInterval = 20 * time.Second
 )
 
-type status struct {
+type Status struct {
 	Up    bool   `json:"up"`
 	Code  *int   `json:"code"`
 	MS    *int64 `json:"ms"`
 	Error string `json:"error,omitempty"`
 }
 
-type statusCache struct {
+type ProbeTarget struct {
+	ID, Health string
+}
+
+type Probes struct {
 	mu        sync.RWMutex
-	data      map[string]status
+	data      map[string]Status
 	updatedAt time.Time
 }
 
-func (c *statusCache) get() (map[string]status, time.Time) {
+func (c *Probes) Get() (map[string]Status, time.Time) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.data, c.updatedAt
 }
 
-func (c *statusCache) refresh(ctx context.Context, client *http.Client, services []service, clock pollClock) {
-	results := make([]status, len(services))
+func (c *Probes) Refresh(ctx context.Context, client *http.Client, targets []ProbeTarget, clock Clock) {
+	results := make([]Status, len(targets))
 	slots := make(chan struct{}, probeWorkers)
 	var probes sync.WaitGroup
-	for i, tile := range services {
+	for i, tile := range targets {
 		if tile.Health == "" {
 			continue
 		}
@@ -52,26 +56,26 @@ func (c *statusCache) refresh(ctx context.Context, client *http.Client, services
 	}
 	probes.Wait()
 
-	data := make(map[string]status)
-	for i, tile := range services {
+	data := make(map[string]Status)
+	for i, tile := range targets {
 		if tile.Health != "" {
 			data[tile.ID] = results[i]
 		}
 	}
 	c.mu.Lock()
-	c.data, c.updatedAt = data, nowUTC(clock)
+	c.data, c.updatedAt = data, NowUTC(clock)
 	c.mu.Unlock()
 }
 
-func checkRedirect(*http.Request, []*http.Request) error {
+func CheckRedirect(*http.Request, []*http.Request) error {
 	return http.ErrUseLastResponse
 }
 
-func probe(ctx context.Context, client *http.Client, target string) status {
+func probe(ctx context.Context, client *http.Client, target string) Status {
 	started := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
-		return status{Error: "ValueError"}
+		return Status{Error: "ValueError"}
 	}
 	req.Header.Set("User-Agent", "library-hub")
 
@@ -81,15 +85,15 @@ func probe(ctx context.Context, client *http.Client, target string) status {
 		var networkError net.Error
 		switch {
 		case errors.As(err, &networkError) && networkError.Timeout():
-			return status{Error: "TimeoutError"}
+			return Status{Error: "TimeoutError"}
 		case errors.Is(err, io.EOF):
-			return status{Error: "RemoteDisconnected"}
+			return Status{Error: "RemoteDisconnected"}
 		default:
-			return status{Error: "URLError"}
+			return Status{Error: "URLError"}
 		}
 	}
 	defer resp.Body.Close()
 	code := resp.StatusCode
 	ms := int64(math.RoundToEven(float64(time.Since(started)) / float64(time.Millisecond)))
-	return status{Up: code < http.StatusInternalServerError, Code: &code, MS: &ms}
+	return Status{Up: code < http.StatusInternalServerError, Code: &code, MS: &ms}
 }

@@ -7,8 +7,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"unicode"
-	"unicode/utf8"
+
+	"github.com/jshauns81/library/hub/match"
 )
 
 type CatalogBook struct {
@@ -17,6 +17,11 @@ type CatalogBook struct {
 	HardcoverID      int
 	ISBNs, ASINs     []string
 	Ebook, Audiobook string
+}
+
+func (b CatalogBook) Identity() match.Identity {
+	return match.Identity{HardcoverID: b.HardcoverID, Title: b.Title, Authors: b.Authors,
+		ISBNs: b.ISBNs, ASINs: b.ASINs}
 }
 
 const catalogPageSize = 200
@@ -53,7 +58,7 @@ func (a *Audiobookshelf) Catalog(ctx context.Context, emit func(CatalogBook)) er
 					continue
 				}
 				meta := value.Media.Metadata
-				entry := CatalogBook{ID: value.ID, Title: meta.Title, Authors: absCatalogAuthors(meta.AuthorName),
+				entry := CatalogBook{ID: value.ID, Title: meta.Title, Authors: match.CatalogueAuthors(meta.AuthorName),
 					ISBNs: []string{meta.ISBN}, ASINs: []string{meta.ASIN}}
 				if value.Media.NumTracks > 0 {
 					entry.Audiobook = "owned"
@@ -71,47 +76,6 @@ func (a *Audiobookshelf) Catalog(ctx context.Context, emit func(CatalogBook)) er
 		}
 	}
 	return nil
-}
-
-func absCatalogAuthors(raw string) []string {
-	var authors []string
-	// Minified metadata flattens the authors into one string. Explicit
-	// separators take precedence over the comma used in an inverted name.
-	raw = strings.ReplaceAll(strings.ReplaceAll(raw, " & ", ";"), " and ", ";")
-	for group := range strings.SplitSeq(raw, ";") {
-		group = strings.TrimSpace(group)
-		if invertedCatalogAuthor(group) {
-			authors = append(authors, group)
-			continue
-		}
-		for author := range strings.SplitSeq(group, ",") {
-			if author = strings.TrimSpace(author); author != "" {
-				authors = append(authors, author)
-			}
-		}
-	}
-	return authors
-}
-
-func invertedCatalogAuthor(group string) bool {
-	first, rest, comma := strings.Cut(group, ",")
-	surname, given := strings.Fields(first), strings.Fields(rest)
-	if !comma || len(given) == 0 || strings.Contains(rest, ",") {
-		return false
-	}
-	if len(surname) == 2 {
-		switch strings.ToLower(strings.TrimSuffix(surname[1], ".")) {
-		case "jr", "sr", "ii", "iii", "iv":
-			return true
-		}
-	}
-	if len(surname) != 1 {
-		return false
-	}
-	// A full name after the comma is usually a second author. An initial
-	// followed by a given name is a common inverted-name form.
-	initial, size := utf8.DecodeRuneInString(given[0])
-	return len(given) == 1 || (unicode.IsLetter(initial) && given[0][size:] == ".")
 }
 
 func (g *Grimmory) Catalog(ctx context.Context, emit func(CatalogBook)) error {
@@ -140,10 +104,10 @@ func (g *Grimmory) Catalog(ctx context.Context, emit func(CatalogBook)) error {
 				title = value.Title
 			}
 			entry := CatalogBook{ID: strconv.Itoa(value.ID), Title: title, Authors: meta.Authors,
-				HardcoverID: positiveID(string(meta.HardcoverBookID)),
+				HardcoverID: match.HardcoverID(string(meta.HardcoverBookID)),
 				ISBNs:       []string{meta.ISBN10, meta.ISBN13}, ASINs: []string{meta.ASIN}}
 			if entry.HardcoverID == 0 {
-				entry.HardcoverID = positiveID(string(meta.HardcoverSnakeID))
+				entry.HardcoverID = match.HardcoverID(string(meta.HardcoverSnakeID))
 			}
 			if len(value.Files) == 0 && value.PrimaryFile == nil {
 				// Older page responses carry a single book without file details.
@@ -167,11 +131,19 @@ func (g *Grimmory) Catalog(ctx context.Context, emit func(CatalogBook)) error {
 }
 
 func (b *CatalogBook) addGrimmoryFile(kind string) {
+	// These two Grimmory file types describe a group of formats.
 	switch strings.ToUpper(kind) {
 	case "AUDIOBOOK":
 		b.Audiobook = "owned"
-	case "EPUB", "PDF", "MOBI", "AZW3", "CBX", "FB2", "CBR", "CBZ":
+	case "CBX":
 		b.Ebook = "owned"
+	default:
+		switch match.FileFormat("." + kind) {
+		case match.Ebook:
+			b.Ebook = "owned"
+		case match.Audiobook:
+			b.Audiobook = "owned"
+		}
 	}
 }
 
@@ -205,16 +177,8 @@ func (b lazyBook) catalog(author string) CatalogBook {
 		asins = []string{b.ASIN}
 	}
 	return CatalogBook{ID: b.ID, Title: b.Title, Authors: []string{author},
-		HardcoverID: positiveID(string(b.Hardcover)), ISBNs: isin, ASINs: asins,
+		HardcoverID: match.HardcoverID(string(b.Hardcover)), ISBNs: isin, ASINs: asins,
 		Ebook: lazyStage(b.Status), Audiobook: lazyStage(b.AudioState)}
-}
-
-func positiveID(raw string) int {
-	value, err := strconv.Atoi(strings.Trim(raw, "\" "))
-	if err != nil || value < 1 {
-		return 0
-	}
-	return value
 }
 
 func lazyStage(status string) string {

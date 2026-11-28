@@ -2,74 +2,17 @@ package app
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"database/sql"
-	"encoding/base64"
 	"errors"
-	"mime"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jshauns81/library/hub/adapters"
+	"github.com/jshauns81/library/hub/poll"
+	"github.com/jshauns81/library/hub/store"
 )
-
-func (h *Server) csrfToken(who visitor) string {
-	mac := hmac.New(sha256.New, h.csrfKey[:])
-	mac.Write([]byte(strings.TrimSpace(who.Username)))
-	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-}
-
-func sameOrigin(r *http.Request) bool {
-	origins := r.Header.Values("Origin")
-	if len(origins) == 0 || (len(origins) == 1 && origins[0] == "null") {
-		// The no-referrer policy can hide the Origin of a browser form POST.
-		// Fetch Metadata still identifies a navigation from this origin.
-		sites := r.Header.Values("Sec-Fetch-Site")
-		return len(sites) == 1 && sites[0] == "same-origin"
-	}
-	if len(origins) != 1 {
-		return false
-	}
-	origin, err := url.Parse(origins[0])
-	if err != nil || origin.User != nil || origin.Opaque != "" || origin.Path != "" ||
-		origin.RawQuery != "" || origin.Fragment != "" || origin.ForceQuery || origin.Hostname() == "" {
-		return false
-	}
-	scheme := "http"
-	forwardedProto, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Proto"), ",")
-	if r.TLS != nil || strings.EqualFold(strings.TrimSpace(forwardedProto), "https") {
-		scheme = "https"
-	}
-	return origin.Scheme == scheme && strings.EqualFold(origin.Host, r.Host)
-}
-
-func (h *Server) validPost(w http.ResponseWriter, r *http.Request, who visitor) bool {
-	if strings.TrimSpace(who.Username) == "" {
-		http.Error(w, "sign in to continue", http.StatusUnauthorized)
-		return false
-	}
-	contentType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if !sameOrigin(r) || contentType != "application/x-www-form-urlencoded" {
-		http.Error(w, "invalid form origin", http.StatusForbidden)
-		return false
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, 4096)
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
-		return false
-	}
-	values := r.PostForm["csrf"]
-	if len(values) != 1 || !hmac.Equal([]byte(values[0]), []byte(h.csrfToken(who))) {
-		http.Error(w, "invalid form token", http.StatusForbidden)
-		return false
-	}
-	return true
-}
 
 type seriesSearchResult struct {
 	adapters.SeriesInfo
@@ -83,7 +26,7 @@ type seriesSearchPage struct {
 	CanSearch    bool
 }
 
-func (h *Server) serveSeries(w http.ResponseWriter, r *http.Request, who visitor) {
+func (h *Server) serveSeries(w http.ResponseWriter, r *http.Request, who reader) {
 	if h.series == nil || strings.TrimSpace(who.Username) == "" {
 		h.renderPageError(w, who, http.StatusNotFound)
 		return
@@ -109,7 +52,7 @@ func (h *Server) serveSeries(w http.ResponseWriter, r *http.Request, who visitor
 			return
 		}
 	}
-	followed, err := h.series.db.follows(r.Context(), id)
+	followed, err := h.series.db.Follows(r.Context(), id)
 	if err != nil {
 		http.Error(w, "could not load series", http.StatusInternalServerError)
 		return
@@ -131,7 +74,7 @@ func (h *Server) serveSeries(w http.ResponseWriter, r *http.Request, who visitor
 				pageIdentity
 				URL string
 			}{pageIdentity: pageIdentity{Title: "Loading series", Name: who.Name, Version: h.version}, URL: novelsURL(r.URL.EscapedPath(), r.URL.Query().Get("novels") == "1")})
-		case errors.Is(err, sql.ErrNoRows) || failure.Status == http.StatusNotFound:
+		case errors.Is(err, store.ErrNotFound) || failure.Status == http.StatusNotFound:
 			h.renderPageError(w, who, http.StatusNotFound)
 		case failure.Code == "series_queue_full":
 			h.renderPageError(w, who, http.StatusServiceUnavailable)
@@ -161,7 +104,7 @@ func (h *Server) serveSeries(w http.ResponseWriter, r *http.Request, who visitor
 	h.renderSeries(w, r, who, result, member, followed)
 }
 
-func (h *Server) searchSeries(w http.ResponseWriter, r *http.Request, who visitor) {
+func (h *Server) searchSeries(w http.ResponseWriter, r *http.Request, who reader) {
 	if !who.Admin {
 		h.renderPageError(w, who, http.StatusNotFound)
 		return
@@ -171,7 +114,7 @@ func (h *Server) searchSeries(w http.ResponseWriter, r *http.Request, who visito
 		pageIdentity: pageIdentity{Title: "Find a series", Name: who.Name, Version: h.version},
 		Query:        query, CanSearch: h.series.source != nil,
 	}
-	followed, err := h.series.db.followed(r.Context())
+	followed, err := h.series.db.Followed(r.Context())
 	if err != nil {
 		h.renderPageError(w, who, http.StatusServiceUnavailable)
 		return
@@ -192,7 +135,7 @@ func (h *Server) searchSeries(w http.ResponseWriter, r *http.Request, who visito
 		defer cancel()
 		results, err := h.series.source.Search(ctx, query)
 		if r.Context().Err() == nil {
-			h.series.observerHealth.record(hardcoverObserver, err)
+			h.series.observerHealth.Record(poll.HardcoverObserver, err)
 		}
 		if err != nil {
 			h.renderPageError(w, who, http.StatusBadGateway)
@@ -212,7 +155,7 @@ func (h *Server) searchSeries(w http.ResponseWriter, r *http.Request, who visito
 	renderTemplate(w, code, "search", view)
 }
 
-func (h *Server) renderSeries(w http.ResponseWriter, r *http.Request, who visitor, result cachedSeries, member *adapters.SeriesBook, followed bool) {
+func (h *Server) renderSeries(w http.ResponseWriter, r *http.Request, who reader, result store.CachedSeries, member *adapters.SeriesBook, followed bool) {
 	cfg, err := loadConfig(h.configPath)
 	if err != nil {
 		http.Error(w, "could not load services", http.StatusInternalServerError)
@@ -224,9 +167,9 @@ func (h *Server) renderSeries(w http.ResponseWriter, r *http.Request, who visito
 		return
 	}
 	loadJourneys := who.Admin && (followed || member != nil) && h.series.journeySource != ""
-	var entries []cachedSeries
+	var entries []store.CachedSeries
 	if member == nil || loadJourneys {
-		entries, err = h.series.db.followed(r.Context())
+		entries, err = h.series.db.Followed(r.Context())
 		if err != nil {
 			h.renderPageError(w, who, http.StatusServiceUnavailable)
 			return
@@ -295,7 +238,7 @@ func (h *Server) renderSeries(w http.ResponseWriter, r *http.Request, who visito
 	renderTemplate(w, http.StatusOK, "series", view)
 }
 
-func (h *Server) seriesAction(w http.ResponseWriter, r *http.Request, who visitor, seriesID, bookID int, followed bool) {
+func (h *Server) seriesAction(w http.ResponseWriter, r *http.Request, who reader, seriesID, bookID int, followed bool) {
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	action := r.PostForm.Get("action")
@@ -306,7 +249,7 @@ func (h *Server) seriesAction(w http.ResponseWriter, r *http.Request, who visito
 			return
 		}
 		if err := h.series.setFollowed(ctx, seriesID, action == "follow"); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
+			if errors.Is(err, store.ErrNotFound) {
 				http.Redirect(w, r, seriesPath(seriesID), http.StatusSeeOther)
 				return
 			}
@@ -315,7 +258,7 @@ func (h *Server) seriesAction(w http.ResponseWriter, r *http.Request, who visito
 		}
 	case "read", "unread", "want":
 		if action == "want" && !who.Admin {
-			http.Error(w, "book requests are restricted to administrators", http.StatusForbidden)
+			http.Error(w, "Want this is restricted to administrators", http.StatusForbidden)
 			return
 		}
 		if !followed || bookID == 0 {
@@ -324,9 +267,9 @@ func (h *Server) seriesAction(w http.ResponseWriter, r *http.Request, who visito
 		}
 		switch action {
 		case "read", "unread":
-			write := h.series.db.markRead
+			write := h.series.db.MarkRead
 			if action == "unread" {
-				write = h.series.db.markUnread
+				write = h.series.db.MarkUnread
 			}
 			if err := write(ctx, strings.TrimSpace(who.Username), seriesID, bookID); err != nil {
 				http.Error(w, "could not update reading state", http.StatusInternalServerError)
@@ -357,12 +300,12 @@ func (h *Server) seriesAction(w http.ResponseWriter, r *http.Request, who visito
 
 func renderTemplate(w http.ResponseWriter, code int, name string, data any) {
 	if err := executeTemplate(w, code, name, data); err != nil {
-		logFailure("render hub page", err)
+		poll.LogFailure("render hub page", err)
 		http.Error(w, "could not render page", http.StatusInternalServerError)
 	}
 }
 
-func (h *Server) renderPageError(w http.ResponseWriter, who visitor, code int) {
+func (h *Server) renderPageError(w http.ResponseWriter, who reader, code int) {
 	title, message := "Page unavailable", "Try opening the page again in a moment."
 	switch code {
 	case http.StatusNotFound:

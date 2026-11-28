@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+
+	"github.com/jshauns81/library/hub/poll"
 )
 
 //go:embed services.example.json
@@ -43,4 +45,12 @@ func loadConfig(path string) (config, error) {
 		return config{}, errors.New("services.json has no \"services\" list")
 	}
 	return cfg, nil
+}
+
+func (c config) probeTargets() []poll.ProbeTarget {
+	targets := make([]poll.ProbeTarget, 0, len(c.Services))
+	for _, tile := range c.Services {
+		targets = append(targets, poll.ProbeTarget{ID: tile.ID, Health: tile.Health})
+	}
+	return targets
 }

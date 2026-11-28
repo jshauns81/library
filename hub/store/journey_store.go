@@ -1,4 +1,4 @@
-package app
+package store
 
 import (
 	"context"
@@ -13,44 +13,44 @@ import (
 	"github.com/jshauns81/library/hub/adapters"
 )
 
-const journeyRetention = 90 * 24 * time.Hour
+const JourneyRetention = 90 * 24 * time.Hour
 
 const (
-	stageWanted      = "wanted"
-	stageDownloading = "downloading"
-	stageSyncing     = "syncing"
-	stageInbox       = "inbox"
-	stageLibrary     = "in_library"
+	StageWanted      = "wanted"
+	StageDownloading = "downloading"
+	StageSyncing     = "syncing"
+	StageBookdrop    = "inbox" // Existing storage value. Its display label depends on the Format.
+	StageLibrary     = "in_library"
 )
 
-type journey struct {
+type Journey struct {
 	ID, BookKey, Format, Stage string
 	Book                       adapters.CatalogBook
 	Since                      time.Time
 	Failed, Hidden             bool
 }
 
-type journeyStep struct {
+type JourneyStep struct {
 	Stage string
 	At    time.Time
 }
 
-func journeyBookKey(source, id string) string {
+func JourneyBookKey(source, id string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(source+"\x00"+id)))
 }
 
 func journeyStage(state string) string {
 	switch state {
 	case "wanted":
-		return stageWanted
+		return StageWanted
 	case "transit":
-		return stageDownloading
+		return StageDownloading
 	default:
 		return ""
 	}
 }
 
-func (s *snapshotDB) saveAcquisition(ctx context.Context, job adapterJob, value snapshot) error {
+func (s *Store) SaveAcquisition(ctx context.Context, source string, data adapters.Data, at time.Time, observed func(Journey) bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -62,7 +62,7 @@ func (s *snapshotDB) saveAcquisition(ctx context.Context, job adapterJob, value 
 	var raw string
 	var previous adapters.Data
 	err = tx.QueryRowContext(ctx, "SELECT payload FROM adapter_snapshots WHERE adapter = ? AND source = ?",
-		job.id, job.sourceKey).Scan(&raw)
+		LazyLibrarianID, source).Scan(&raw)
 	switch {
 	case err == nil:
 		if err := json.Unmarshal([]byte(raw), &previous); err != nil {
@@ -71,48 +71,48 @@ func (s *snapshotDB) saveAcquisition(ctx context.Context, job adapterJob, value 
 	case !errors.Is(err, sql.ErrNoRows):
 		return err
 	}
-	if err := observeJourneys(ctx, tx, job.sourceKey, value.updatedAt, previous.WantedBooks, value.data.WantedBooks, job.observed); err != nil {
+	if err := observeJourneys(ctx, tx, source, at, previous.WantedBooks, data.WantedBooks, observed); err != nil {
 		return err
 	}
-	if err := saveSnapshot(ctx, tx, job, value); err != nil {
+	if err := saveSnapshot(ctx, tx, LazyLibrarianID, source, data, at); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func observeJourneys(ctx context.Context, tx *sql.Tx, source string, now time.Time, previous, current []adapters.WantedBook, observed func(journey) bool) error {
+func observeJourneys(ctx context.Context, tx *sql.Tx, source string, now time.Time, previous, current []adapters.WantedBook, observed func(Journey) bool) error {
 	existing, err := readJourneys(ctx, tx, source, "")
 	if err != nil {
 		return err
 	}
-	old := make(map[string]journey, len(existing))
+	old := make(map[string]Journey, len(existing))
 	for _, j := range existing {
 		old[j.ID] = j
 	}
 	seenBefore := make(map[string]string, len(previous))
 	for _, book := range previous {
-		id := journeyBookKey(source, book.Book.ID) + ":" + book.Format
-		if seenBefore[id] != stageDownloading {
+		id := JourneyBookKey(source, book.Book.ID) + ":" + book.Format
+		if seenBefore[id] != StageDownloading {
 			seenBefore[id] = journeyStage(book.State)
 		}
 	}
 
 	want := make(map[string]adapters.WantedBook, len(current))
 	for _, book := range current {
-		id := journeyBookKey(source, book.Book.ID) + ":" + book.Format
+		id := JourneyBookKey(source, book.Book.ID) + ":" + book.Format
 		if want[id].State != "transit" {
 			want[id] = book
 		}
 	}
-	var matched map[int][]bookMatch
+	var matched map[int][]BookMatch
 	var lazyIDs map[string]int
-	var linked map[string][]bookMatch
+	var linked map[string][]BookMatch
 	if len(want) != 0 {
 		matched, err = readMatches(ctx, tx)
 		if err != nil {
 			return err
 		}
-		lazyIDs = matchedLazyIDs(matched)
+		lazyIDs = HardcoverByWantedItem(matched)
 		linked, err = readJourneyLinks(ctx, tx, source, "")
 		if err != nil {
 			return err
@@ -137,16 +137,16 @@ func observeJourneys(ctx context.Context, tx *sql.Tx, source string, now time.Ti
 		if bookID == 0 {
 			bookID = lazyIDs[book.Book.ID]
 		}
-		bookKey := journeyBookKey(source, book.Book.ID)
+		bookKey := JourneyBookKey(source, book.Book.ID)
 		copies := matched[bookID]
-		owned := availability(copies, book.Format) == "owned" || availability(linked[bookKey], book.Format) == "owned"
-		if !exists && seenBefore[id] == stage && (owned || stage == stageDownloading) {
+		owned := Availability(copies, book.Format) == "owned" || Availability(linked[bookKey], book.Format) == "owned"
+		if !exists && seenBefore[id] == stage && (owned || stage == StageDownloading) {
 			continue
 		}
 		if owned {
-			stage, book.Failed = stageLibrary, false
-		} else if last.Stage == stageSyncing || last.Stage == stageInbox {
-			if !last.Hidden || seenBefore[id] != "" || stage != stageWanted {
+			stage, book.Failed = StageLibrary, false
+		} else if last.Stage == StageSyncing || last.Stage == StageBookdrop {
+			if !last.Hidden || seenBefore[id] != "" || stage != StageWanted {
 				// LazyLibrarian may keep reporting a Book as Snatched after
 				// another Service has observed the next stage.
 				continue
@@ -154,12 +154,12 @@ func observeJourneys(ctx context.Context, tx *sql.Tx, source string, now time.Ti
 			if _, err := tx.ExecContext(ctx, "DELETE FROM book_journey_stages WHERE journey_id = ?", id); err != nil {
 				return err
 			}
-		} else if last.Stage == stageLibrary {
-			if stage == stageDownloading && seenBefore[id] == stageDownloading {
+		} else if last.Stage == StageLibrary {
+			if stage == StageDownloading && seenBefore[id] == StageDownloading {
 				continue
 			}
 			// The previous acquisition is over. Reuse the Book URL with a
-			// fresh timeline so a repeat request can arrive and expire again.
+			// fresh timeline so a repeat Want this can arrive and expire again.
 			if _, err := tx.ExecContext(ctx, "DELETE FROM book_journey_stages WHERE journey_id = ?", id); err != nil {
 				return err
 			}
@@ -194,7 +194,7 @@ func observeJourneys(ctx context.Context, tx *sql.Tx, source string, now time.Ti
 	for id, j := range old {
 		// Leaving both active lists ends the observation. A later library Match
 		// can still record arrival during the retention period.
-		if journeyStage(want[id].State) == "" && j.Stage != stageLibrary && !j.Hidden && (observed == nil || !observed(j)) {
+		if journeyStage(want[id].State) == "" && j.Stage != StageLibrary && !j.Hidden && (observed == nil || !observed(j)) {
 			if _, err := tx.ExecContext(ctx, "UPDATE book_journeys SET hidden_at = ?, failed = 0 WHERE id = ?", at, id); err != nil {
 				return err
 			}
@@ -209,7 +209,7 @@ func insertJourneyStep(ctx context.Context, tx *sql.Tx, id, stage, at string, wa
 		return err
 	}
 	var arrivedAt any
-	if stage == stageLibrary {
+	if stage == StageLibrary {
 		arrivedAt = at
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -219,7 +219,7 @@ func insertJourneyStep(ctx context.Context, tx *sql.Tx, id, stage, at string, wa
 			created_at=CASE WHEN book_journeys.arrived_at IS NOT NULL THEN excluded.created_at ELSE book_journeys.created_at END,
 			title=excluded.title, details=excluded.details, failed=excluded.failed, hidden_at=NULL, arrived_at=excluded.arrived_at
 	`, id, want.Format, want.Book.Title, stage, at, at, string(details), source,
-		journeyBookKey(source, want.Book.ID), want.Failed, arrivedAt); err != nil {
+		JourneyBookKey(source, want.Book.ID), want.Failed, arrivedAt); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, "INSERT INTO book_journey_stages (journey_id, stage, observed_at) VALUES (?, ?, ?)", id, stage, at)
@@ -230,7 +230,15 @@ type journeyQuery interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
-func readJourneys(ctx context.Context, db journeyQuery, source, bookKey string) ([]journey, error) {
+func (s *Store) Journeys(ctx context.Context, source, bookKey string) ([]Journey, error) {
+	return readJourneys(ctx, s.db, source, bookKey)
+}
+
+func (s *Store) JourneyLinksByBook(ctx context.Context, source string) (map[string][]BookMatch, error) {
+	return readJourneyLinks(ctx, s.db, source, "")
+}
+
+func readJourneys(ctx context.Context, db journeyQuery, source, bookKey string) ([]Journey, error) {
 	if source == "" {
 		return nil, nil
 	}
@@ -246,9 +254,9 @@ func readJourneys(ctx context.Context, db journeyQuery, source, bookKey string) 
 		return nil, err
 	}
 	defer rows.Close()
-	var result []journey
+	var result []Journey
 	for rows.Next() {
-		var j journey
+		var j Journey
 		var at, details string
 		if err := rows.Scan(&j.ID, &j.BookKey, &j.Format, &j.Stage, &at, &details, &j.Failed, &j.Hidden); err != nil {
 			return nil, err
@@ -265,15 +273,15 @@ func readJourneys(ctx context.Context, db journeyQuery, source, bookKey string) 
 	return result, rows.Err()
 }
 
-func (s *snapshotDB) journeySteps(ctx context.Context, id string) ([]journeyStep, error) {
+func (s *Store) JourneySteps(ctx context.Context, id string) ([]JourneyStep, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT stage, observed_at FROM book_journey_stages WHERE journey_id = ? ORDER BY seq", id)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var result []journeyStep
+	var result []JourneyStep
 	for rows.Next() {
-		var step journeyStep
+		var step JourneyStep
 		var at string
 		if err := rows.Scan(&step.Stage, &at); err != nil {
 			return nil, err
@@ -287,14 +295,14 @@ func (s *snapshotDB) journeySteps(ctx context.Context, id string) ([]journeyStep
 	return result, rows.Err()
 }
 
-func (s *snapshotDB) expireJourneys(ctx context.Context, now time.Time) error {
-	cutoff := now.UTC().Add(-journeyRetention).Format(time.RFC3339)
+func (s *Store) ExpireJourneys(ctx context.Context, now time.Time) error {
+	cutoff := now.UTC().Add(-JourneyRetention).Format(time.RFC3339)
 	_, err := s.db.ExecContext(ctx, "DELETE FROM book_journeys WHERE arrived_at <= ? OR hidden_at <= ?", cutoff, cutoff)
 	return err
 }
 
 // arrivedCopies lets a scan recheck known copies without matching arrived Journeys again.
-func (s *snapshotDB) arrivedCopies(ctx context.Context, source, serviceID string) (map[string][]string, error) {
+func (s *Store) ArrivedCopies(ctx context.Context, source, serviceID string) (map[string][]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT l.item_id, l.journey_id FROM book_journey_links l
 		JOIN book_journeys j ON j.id = l.journey_id
@@ -315,7 +323,7 @@ func (s *snapshotDB) arrivedCopies(ctx context.Context, source, serviceID string
 	return copies, rows.Err()
 }
 
-func recordArrivals(ctx context.Context, tx *sql.Tx, serviceID string, matches map[string][]journeyLibraryMatch, now time.Time) error {
+func recordArrivals(ctx context.Context, tx *sql.Tx, serviceID string, matches map[string][]Arrival, now time.Time) error {
 	at := now.UTC().Format(time.RFC3339)
 	if _, err := tx.ExecContext(ctx, "DELETE FROM book_journey_links WHERE source = ?", serviceID); err != nil {
 		return err
@@ -331,7 +339,7 @@ func recordArrivals(ctx context.Context, tx *sql.Tx, serviceID string, matches m
 		result, err := tx.ExecContext(ctx, `
 			UPDATE book_journeys SET stage = ?, arrived_at = MAX(updated_at, ?), updated_at = MAX(updated_at, ?), hidden_at = NULL, failed = 0
 			WHERE id = ? AND arrived_at IS NULL AND ((kind = 'ebook' AND ?) OR (kind = 'audiobook' AND ?))
-		`, stageLibrary, at, at, id, ebook, audio)
+		`, StageLibrary, at, at, id, ebook, audio)
 		if err != nil {
 			return err
 		}
@@ -358,7 +366,7 @@ func linkJourneyCopy(ctx context.Context, tx *sql.Tx, id, source, itemID string,
 	return err
 }
 
-func readJourneyLinks(ctx context.Context, db journeyQuery, source, bookKey string) (map[string][]bookMatch, error) {
+func readJourneyLinks(ctx context.Context, db journeyQuery, source, bookKey string) (map[string][]BookMatch, error) {
 	query := `SELECT DISTINCT j.book_key, l.source, l.item_id, l.ebook, l.audiobook FROM book_journey_links l
 		JOIN book_journeys j ON l.journey_id = j.id WHERE j.source = ?`
 	args := []any{source}
@@ -371,10 +379,10 @@ func readJourneyLinks(ctx context.Context, db journeyQuery, source, bookKey stri
 		return nil, err
 	}
 	defer rows.Close()
-	result := make(map[string][]bookMatch)
+	result := make(map[string][]BookMatch)
 	for rows.Next() {
 		var key string
-		var link bookMatch
+		var link BookMatch
 		var ebook, audio bool
 		if err := rows.Scan(&key, &link.Source, &link.ItemID, &ebook, &audio); err != nil {
 			return nil, err
@@ -390,7 +398,7 @@ func readJourneyLinks(ctx context.Context, db journeyQuery, source, bookKey stri
 	return result, rows.Err()
 }
 
-func (s *snapshotDB) journeyLinks(ctx context.Context, source, bookKey string) ([]bookMatch, error) {
+func (s *Store) JourneyLinks(ctx context.Context, source, bookKey string) ([]BookMatch, error) {
 	links, err := readJourneyLinks(ctx, s.db, source, bookKey)
 	return links[bookKey], err
 }

@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +15,8 @@ import (
 	"time"
 
 	"github.com/jshauns81/library/hub/adapters"
+	"github.com/jshauns81/library/hub/poll"
+	"github.com/jshauns81/library/hub/store"
 )
 
 func testSeries(t *testing.T, id int, name string) adapters.Series {
@@ -36,13 +37,17 @@ func testSeries(t *testing.T, id int, name string) adapters.Series {
 }
 
 type fixtureDirectory struct {
-	result adapters.Series
-	calls  int
-	err    error
+	result       adapters.Series
+	calls        int
+	err          error
+	beforeReturn func()
 }
 
 func (f *fixtureDirectory) Series(context.Context, int) (adapters.Series, error) {
 	f.calls++
+	if f.beforeReturn != nil {
+		f.beforeReturn()
+	}
 	return f.result, f.err
 }
 
@@ -50,22 +55,18 @@ func (f *fixtureDirectory) Search(context.Context, string) ([]adapters.SeriesInf
 	return []adapters.SeriesInfo{f.result.SeriesInfo}, f.err
 }
 
-func setupSeries(t *testing.T) (*Server, *snapshotDB) {
+func setupSeries(t *testing.T) (*Server, *store.Store) {
 	t.Helper()
-	db, err := openSnapshotDB(t.Context(), filepath.Join(t.TempDir(), "series.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.db.Close() })
+	db := testDB(t, filepath.Join(t.TempDir(), "series.db"))
 	cfg := writeConfig(t, config{Services: []service{
 		{ID: absID, Name: "Audiobookshelf", URL: "https://books.example.org/"},
 		{ID: lazyLibrarianID, Name: "Synthetic Admin Tile", Admin: true},
 	}})
 	server := &Server{configPath: cfg, adminGroup: "test-admins", csrfKey: [32]byte{17},
-		series: &seriesHub{clock: wallClock{}, db: db, lazySlot: make(chan struct{}, 1), wake: make(chan struct{}, 1),
+		series: &seriesHub{clock: poll.WallClock{}, db: db, lazySlot: make(chan struct{}, 1), wake: make(chan struct{}, 1),
 			loads: make(chan int, 8), loading: make(map[int]seriesLoad)},
 		intervals: map[string]time.Duration{absID: time.Minute},
-		poller:    &poller{clock: wallClock{}, data: make(map[string]snapshot)}}
+		poller:    poll.New(poll.WallClock{})}
 	return server, db
 }
 
@@ -88,10 +89,10 @@ func TestFollowedCacheRefresh(t *testing.T) {
 	if source.calls != 1 {
 		t.Fatalf("lookup fetched %d times", source.calls)
 	}
-	if err := db.saveSeries(t.Context(), entry, now.Add(-25*time.Hour)); err != nil {
+	if err := db.SaveSeries(t.Context(), entry, now.Add(-25*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.setFollowed(t.Context(), entry.ID, true); err != nil {
+	if err := db.SetFollowed(t.Context(), entry.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	attempts := make(map[int]time.Time)
@@ -99,8 +100,8 @@ func TestFollowedCacheRefresh(t *testing.T) {
 	if err := h.series.refresh(t.Context(), func() time.Time { return now }, attempts); err != nil {
 		t.Fatal(err)
 	}
-	got, err := db.getSeries(t.Context(), entry.ID)
-	if err != nil || got.Name != "Oz" || !got.fetchedAt.Equal(now.Add(-25*time.Hour)) {
+	got, err := db.GetSeries(t.Context(), entry.ID)
+	if err != nil || got.Name != "Oz" || !got.FetchedAt.Equal(now.Add(-25*time.Hour)) {
 		t.Fatalf("failed refresh overwrote cache: %+v, %v", got, err)
 	}
 	source.err = nil
@@ -110,8 +111,8 @@ func TestFollowedCacheRefresh(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err = db.getSeries(t.Context(), entry.ID)
-	if err != nil || got.Name != source.result.Name || source.calls != 3 || !got.fetchedAt.Equal(now.Add(time.Hour)) {
+	got, err = db.GetSeries(t.Context(), entry.ID)
+	if err != nil || got.Name != source.result.Name || source.calls != 3 || !got.FetchedAt.Equal(now.Add(time.Hour)) {
 		t.Fatalf("cache = %+v, calls = %d, err = %v", got, source.calls, err)
 	}
 }
@@ -122,7 +123,7 @@ func TestBridgeItemID(t *testing.T) {
 		{grimmoryID, "booklore:fixture-book"},
 		{lazyLibrarianID, ""},
 	} {
-		if got := bridgeItemID(bookMatch{Source: tc.source, ItemID: "fixture-book"}); got != tc.want {
+		if got := bridgeItemID(store.BookMatch{Source: tc.source, ItemID: "fixture-book"}); got != tc.want {
 			t.Errorf("%s bridge item ID = %q, want %q", tc.source, got, tc.want)
 		}
 	}
@@ -151,7 +152,7 @@ func TestSeriesActionErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h, db := setupSeries(t)
 			if tc.closeDB {
-				if err := db.db.Close(); err != nil {
+				if err := db.Close(); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -163,7 +164,7 @@ func TestSeriesActionErrors(t *testing.T) {
 			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil)
 			r.PostForm = url.Values{"action": {tc.action}, "format": {tc.format}}
 			w := httptest.NewRecorder()
-			h.seriesAction(w, r, visitor{Username: "test-reader", Admin: tc.admin}, seriesID, tc.bookID, tc.followed)
+			h.seriesAction(w, r, reader{Username: "test-reader", Admin: tc.admin}, seriesID, tc.bookID, tc.followed)
 			if w.Code != tc.status {
 				t.Fatalf("status = %d, want %d: %s", w.Code, tc.status, w.Body)
 			}
@@ -236,8 +237,8 @@ func TestSeriesPreviewLoadsAfterRequestEnds(t *testing.T) {
 	if !await(t, done) {
 		t.Fatal("preview worker exited before loading the Series")
 	}
-	if got, err := db.getSeries(t.Context(), 17); err != nil || got.fetchedAt != now.UTC() {
-		t.Fatalf("preview timestamp = %v, error = %v", got.fetchedAt, err)
+	if got, err := db.GetSeries(t.Context(), 17); err != nil || got.FetchedAt != now.UTC() {
+		t.Fatalf("preview timestamp = %v, error = %v", got.FetchedAt, err)
 	}
 	if res := get(true); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "Example Series") {
 		t.Fatalf("loaded preview = %d %s", res.Code, res.Body)
@@ -273,7 +274,7 @@ func TestSeriesPreviewRetriesUsingClock(t *testing.T) {
 func TestFollowUpdatesWhileLazyLibrarianIsBusy(t *testing.T) {
 	h, db := setupSeries(t)
 	entry := testSeries(t, 17, "Example Series")
-	if err := db.saveSeries(t.Context(), entry, time.Now()); err != nil {
+	if err := db.SaveSeries(t.Context(), entry, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.series.acquireLazy(t.Context()); err != nil {
@@ -286,7 +287,7 @@ func TestFollowUpdatesWhileLazyLibrarianIsBusy(t *testing.T) {
 		if err := h.series.setFollowed(ctx, entry.ID, follow); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := db.follows(ctx, entry.ID); err != nil || got != follow {
+		if got, err := db.Follows(ctx, entry.ID); err != nil || got != follow {
 			t.Fatalf("followed = %v, %v, want %v", got, err, follow)
 		}
 	}
@@ -300,38 +301,25 @@ func TestSeriesPreviewExpiry(t *testing.T) {
 		if id != 19 {
 			fetched = now.Add(-seriesPreviewTTL - time.Hour)
 		}
-		if err := db.saveSeries(t.Context(), testSeries(t, id, "Example Series"), fetched); err != nil {
+		if err := db.SaveSeries(t.Context(), testSeries(t, id, "Example Series"), fetched); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := db.setFollowed(t.Context(), 18, true); err != nil {
+	if err := db.SetFollowed(t.Context(), 18, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.series.refresh(t.Context(), func() time.Time { return now }, make(map[int]time.Time)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.getSeries(t.Context(), 17); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := db.GetSeries(t.Context(), 17); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("expired preview lookup = %v", err)
 	}
-	if err := db.setFollowed(t.Context(), 17, true); !errors.Is(err, sql.ErrNoRows) {
+	if err := db.SetFollowed(t.Context(), 17, true); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("following an expired preview = %v", err)
 	}
 	for _, id := range []int{18, 19} {
-		if _, err := db.getSeries(t.Context(), id); err != nil {
+		if _, err := db.GetSeries(t.Context(), id); err != nil {
 			t.Fatalf("preview %d removed too soon: %v", id, err)
-		}
-	}
-}
-
-func TestSurnameFormats(t *testing.T) {
-	for name, want := range map[string]string{
-		"Sample, Casey":     "sample",
-		"Casey Sample Jr.":  "sample",
-		"Casey Sample, Jr.": "sample",
-		"Sample III, Casey": "sample",
-	} {
-		if got := surname(name); got != want {
-			t.Errorf("surname(%q) = %q, want %q", name, got, want)
 		}
 	}
 }
@@ -339,7 +327,7 @@ func TestSurnameFormats(t *testing.T) {
 func TestSeriesMatchingTiers(t *testing.T) {
 	entry := testSeries(t, 17, "Oz")
 	also := testSeries(t, 18, "Oz Companion Reading")
-	index := indexSeries([]cachedSeries{{Series: entry}, {Series: also}})
+	index := indexSeries([]store.CachedSeries{{Series: entry}, {Series: also}})
 	for _, test := range []struct {
 		book adapters.CatalogBook
 		id   int
@@ -351,16 +339,17 @@ func TestSeriesMatchingTiers(t *testing.T) {
 		{adapters.CatalogBook{Title: "THE Cowardly Lion—and the Hungry Tiger!", Authors: []string{"Baum"}}, 102, "title_author"},
 		{adapters.CatalogBook{Title: "The Cowardly Lion and the Hungry Tiger", Authors: []string{"Test Author"}}, 0, ""},
 	} {
-		id, via := index.find(test.book)
+		match := index.Resolve(test.book.Identity())
+		id, via := match.ID, match.Provenance
 		if id != test.id || via != test.via {
 			t.Errorf("match %+v = %d/%s, want %d/%s", test.book, id, via, test.id, test.via)
 		}
 	}
 	duplicate := testSeries(t, 19, "Alternate Oz")
 	duplicate.Books[0].Book.ID = 999
-	index = indexSeries([]cachedSeries{{Series: entry}, {Series: duplicate}})
-	if id, via := index.find(adapters.CatalogBook{ASINs: []string{"B0000000OZ"}}); id != 0 || via != "" {
-		t.Errorf("ambiguous edition produced a match: %d/%s", id, via)
+	index = indexSeries([]store.CachedSeries{{Series: entry}, {Series: duplicate}})
+	if match := index.Resolve((adapters.CatalogBook{ASINs: []string{"B0000000OZ"}}).Identity()); match.ID != 0 || match.Provenance != "" {
+		t.Errorf("ambiguous edition produced a match: %+v", match)
 	}
 }
 
@@ -368,16 +357,16 @@ func TestSeriesReadingAndActions(t *testing.T) {
 	h, db := setupSeries(t)
 	h.series.source = &fixtureDirectory{result: testSeries(t, 17, "Oz")}
 	for _, entry := range []adapters.Series{testSeries(t, 17, "Oz"), testSeries(t, 18, "Oz Companion Reading"), testSeries(t, 19, "Oz Preview")} {
-		if err := db.saveSeries(t.Context(), entry, time.Now()); err != nil {
+		if err := db.SaveSeries(t.Context(), entry, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		if entry.ID != 19 {
-			if err := db.setFollowed(t.Context(), entry.ID, true); err != nil {
+			if err := db.SetFollowed(t.Context(), entry.ID, true); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
-	for source, matches := range map[string][]bookMatch{
+	for source, matches := range map[string][]store.BookMatch{
 		absID: {
 			{BookID: 101, ItemID: "oz-audio", Audiobook: "owned", Provenance: "isbn_asin"},
 			{BookID: 103, ItemID: "omnibus-ebook", Ebook: "owned", Provenance: "title_author"},
@@ -386,15 +375,15 @@ func TestSeriesReadingAndActions(t *testing.T) {
 			{BookID: 102, ItemID: "test-private-catalog-id", Ebook: "transit", Provenance: "hardcover_id"},
 		},
 	} {
-		if err := db.replaceMatchResults(t.Context(), source, matches, nil, nil, time.Time{}); err != nil {
+		if err := db.ReplaceMatchResults(t.Context(), source, matches, nil, nil, time.Time{}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	h.poller.data[absID] = snapshot{updatedAt: time.Now(), data: adapters.Data{
+	h.poller.Seed(absID, poll.Snapshot{UpdatedAt: time.Now(), Data: adapters.Data{
 		Readers: []adapters.Reader{{Username: "test-reader", SeriesProgress: map[string]adapters.ReadPosition{
 			"oz-audio": {Fraction: 0.9, Finished: true},
 		}}},
-	}}
+	}})
 	h.series.positions = map[string]map[int]adapters.ReadPosition{
 		"test-reader": {102: {Fraction: 0.7}, 105: {Fraction: 1, Finished: true}},
 	}
@@ -465,85 +454,85 @@ func TestSeriesReadingAndActions(t *testing.T) {
 		}
 	}
 	const domain = "https://hub.example.org"
-	const reader = "test-reader"
+	const username = "test-reader"
 	const book = "/series/17/books/102"
-	readerToken := h.csrfToken(visitor{Username: reader})
-	adminToken := h.csrfToken(visitor{Username: "test-admin"})
-	assertPage(get("/", reader, false),
+	readerToken := h.csrfToken(reader{Username: username})
+	adminToken := h.csrfToken(reader{Username: "test-admin"})
+	assertPage(get("/", username, false),
 		[]string{"Next in your series", "2 of 4 read", "/series/18/books/102"},
 		[]string{"Synthetic Admin Tile", "Find a series", "Oz Preview"})
-	assertPage(get("/series/17", reader, false),
+	assertPage(get("/series/17", username, false),
 		[]string{"Novels only", "Short story", "Novella", "1–3", "is-omnibus", "Audiobook: Owned", "In progress · 70%", "&lt;script&gt;", "&lt;img src=x&gt;"},
 		[]string{"<script>title</script>", "<img src=x>", "Want this", "Unfollow series", "test-private-catalog-id"})
-	assertPage(get(book, reader, false), []string{"In progress · 70%", ">Mark as read</a>"}, []string{"Want this", "Ebook: On the way", "Journey timeline"})
+	assertPage(get(book, username, false), []string{"In progress · 70%", ">Mark as read</a>"}, []string{"Want this", "Ebook: On the way", "Journey timeline"})
 	assertPage(get(book, "test-admin", true), []string{`data-dialog="want" data-audiobook`, "Unread"}, []string{"data-ebook"})
 	assertPage(get(book+"?confirm=want", "test-admin", true), []string{"Want this Book?", `name="format" value="audiobook"`}, []string{`value="ebook"`})
-	assertPage(get("/series/17/books/101", reader, false), []string{"Audiobook: Owned", "reading-state read"}, []string{">Mark as read</a>"})
-	assertPage(get("/series/17/books/103", reader, false), []string{"Ebook: Owned", "Range 1–3"}, nil)
+	assertPage(get("/series/17/books/101", username, false), []string{"Audiobook: Owned", "reading-state read"}, []string{">Mark as read</a>"})
+	assertPage(get("/series/17/books/103", username, false), []string{"Ebook: Owned", "Range 1–3"}, nil)
 
-	assertPage(get(book+"?confirm=read&novels=1&return=timeline", reader, false),
+	assertPage(get(book+"?confirm=read&novels=1&return=timeline", username, false),
 		[]string{"Mark as read?", `name="return" value="timeline"`, `action="/series/17/books/102?novels=1"`, `href="/series/17?novels=1#book-102"`, readerToken},
 		[]string{`<dialog`, `name="format"`})
-	if got := get(book+"?confirm=want", reader, false); got.Code != http.StatusNotFound {
+	if got := get(book+"?confirm=want", username, false); got.Code != http.StatusNotFound {
 		t.Fatalf("Reader could open the Admin confirmation: %d", got.Code)
 	}
 	timeline := get("/series/17", "test-admin", true).Body.String()
 	if strings.Count(timeline, "<dialog ") != 1 || strings.Count(timeline, `<form method="post"`) != 2 {
 		t.Fatal("Series must render one shared action dialog and the Follow form")
 	}
-	assertPage(get("/series/17?novels=1", reader, false),
+	assertPage(get("/series/17?novels=1", username, false),
 		[]string{"1 of 2 read", `href="/series/17/books/104?novels=1"`, `href="/series/18?novels=1"`},
 		[]string{"Little Wizard Stories", "The Cowardly Lion"})
 
-	post(book, reader, domain, readerToken, false, "want", http.StatusForbidden)
+	post(book, username, domain, readerToken, false, "want", http.StatusForbidden)
 	post(book, "", domain, readerToken, true, "want", http.StatusUnauthorized)
 	post(book, "test-admin", "https://elsewhere.example.org", adminToken, true, "want", http.StatusForbidden)
 	post(book, "test-admin", "http://hub.example.org", adminToken, true, "want", http.StatusForbidden)
 	post(book, "test-admin", "", adminToken, true, "want", http.StatusForbidden)
 	post(book, "test-admin", domain, readerToken, true, "want", http.StatusForbidden)
 	post(book, "test-admin", domain, "", true, "want", http.StatusForbidden)
-	post(book, reader, domain, "", false, "read", http.StatusForbidden)
+	post(book, username, domain, "", false, "read", http.StatusForbidden)
 	if queued.Load() != 0 {
 		t.Fatalf("rejected requests reached LazyLibrarian: %d", queued.Load())
 	}
 	for range 2 {
 		post(book, "test-admin", domain, adminToken, true, "want", http.StatusSeeOther)
-		post(book, reader, domain, readerToken, false, "read", http.StatusSeeOther)
+		post(book, username, domain, readerToken, false, "read", http.StatusSeeOther)
 	}
 	if queued.Load() != 1 {
 		t.Fatalf("duplicate request reached LazyLibrarian: %d", queued.Load())
 	}
-	assertPage(get("/series/18/books/102", reader, false), []string{"reading-state read"}, []string{">Mark as read</a>", "Audiobook: Wanted"})
+	assertPage(get("/series/18/books/102", username, false), []string{"reading-state read"}, []string{">Mark as read</a>", "Audiobook: Wanted"})
 	assertPage(get(book, "test-other", false), []string{"Unread", ">Mark as read</a>"}, []string{"In progress · 70%"})
-	if get("/series/19", reader, false).Code != http.StatusNotFound {
+	if get("/series/19", username, false).Code != http.StatusNotFound {
 		t.Fatal("unfollowed series was visible to a non-admin")
 	}
-	post("/series/17", reader, domain, readerToken, false, "unfollow", http.StatusForbidden)
+	post("/series/17", username, domain, readerToken, false, "unfollow", http.StatusForbidden)
 	post("/series/17", "test-admin", domain, adminToken, true, "unfollow", http.StatusSeeOther)
-	if get("/series/17", reader, false).Code != http.StatusNotFound {
+	if get("/series/17", username, false).Code != http.StatusNotFound {
 		t.Fatal("unfollowed series remained visible")
 	}
 	post("/series/17", "test-admin", domain, adminToken, true, "follow", http.StatusSeeOther)
-	assertPage(get("/series/17", reader, false), []string{"2.5", "3 of 4 read"}, nil)
+	assertPage(get("/series/17", username, false), []string{"2.5", "3 of 4 read"}, nil)
 	assertPage(get("/series/search?q=Oz", "test-admin", true), []string{"Find a series", "/series/17", `class="tag">Followed`}, nil)
 	assertPage(get("/series/search", "test-admin", true), []string{"Followed series", "Oz Companion Reading"}, []string{"Oz Preview"})
 
 	const other = "test-other"
-	otherToken := h.csrfToken(visitor{Username: other})
+	otherToken := h.csrfToken(reader{Username: other})
 	post(book, other, domain, otherToken, false, "read", http.StatusSeeOther)
-	assertPage(get(book+"?confirm=unread", reader, false), []string{"Mark as unread?", readerToken}, []string{otherToken})
-	post(book, reader, domain, otherToken, false, "unread", http.StatusForbidden)
-	post(book, reader, "https://elsewhere.example.org", readerToken, false, "unread", http.StatusForbidden)
-	assertPage(get(book, reader, false), []string{"Mark as unread", "reading-state read"}, nil)
-	post(book, reader, domain, readerToken, false, "unread", http.StatusSeeOther)
-	post(book, reader, domain, readerToken, false, "unread", http.StatusSeeOther)
-	assertPage(get(book, reader, false), []string{"In progress · 70%"}, []string{"Mark as unread"})
+	assertPage(get(book+"?confirm=unread", username, false), []string{"Mark as unread?", readerToken}, []string{otherToken})
+	post(book, username, domain, otherToken, false, "unread", http.StatusForbidden)
+	post(book, username, "https://elsewhere.example.org", readerToken, false, "unread", http.StatusForbidden)
+	assertPage(get(book, username, false), []string{"Mark as unread", "reading-state read"}, nil)
+	post(book, username, domain, readerToken, false, "unread", http.StatusSeeOther)
+	post(book, username, domain, readerToken, false, "unread", http.StatusSeeOther)
+	assertPage(get(book, username, false), []string{"In progress · 70%"}, []string{"Mark as unread"})
 	assertPage(get(book, other, false), []string{"Mark as unread", "reading-state read"}, nil)
 	const upstreamRead = "/series/17/books/101"
-	post(upstreamRead, reader, domain, readerToken, false, "read", http.StatusSeeOther)
-	post(upstreamRead, reader, domain, readerToken, false, "unread", http.StatusSeeOther)
-	assertPage(get(upstreamRead, reader, false), []string{"reading-state read"}, []string{"Mark as unread"})
-	if got := get(book+"?confirm=unread", reader, false); got.Code != http.StatusNotFound {
+	post(upstreamRead, username, domain, readerToken, false, "read", http.StatusSeeOther)
+	post(upstreamRead, username, domain, readerToken, false, "unread", http.StatusSeeOther)
+	assertPage(get(upstreamRead, username, false), []string{"reading-state read"}, []string{"Mark as unread"})
+	if got := get(book+"?confirm=unread", username, false); got.Code != http.StatusNotFound {
 		t.Fatalf("Reader without a manual mark could open the undo confirmation: %d", got.Code)
 	}
 }

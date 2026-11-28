@@ -1,4 +1,4 @@
-package app
+package store
 
 import (
 	"database/sql"
@@ -33,8 +33,8 @@ func TestSnapshotDatabaseUpgradesVersionOneWithData(t *testing.T) {
 	if err := store.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != len(migrations) {
 		t.Fatalf("upgraded schema = %d, error = %v", version, err)
 	}
-	got, err := store.load(t.Context(), adapterJob{id: absID, sourceKey: "fixture"})
-	if err != nil || got.updatedAt.Format(time.RFC3339) != storedTime || len(got.data.Counts) != 1 || got.data.Counts[0].Value != 7 {
+	got, atTime, err := store.LoadSnapshot(t.Context(), "abs", "fixture")
+	if err != nil || atTime.Format(time.RFC3339) != storedTime || len(got.Counts) != 1 || got.Counts[0].Value != 7 {
 		t.Fatalf("legacy snapshot = %+v, error = %v", got, err)
 	}
 	var title, at string
@@ -55,7 +55,7 @@ func TestSnapshotDatabaseRefusesNewerVersion(t *testing.T) {
 	if _, err := future.Exec(fmt.Sprintf("PRAGMA user_version = %d", want)); err != nil {
 		t.Fatal(err)
 	}
-	if store, err := openSnapshotDB(t.Context(), path); err == nil {
+	if store, err := Open(t.Context(), path); err == nil {
 		store.db.Close()
 		t.Fatal("opened a database with a newer schema")
 	} else if err.Error() != "snapshot database schema is newer than this hub" {
@@ -113,9 +113,9 @@ func TestSnapshotDatabaseUpgradesVersionTwoWithData(t *testing.T) {
 	}
 }
 
-func testDB(t *testing.T, path string) *snapshotDB {
+func testDB(t *testing.T, path string) *Store {
 	t.Helper()
-	store, err := openSnapshotDB(t.Context(), path)
+	store, err := Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,31 +144,66 @@ func TestSnapshotDatabaseUpgradesVersionZeroAndReloads(t *testing.T) {
 		t.Fatalf("database file permissions are not private: %v, %v", info, err)
 	}
 
-	job := adapterJob{id: absID, sourceKey: "fixture"}
+	const id, source = "abs", "fixture"
 	when := time.Date(2024, 8, 1, 12, 0, 0, 123, time.UTC)
-	original := snapshot{
-		updatedAt: when,
-		data: adapters.Data{
-			Counts: []adapters.Count{{Label: "Books", Value: 7}},
-			Recent: []adapters.Item{{ID: "book", Title: "Treasure Island"}},
-		},
+	original := adapters.Data{
+		Counts: []adapters.Count{{Label: "Books", Value: 7}},
+		Recent: []adapters.Item{{ID: "book", Title: "Treasure Island"}},
 	}
-	if err := store.save(t.Context(), job, original); err != nil {
+	if err := store.SaveSnapshot(t.Context(), id, source, original, when); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.db.Close(); err != nil {
 		t.Fatal(err)
 	}
 	store = testDB(t, path)
-	saved, err := store.load(t.Context(), job)
-	if err != nil || !saved.updatedAt.Equal(when) || !saved.staleSince.Equal(when) ||
-		len(saved.data.Recent) != 1 || saved.data.Recent[0].Title != "Treasure Island" || saved.data.Counts[0].Value != 7 {
+	saved, at, err := store.LoadSnapshot(t.Context(), id, source)
+	if err != nil || !at.Equal(when) ||
+		len(saved.Recent) != 1 || saved.Recent[0].Title != "Treasure Island" || saved.Counts[0].Value != 7 {
 		t.Fatalf("unexpected saved value %+v, %v", saved, err)
 	}
 
-	job.sourceKey = "other"
-	missing, err := store.load(t.Context(), job)
-	if err != nil || !missing.updatedAt.IsZero() {
+	missing, missingAt, err := store.LoadSnapshot(t.Context(), id, "other")
+	if err != nil || !missingAt.IsZero() {
 		t.Fatalf("loaded snapshot for the wrong upstream: %+v, %v", missing, err)
+	}
+}
+
+func TestLegacyBookdropStageAndJourneyLinkRetention(t *testing.T) {
+	db := testDB(t, filepath.Join(t.TempDir(), "hub.db"))
+	ctx := t.Context()
+	const source, itemID = "fixture", "garden"
+	key := JourneyBookKey(source, itemID)
+	id := key + ":ebook"
+	at := time.Date(2026, 1, 4, 12, 0, 0, 0, time.UTC)
+	timestamp := at.Format(time.RFC3339)
+
+	if _, err := db.db.ExecContext(ctx, `
+		INSERT INTO book_journeys (id, kind, title, stage, created_at, updated_at, source, book_key)
+			VALUES (?, 'ebook', 'The Secret Garden', 'inbox', ?, ?, ?, ?);
+		INSERT INTO book_journey_stages (journey_id, stage, observed_at) VALUES (?, 'inbox', ?);
+	`, id, timestamp, timestamp, source, key, id, timestamp); err != nil {
+		t.Fatal(err)
+	}
+	journeys, err := db.Journeys(ctx, source, key)
+	if err != nil || len(journeys) != 1 || journeys[0].Format != "ebook" || journeys[0].Stage != StageBookdrop {
+		t.Fatalf("legacy Bookdrop Journey = %+v, %v", journeys, err)
+	}
+	steps, err := db.JourneySteps(ctx, id)
+	if err != nil || len(steps) != 1 || steps[0].Stage != StageBookdrop {
+		t.Fatalf("legacy Bookdrop history = %+v, %v", steps, err)
+	}
+
+	if err := db.ReplaceMatchResults(ctx, "grimmory", nil, nil, map[string][]Arrival{
+		id: {{ItemID: itemID, Ebook: true}},
+	}, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ExpireJourneys(ctx, at.Add(JourneyRetention)); err != nil {
+		t.Fatal(err)
+	}
+	var orphanLinks int
+	if err := db.db.QueryRow("SELECT count(*) FROM book_journey_links WHERE journey_id = ?", id).Scan(&orphanLinks); err != nil || orphanLinks != 0 {
+		t.Fatalf("expired Journey kept %d Service links: %v", orphanLinks, err)
 	}
 }

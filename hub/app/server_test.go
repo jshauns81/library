@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jshauns81/library/hub/poll"
 )
 
 func TestLoadConfig(t *testing.T) {
@@ -59,8 +61,8 @@ func TestStatusFiltersSharedCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 1, 4, 12, 0, 0, 0, time.FixedZone("Fixture", 3600))
-	handler.cache.refresh(t.Context(), target.Client(), cfg.Services, &fakeClock{now: now})
-	if _, updated := handler.cache.get(); updated != now.UTC() {
+	handler.cache.Refresh(t.Context(), target.Client(), cfg.probeTargets(), &fakeClock{now: now})
+	if _, updated := handler.cache.Get(); updated != now.UTC() {
 		t.Fatalf("status cache timestamp = %v, want %v", updated, now.UTC())
 	}
 	for _, admin := range []bool{false, true, false} {
@@ -76,13 +78,13 @@ func TestStatusFiltersSharedCache(t *testing.T) {
 			t.Fatalf("unexpected response: %d %v %s", response.Code, response.Header(), response.Body)
 		}
 		var body struct {
-			User   visitor           `json:"user"`
-			Status map[string]status `json:"status"`
+			User   reader                 `json:"user"`
+			Status map[string]poll.Status `json:"status"`
 		}
 		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)
 		}
-		wantUser := visitor{Username: "test-reader", Name: "test-reader", Admin: admin}
+		wantUser := reader{Username: "test-reader", Name: "test-reader", Admin: admin}
 		if body.User != wantUser {
 			t.Errorf("user = %+v, want %+v", body.User, wantUser)
 		}

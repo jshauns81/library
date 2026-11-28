@@ -1,13 +1,15 @@
 package app
 
 import (
-	"github.com/jshauns81/library/hub/adapters"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jshauns81/library/hub/adapters"
+	"github.com/jshauns81/library/hub/poll"
 )
 
 func TestOnboarding(t *testing.T) {
@@ -77,8 +79,8 @@ func TestPageTime(t *testing.T) {
 func TestHomeRendersRelativeTimeFromClock(t *testing.T) {
 	h, _ := setupSeries(t)
 	at := time.Date(2026, 1, 2, 1, 4, 5, 0, time.FixedZone("Fixture", 3600))
-	h.poller.clock = &fakeClock{now: at.Add(2 * time.Minute)}
-	h.poller.data[absID] = snapshot{updatedAt: at.UTC()}
+	h.poller = poll.New(&fakeClock{now: at.Add(2 * time.Minute)})
+	h.poller.Seed(absID, poll.Snapshot{UpdatedAt: at.UTC()})
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `datetime="2026-01-02T00:04:05Z" title="2026-01-02T00:04:05Z"><span>2m ago</span>`) {
@@ -115,10 +117,10 @@ func TestNovellaOnlySeriesFilter(t *testing.T) {
 	h, db := setupSeries(t)
 	entry := testSeries(t, 17, "Oz")
 	entry.Books = entry.Books[2:4]
-	if err := db.saveSeries(t.Context(), entry, time.Now()); err != nil {
+	if err := db.SaveSeries(t.Context(), entry, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.setFollowed(t.Context(), entry.ID, true); err != nil {
+	if err := db.SetFollowed(t.Context(), entry.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	req := httptest.NewRequest(http.MethodGet, "/series/17?novels=1", nil)

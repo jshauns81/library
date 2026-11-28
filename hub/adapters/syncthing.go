@@ -2,7 +2,6 @@ package adapters
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -100,12 +99,5 @@ func (s *Syncthing) transfer(ctx context.Context, folder string) (FolderTransfer
 }
 
 func (s *Syncthing) get(ctx context.Context, path string, dst any) error {
-	body, err := s.requestWithHeaders(ctx, http.MethodGet, path, "", nil, http.Header{"X-Api-Key": {s.key}})
-	if err != nil {
-		return err
-	}
-	if err := json.Unmarshal(body, dst); err != nil {
-		return invalidResponse()
-	}
-	return nil
+	return s.jsonWithHeaders(ctx, http.MethodGet, path, "", nil, http.Header{"X-Api-Key": {s.key}}, dst)
 }

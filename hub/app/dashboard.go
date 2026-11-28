@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jshauns81/library/hub/adapters"
+	"github.com/jshauns81/library/hub/poll"
 )
 
 type freshness struct {
@@ -14,8 +15,8 @@ type freshness struct {
 	Failure    *adapters.Failure `json:"error,omitempty"`
 }
 
-func (s snapshot) freshness() freshness {
-	return freshness{timeOrNil(s.updatedAt), timeOrNil(s.staleSince), s.failure}
+func snapshotFreshness(s poll.Snapshot) freshness {
+	return freshness{timeOrNil(s.UpdatedAt), timeOrNil(s.StaleSince), s.Failure}
 }
 
 func timeOrNil(t time.Time) *time.Time {
@@ -46,13 +47,13 @@ type dashboardTile struct {
 	service `json:"-"`
 	ID      string           `json:"id"`
 	Counts  []adapters.Count `json:"counts,omitempty"`
-	Probe   *status          `json:"health,omitempty"`
+	Probe   *poll.Status     `json:"health,omitempty"`
 	Badge   string           `json:"badge"`
 	State   string           `json:"state,omitempty"`
 	freshness
 }
 
-func (h *Server) continueSections(cfg config, who visitor, services []service) []continueSection {
+func (h *Server) continueSections(cfg config, who reader, services []service) []continueSection {
 	sections := make([]continueSection, 0, 2)
 	for _, tile := range services {
 		if tile.ID != absID && tile.ID != grimmoryID {
@@ -62,9 +63,9 @@ func (h *Server) continueSections(cfg config, who visitor, services []service) [
 		if !enabled {
 			continue
 		}
-		section := continueSection{ID: tile.ID, Name: tile.Name, Mode: "recent", freshness: value.freshness()}
-		items := value.data.Recent
-		if reader := matchReader(value.data.Readers, who, cfg.IdentityMappings[tile.ID]); reader != nil && len(reader.Items) > 0 {
+		section := continueSection{ID: tile.ID, Name: tile.Name, Mode: "recent", freshness: snapshotFreshness(value)}
+		items := value.Data.Recent
+		if reader := matchReader(value.Data.Readers, who, cfg.IdentityMappings[tile.ID]); reader != nil && len(reader.Items) > 0 {
 			section.Mode = "continue"
 			items = reader.Items
 		}
@@ -107,19 +108,19 @@ func itemPath(serviceID, id string) string {
 	return "/book/" + url.PathEscape(id)
 }
 
-func (h *Server) snapshot(id string, who visitor) (snapshot, bool) {
+func (h *Server) snapshot(id string, who reader) (poll.Snapshot, bool) {
 	if !who.Admin && (id == lazyLibrarianID || id == bookBridgeID) {
-		return snapshot{}, false
+		return poll.Snapshot{}, false
 	}
 	interval, enabled := h.intervals[id]
 	if !enabled {
-		return snapshot{}, false
+		return poll.Snapshot{}, false
 	}
-	return h.poller.get(id, interval), true
+	return h.poller.Get(id, interval), true
 }
 
-func (h *Server) dashboardTiles(who visitor, services []service) []dashboardTile {
-	probes, probedAt := h.cache.get()
+func (h *Server) dashboardTiles(who reader, services []service) []dashboardTile {
+	probes, probedAt := h.cache.Get()
 	tiles := make([]dashboardTile, 0, len(services))
 	for _, tile := range services {
 		entry := dashboardTile{service: tile, ID: tile.ID, Badge: "neutral"}
@@ -132,8 +133,8 @@ func (h *Server) dashboardTiles(who visitor, services []service) []dashboardTile
 			}
 		}
 		if value, enabled := h.snapshot(tile.ID, who); enabled {
-			entry.freshness = value.freshness()
-			entry.Counts = value.data.Counts
+			entry.freshness = snapshotFreshness(value)
+			entry.Counts = value.Data.Counts
 			switch {
 			case entry.StaleSince != nil && entry.UpdatedAt == nil:
 				// Never fetched successfully: nothing is stale yet, the service is just unavailable.

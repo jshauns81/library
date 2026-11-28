@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+
+	"github.com/jshauns81/library/hub/match"
 )
 
 type BookdropFile struct {
@@ -57,7 +59,7 @@ func (g *Grimmory) PendingBookdrop(ctx context.Context) ([]BookdropFile, error) 
 			file := BookdropFile{FileName: entry.FileName, CreatedAt: entry.CreatedAt}
 			for _, metadata := range []bookdropMetadata{entry.Original, entry.Fetched} {
 				file.Metadata = append(file.Metadata, CatalogBook{Title: metadata.Title, Authors: metadata.Authors,
-					ISBNs: []string{metadata.ISBN10, metadata.ISBN13}, HardcoverID: positiveID(metadata.HardcoverBookID)})
+					ISBNs: []string{metadata.ISBN10, metadata.ISBN13}, HardcoverID: match.HardcoverID(metadata.HardcoverBookID)})
 			}
 			files = append(files, file)
 		}

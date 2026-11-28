@@ -18,6 +18,9 @@ import (
 	"time"
 
 	"github.com/jshauns81/library/hub/adapters"
+	"github.com/jshauns81/library/hub/match"
+	"github.com/jshauns81/library/hub/poll"
+	"github.com/jshauns81/library/hub/store"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -34,7 +37,7 @@ func TestOpenAndCloseWithAllObservers(t *testing.T) {
 		case "/api/v1/books/page":
 			fmt.Fprint(w, `{"page":{"totalElements":0,"totalPages":0},"content":[]}`)
 		case "/api/v1/bookdrop/files":
-			started <- bookdropObserver
+			started <- poll.BookdropObserver
 			fmt.Fprint(w, `{"page":{"totalPages":0},"content":[]}`)
 		case "/api":
 			fmt.Fprint(w, "[]")
@@ -42,8 +45,8 @@ func TestOpenAndCloseWithAllObservers(t *testing.T) {
 			fmt.Fprint(w, "OK")
 		case "/rest/db/status", "/v1/graphql", "/api/status/progress":
 			name := map[string]string{
-				"/rest/db/status": syncthingObserver, "/v1/graphql": hardcoverObserver,
-				"/api/status/progress": bridgeObserver,
+				"/rest/db/status": poll.SyncthingObserver, "/v1/graphql": poll.HardcoverObserver,
+				"/api/status/progress": poll.BridgeObserver,
 			}[r.URL.Path]
 			if _, err := io.Copy(io.Discard, r.Body); err != nil {
 				t.Errorf("read %s fixture request: %v", name, err)
@@ -87,18 +90,18 @@ func TestOpenAndCloseWithAllObservers(t *testing.T) {
 		},
 	}
 	db := testDB(t, opts.DBPath)
-	if err := db.saveSeries(t.Context(), testSeries(t, 17, "Oz"), nowUTC(wallClock{})); err != nil {
+	if err := db.SaveSeries(t.Context(), testSeries(t, 17, "Oz"), poll.NowUTC(poll.WallClock{})); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.setFollowed(t.Context(), 17, true); err != nil {
+	if err := db.SetFollowed(t.Context(), 17, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.replaceMatchResults(t.Context(), absID, []bookMatch{
+	if err := db.ReplaceMatchResults(t.Context(), absID, []store.BookMatch{
 		{BookID: 101, ItemID: "fixture-audio", Audiobook: "owned", Provenance: "isbn_asin"},
 	}, nil, nil, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.db.Close(); err != nil {
+	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -112,7 +115,7 @@ func TestOpenAndCloseWithAllObservers(t *testing.T) {
 		cancel()
 		h.Close()
 	}()
-	want := []string{grimmoryID, lazyLibrarianID, bookBridgeID, bookdropObserver, syncthingObserver, hardcoverObserver, bridgeObserver}
+	want := []string{grimmoryID, lazyLibrarianID, bookBridgeID, poll.BookdropObserver, poll.SyncthingObserver, poll.HardcoverObserver, poll.BridgeObserver}
 	if got := h.EnabledSources(); !slices.Equal(got, want) {
 		t.Fatalf("enabled sources = %v, want %v", got, want)
 	}
@@ -123,7 +126,7 @@ func TestOpenAndCloseWithAllObservers(t *testing.T) {
 	for range 4 {
 		observed = append(observed, await(t, started))
 	}
-	want = []string{bridgeObserver, bookdropObserver, hardcoverObserver, syncthingObserver}
+	want = []string{poll.BridgeObserver, poll.BookdropObserver, poll.HardcoverObserver, poll.SyncthingObserver}
 	slices.Sort(observed)
 	if !slices.Equal(observed, want) {
 		t.Fatalf("started observers = %v, want %v", observed, want)
@@ -139,25 +142,22 @@ func TestOpenAndCloseWithAllObservers(t *testing.T) {
 		observed = append(observed, await(t, canceled))
 	}
 	slices.Sort(observed)
-	want = []string{bridgeObserver, hardcoverObserver, syncthingObserver}
+	want = []string{poll.BridgeObserver, poll.HardcoverObserver, poll.SyncthingObserver}
 	if !slices.Equal(observed, want) {
 		t.Fatalf("canceled observers = %v, want %v", observed, want)
 	}
-	if err := h.poller.db.db.PingContext(t.Context()); err == nil {
+	if _, _, err := h.db.LoadSnapshot(t.Context(), absID, "fixture"); err == nil {
 		t.Fatal("Close left the database open")
 	}
 }
 
 func TestSeriesPreviewSaveFailureOmitsPrivateDetails(t *testing.T) {
 	h, db := setupSeries(t)
-	h.series.source = &fixtureDirectory{result: testSeries(t, 17, "Oz")}
-	if _, err := db.db.ExecContext(t.Context(), `
-		CREATE TRIGGER reject_preview BEFORE INSERT ON series_cache BEGIN
-			SELECT RAISE(ABORT, 'fixture private database detail');
-		END
-	`); err != nil {
-		t.Fatal(err)
-	}
+	h.series.source = &fixtureDirectory{result: testSeries(t, 17, "Oz"), beforeReturn: func() {
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}}
 	var output bytes.Buffer
 	original := log.Writer()
 	log.SetOutput(&output)
@@ -166,7 +166,7 @@ func TestSeriesPreviewSaveFailureOmitsPrivateDetails(t *testing.T) {
 		t.Fatal("expected preview save failure")
 	}
 	got := output.String()
-	if !strings.Contains(got, "save series preview error_class=") || strings.Contains(got, "fixture private database detail") {
+	if !strings.Contains(got, "save series preview error_class=") || strings.Contains(got, "database is closed") {
 		t.Errorf("expected sanitized preview save failure, got %q", got)
 	}
 }
@@ -215,7 +215,7 @@ func TestSharedGrimmoryLogin(t *testing.T) {
 		LazyLibrarianURL: "https://downloads.example.org", LazyAPIKey: "fixture-key"}
 	clients := u.connect()
 	_, db := setupSeries(t)
-	h, err := newSeriesHub(t.Context(), db, clients, wallClock{})
+	h, err := newSeriesHub(t.Context(), db, clients, poll.WallClock{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,10 +227,10 @@ func TestSharedGrimmoryLogin(t *testing.T) {
 			return err
 		},
 		func(ctx context.Context) error {
-			return h.catalogs[0].fetch(ctx, newMatchIndex(), func(adapters.CatalogBook) {})
+			return h.catalogs[0].fetch(ctx, match.NewIndex[int](), func(adapters.CatalogBook) {})
 		},
 		func(ctx context.Context) error {
-			files, err := h.observations.bookdrop(ctx)
+			files, err := h.observations.Bookdrop(ctx)
 			if err == nil && (len(files) != 2 || files[0].FileName != "first.epub" || files[1].FileName != "second.epub") {
 				return fmt.Errorf("unexpected Bookdrop files: %+v", files)
 			}
@@ -273,51 +273,52 @@ func TestSeriesFingerprintPreservesLegacyMatches(t *testing.T) {
 			clients := u.connect()
 			saveWantedBooks(t, db, journeyTestTime, clients.jobs[2].sourceKey,
 				adapters.WantedBook{Book: adapters.CatalogBook{ID: "fixture"}, Format: "ebook", State: "transit"})
-			id := journeyBookKey(clients.jobs[2].sourceKey, "fixture") + ":ebook"
+			id := store.JourneyBookKey(clients.jobs[2].sourceKey, "fixture") + ":ebook"
 			for _, job := range clients.jobs {
 				legacy := hashSource(base + "/")
 				if job.id == grimmoryID {
 					legacy = hashSource(base+"/", reader)
 				}
-				for _, statement := range []struct {
-					sql   string
-					value string
-				}{
-					{"INSERT INTO series_match_sources VALUES (?, ?)", legacy},
-					{"INSERT INTO series_matches VALUES (1, ?, ?, 'owned', '', 'title')", "fixture"},
-					{"INSERT INTO series_match_issues VALUES (2, ?, ?)", "failed"},
-				} {
-					if _, err := db.db.ExecContext(ctx, statement.sql, job.id, statement.value); err != nil {
-						t.Fatal(err)
-					}
+				if err := db.CheckMatchSource(ctx, job.id, legacy); err != nil {
+					t.Fatal(err)
+				}
+				var arrivals map[string][]store.Arrival
+				if job.id == absID {
+					arrivals = map[string][]store.Arrival{id: {{ItemID: "fixture", Ebook: true}}}
+				}
+				if err := db.ReplaceMatchResults(ctx, job.id, []store.BookMatch{{BookID: 1, ItemID: "fixture", Ebook: "owned"}},
+					map[store.MatchIssue]bool{{BookID: 2, Source: job.id, Reason: "failed"}: true}, arrivals, journeyTestTime); err != nil {
+					t.Fatal(err)
 				}
 			}
-			if _, err := db.db.ExecContext(ctx, "INSERT INTO book_journey_links VALUES (?, 'abs', 'fixture', 1, 0)", id); err != nil {
+			if _, err := newSeriesHub(ctx, db, clients, poll.WallClock{}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := newSeriesHub(ctx, db, clients, wallClock{}); err != nil {
-				t.Fatal(err)
+			matches, err := db.Matches(ctx)
+			if err != nil || len(matches[1]) != 3 {
+				t.Fatalf("legacy Matches = %+v, %v", matches, err)
 			}
-			for _, job := range clients.jobs {
-				var key string
-				if err := db.db.QueryRowContext(ctx, "SELECT fingerprint FROM series_match_sources WHERE source = ?", job.id).Scan(&key); err != nil || key != job.sourceKey {
-					t.Fatalf("%s fingerprints differ, error: %v", job.id, err)
-				}
+			issues, err := db.MatchIssues(ctx)
+			if err != nil || len(issues) != 3 {
+				t.Fatalf("legacy Match issues = %+v, %v", issues, err)
 			}
-			for table, want := range map[string]int{"series_matches": 3, "series_match_issues": 3, "book_journey_links": 1} {
-				var count int
-				if err := db.db.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != want {
-					t.Fatalf("%s count = %d, want %d, error: %v", table, count, want, err)
-				}
+			links, err := db.JourneyLinks(ctx, clients.jobs[2].sourceKey, store.JourneyBookKey(clients.jobs[2].sourceKey, "fixture"))
+			if err != nil || len(links) != 1 {
+				t.Fatalf("legacy Journey links = %+v, %v", links, err)
 			}
 
 			u.GrimmoryUsername = "another-fixture"
-			if _, err := newSeriesHub(ctx, db, u.connect(), wallClock{}); err != nil {
+			if _, err := newSeriesHub(ctx, db, u.connect(), poll.WallClock{}); err != nil {
 				t.Fatal(err)
 			}
-			var count int
-			if err := db.db.QueryRow("SELECT count(*) FROM series_matches WHERE source = ?", grimmoryID).Scan(&count); err != nil || count != 0 {
-				t.Fatalf("changed Grimmory sign-in retained %d matches, error: %v", count, err)
+			matches, err = db.Matches(ctx)
+			if err != nil || len(matches[1]) != 2 {
+				t.Fatalf("Matches after changing Grimmory sign-in = %+v, %v", matches, err)
+			}
+			for _, item := range matches[1] {
+				if item.Source == grimmoryID {
+					t.Fatal("changed Grimmory sign-in retained a Match")
+				}
 			}
 		})
 	}
@@ -339,12 +340,12 @@ func TestAdapterFailureLogOmitsPrivateDetails(t *testing.T) {
 	original := log.Writer()
 	log.SetOutput(&output)
 	t.Cleanup(func() { log.SetOutput(original) })
-	p := &poller{clock: wallClock{}, data: make(map[string]snapshot)}
-	if err := p.refresh(t.Context(), job); err == nil {
+	p := poll.New(poll.WallClock{})
+	if err := p.Refresh(t.Context(), job.id, job.interval, job.fetch, nil); err == nil {
 		t.Fatal("expected adapter failure")
 	}
-	logFailure("adapter", fmt.Errorf("%s: %s", marker, upstream.URL))
-	logFailure("adapter", adapters.Failure{Code: marker})
+	poll.LogFailure("adapter", fmt.Errorf("%s: %s", marker, upstream.URL))
+	poll.LogFailure("adapter", adapters.Failure{Code: marker})
 	got := output.String()
 	if !strings.Contains(got, "abs code=http_error status=401") || !strings.Contains(got, "error_class=") {
 		t.Errorf("log lacks the failure code, status or error class: %s", got)
@@ -364,12 +365,12 @@ func TestNeedsAttentionHealthHintsAndVersion(t *testing.T) {
 	}})
 	h.intervals[grimmoryID] = time.Minute
 	now := time.Now()
-	h.poller.data[grimmoryID] = snapshot{staleSince: now,
-		failure: &adapters.Failure{Code: "http_error", Status: http.StatusUnauthorized}}
-	h.series.observerHealth.record(bookdropObserver, adapters.Failure{Code: "missing_credentials"})
-	h.series.observerHealth.record(syncthingObserver, adapters.Failure{Code: "http_error", Status: http.StatusForbidden})
+	h.poller.Seed(grimmoryID, poll.Snapshot{StaleSince: now,
+		Failure: &adapters.Failure{Code: "http_error", Status: http.StatusUnauthorized}})
+	h.series.observerHealth.Record(poll.BookdropObserver, adapters.Failure{Code: "missing_credentials"})
+	h.series.observerHealth.Record(poll.SyncthingObserver, adapters.Failure{Code: "http_error", Status: http.StatusForbidden})
 	h.series.source = &fixtureDirectory{err: adapters.Failure{Code: "http_error", Status: http.StatusTooManyRequests}}
-	h.series.observerHealth.record(bridgeObserver, adapters.Failure{Code: "bridge_remote_auth_refused", Status: http.StatusUnauthorized})
+	h.series.observerHealth.Record(poll.BridgeObserver, adapters.Failure{Code: "bridge_remote_auth_refused", Status: http.StatusUnauthorized})
 	get := func(path string, admin bool, status int) string {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -401,8 +402,8 @@ func TestNeedsAttentionHealthHintsAndVersion(t *testing.T) {
 		}
 	}
 	h.trusted = []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")}
-	h.series.observerHealth.record(syncthingObserver, nil)
-	h.series.observerHealth.record(bridgeObserver, adapters.Failure{Code: "bridge_web_auth_required"})
+	h.series.observerHealth.Record(poll.SyncthingObserver, nil)
+	h.series.observerHealth.Record(poll.BridgeObserver, adapters.Failure{Code: "bridge_web_auth_required"})
 	body := get("/", true, http.StatusOK)
 	if strings.Contains(body, hints[0]) || strings.Contains(body, "Check SYNCTHING_API_KEY") ||
 		!strings.Contains(body, "BookBridge progress requires web login") {
@@ -413,8 +414,8 @@ func TestNeedsAttentionHealthHintsAndVersion(t *testing.T) {
 func TestBookBridgePartialFailureRetriesAndKeepsGoodProgress(t *testing.T) {
 	h, db := setupSeries(t)
 	entry := testSeries(t, 17, "Oz")
-	if err := db.replaceMatchResults(t.Context(), absID,
-		[]bookMatch{{BookID: 101, Source: absID, ItemID: "fixture-audio"}}, nil, nil, journeyTestTime); err != nil {
+	if err := db.ReplaceMatchResults(t.Context(), absID,
+		[]store.BookMatch{{BookID: 101, Source: absID, ItemID: "fixture-audio"}}, nil, nil, journeyTestTime); err != nil {
 		t.Fatal(err)
 	}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -432,8 +433,8 @@ func TestBookBridgePartialFailureRetriesAndKeepsGoodProgress(t *testing.T) {
 	}
 	h.series.bridge = bridge
 	h.series.positions = map[string]map[int]adapters.ReadPosition{"fixture-denied": {101: {Fraction: 0.2}}}
-	err = h.series.refreshBridge(t.Context(), indexSeries([]cachedSeries{{Series: entry}}))
-	if failure := safeFailure(err); failure.Code != "bridge_remote_auth_refused" || failure.Status != http.StatusUnauthorized {
+	err = h.series.refreshBridge(t.Context(), indexSeries([]store.CachedSeries{{Series: entry}}))
+	if failure := poll.SafeFailure(err); failure.Code != "bridge_remote_auth_refused" || failure.Status != http.StatusUnauthorized {
 		t.Fatalf("expected a retryable authentication failure, got %v", err)
 	}
 	if h.series.positions["fixture-ok"][101].Fraction != 0.42 || h.series.positions["fixture-denied"][101].Fraction != 0.2 {
@@ -443,7 +444,7 @@ func TestBookBridgePartialFailureRetriesAndKeepsGoodProgress(t *testing.T) {
 
 func TestNoReferrerFormRequiresSameOriginAndCSRF(t *testing.T) {
 	h, _ := setupSeries(t)
-	reader := visitor{Username: "fixture-reader"}
+	reader := reader{Username: "fixture-reader"}
 	for _, tc := range []struct {
 		name, origin, fetchSite string
 		validToken, want        bool

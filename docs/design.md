@@ -18,8 +18,8 @@ counts underneath.
   30 s, 60 s and 2 min, bounded by their normal schedule.
   The page refreshes from that cache. API keys stay in the stack env and never reach the browser. Responses are
   filtered by the viewer's groups.
-- Matching the same book across services: ISBN or Hardcover ID first, then normalised title plus author surname,
-  plus a manual link/unlink correction stored in SQLite.
+- Matching the same Book across Services uses Hardcover ID first, then ISBN or ASIN, then normalized title and full
+  author name. A surname can be used when one name is incomplete.
 - SQLite in the hub's appdata folder holds Journey history for 90 days after arrival or after the Format leaves
   the observed acquisition stages. Manual links are kept indefinitely.
 - When a service is down, the hub shows its last known data with a "Stale since" marker and a red badge.
@@ -63,7 +63,8 @@ their visible Home card. Book pages are reached through those cards or a Series.
 - The hub keeps its own **followed** list (admins follow or unfollow on a series page). LazyLibrarian keeps its
   own Active setting for downloading.
 - Only books in followed series (plus anything in progress or on the way) are matched across services: Hardcover
-  ID first (LazyLibrarian `hc_id`, Grimmory `hardcover_book_id`), then ISBN/ASIN, then title plus author surname.
+  ID first (LazyLibrarian `hc_id`, Grimmory `hardcover_book_id`), then ISBN/ASIN, then title and full author name.
+  A surname can be used when one name is incomplete.
 - Novellas and short stories sit in order as smaller cards, with a "novels only" toggle. A book in several series
   appears in each and shares its state. Omnibuses are their own card at their position, labelled with their range,
   and ownership is tracked independently for the Books inside. An Omnibus without an explicit Position sorts after

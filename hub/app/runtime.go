@@ -1,0 +1,137 @@
+package app
+
+import (
+	"context"
+	"crypto/rand"
+	"net/http"
+	"net/netip"
+	"time"
+
+	"github.com/jshauns81/library/hub/adapters"
+	"github.com/jshauns81/library/hub/poll"
+	"github.com/jshauns81/library/hub/store"
+)
+
+type Options struct {
+	ConfigPath                                   string
+	Title, Version                               string
+	AdminGroup                                   string
+	DBPath                                       string
+	Upstreams                                    Upstreams
+	WantedLimit, DownloadingLimit, BookdropLimit time.Duration
+	// TrustedProxies limits which peers may send requests (and so the
+	// X-authentik-* identity headers). Empty trusts every peer, which is only
+	// safe when nothing but the auth proxy can reach the hub.
+	TrustedProxies []netip.Prefix
+}
+
+func Open(ctx context.Context, opts Options) (*Server, error) {
+	if opts.Version == "" {
+		opts.Version = "dev"
+	}
+	startup, done := context.WithTimeout(ctx, store.Timeout)
+	defer done()
+	db, err := store.Open(startup, opts.DBPath)
+	if err != nil {
+		return nil, err
+	}
+	clock := poll.WallClock{}
+	h := &Server{
+		configPath: opts.ConfigPath, title: opts.Title, version: opts.Version, adminGroup: opts.AdminGroup, trusted: opts.TrustedProxies,
+		poller:        poll.New(clock),
+		db:            db,
+		intervals:     make(map[string]time.Duration),
+		journeyLimits: journeyLimits{opts.WantedLimit, opts.DownloadingLimit, opts.BookdropLimit},
+	}
+	clients := opts.Upstreams.connect()
+	h.series, err = newSeriesHub(startup, db, clients, clock)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	rand.Read(h.csrfKey[:])
+	jobs := clients.jobs
+	for _, job := range jobs {
+		data, at, err := db.LoadSnapshot(startup, job.id, job.sourceKey)
+		if err != nil {
+			poll.LogFailure("load snapshot "+job.id, err)
+		}
+		h.poller.Seed(job.id, poll.Snapshot{Data: data, UpdatedAt: at, StaleSince: at})
+		h.intervals[job.id] = job.interval
+	}
+
+	runCtx, stop := context.WithCancel(ctx)
+	h.stop = stop
+	h.workers.Go(func() { h.series.run(runCtx, clock, opts.Upstreams.LibraryInterval) })
+	if h.series.source != nil {
+		h.workers.Go(func() { h.series.loadPreviews(runCtx) })
+	}
+	for _, job := range jobs {
+		h.workers.Go(func() {
+			poll.Schedule(runCtx, clock, job.interval, nil, func(ctx context.Context) error {
+				return h.poller.Refresh(ctx, job.id, job.interval, job.fetch, func(ctx context.Context, data adapters.Data, at time.Time) error {
+					ctx, cancel := context.WithTimeout(ctx, store.Timeout)
+					defer cancel()
+					if job.id == lazyLibrarianID {
+						return db.SaveAcquisition(ctx, job.sourceKey, data, at, h.series.observations.Active)
+					}
+					return db.SaveSnapshot(ctx, job.id, job.sourceKey, data, at)
+				})
+			})
+		})
+	}
+	h.workers.Go(func() {
+		client := &http.Client{Timeout: poll.ProbeTimeout, CheckRedirect: poll.CheckRedirect}
+		poll.Schedule(runCtx, clock, poll.ProbeInterval, nil, func(ctx context.Context) error {
+			cfg, err := loadConfig(h.configPath)
+			if err == nil {
+				h.cache.Refresh(ctx, client, cfg.probeTargets(), clock)
+			} else if ctx.Err() == nil {
+				poll.LogFailure("load services configuration", err)
+			}
+			return err
+		})
+	})
+	startObserver := func(refresh func(context.Context, poll.Clock) error) {
+		h.workers.Go(func() {
+			poll.Schedule(runCtx, clock, clients.upstreams.DownloadInterval, nil, func(ctx context.Context) error {
+				return refresh(ctx, clock)
+			})
+		})
+	}
+	if h.series.observations.Bookdrop != nil {
+		startObserver(h.series.refreshBookdrop)
+	}
+	if h.series.observations.Syncthing != nil {
+		startObserver(h.series.refreshSyncthing)
+	}
+	return h, nil
+}
+
+func (h *Server) EnabledSources() []string {
+	var names []string
+	for _, id := range []string{absID, grimmoryID, lazyLibrarianID, bookBridgeID} {
+		if _, ok := h.intervals[id]; ok {
+			names = append(names, id)
+		}
+	}
+	if h.series.observations.Bookdrop != nil {
+		names = append(names, poll.BookdropObserver)
+	}
+	if h.series.observations.Syncthing != nil {
+		names = append(names, poll.SyncthingObserver)
+	}
+	if h.series.source != nil {
+		names = append(names, poll.HardcoverObserver)
+	}
+	if h.series.bridge != nil {
+		names = append(names, poll.BridgeObserver)
+	}
+	return names
+}
+
+func (h *Server) Close() error {
+	h.stop()
+	h.workers.Wait()
+	return h.db.Close()
+}

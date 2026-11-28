@@ -135,7 +135,11 @@ func requestFailure(ctx context.Context) Failure {
 }
 
 func (c client) json(ctx context.Context, method, path, token string, body []byte, dst any) error {
-	result, err := c.request(ctx, method, path, token, body)
+	return c.jsonWithHeaders(ctx, method, path, token, body, nil, dst)
+}
+
+func (c client) jsonWithHeaders(ctx context.Context, method, path, token string, body []byte, headers http.Header, dst any) error {
+	result, err := c.requestWithHeaders(ctx, method, path, token, body, headers)
 	if err != nil {
 		return err
 	}

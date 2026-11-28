@@ -7,15 +7,15 @@ import (
 	"github.com/jshauns81/library/hub/adapters"
 )
 
-type visitor struct {
+type reader struct {
 	Username string `json:"username"`
 	Name     string `json:"name"`
 	Email    string `json:"-"`
 	Admin    bool   `json:"admin"`
 }
 
-func readVisitor(headers http.Header, adminGroup string) visitor {
-	who := visitor{
+func readReader(headers http.Header, adminGroup string) reader {
+	who := reader{
 		Username: headers.Get("X-authentik-username"),
 		Name:     headers.Get("X-authentik-name"),
 		Email:    headers.Get("X-authentik-email"),
@@ -35,7 +35,7 @@ func readVisitor(headers http.Header, adminGroup string) visitor {
 	return who
 }
 
-func visibleServices(services []service, who visitor) []service {
+func visibleServices(services []service, who reader) []service {
 	if who.Admin {
 		return services
 	}
@@ -49,7 +49,7 @@ func visibleServices(services []service, who visitor) []service {
 }
 
 // Match a single account. An ambiguous identity must never expose either account.
-func matchReader(readers []adapters.Reader, who visitor, aliases map[string]string) *adapters.Reader {
+func matchReader(readers []adapters.Reader, who reader, aliases map[string]string) *adapters.Reader {
 	username := strings.TrimSpace(who.Username)
 	email := strings.TrimSpace(who.Email)
 	var mapped string

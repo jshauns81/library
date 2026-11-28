@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jshauns81/library/hub/adapters"
+	"github.com/jshauns81/library/hub/poll"
 )
 
 func TestDashboardFiltersSectionsAndEscapesProgress(t *testing.T) {
@@ -28,10 +29,10 @@ func TestDashboardFiltersSectionsAndEscapesProgress(t *testing.T) {
 		intervals: map[string]time.Duration{
 			absID: 5 * time.Minute, grimmoryID: 5 * time.Minute, lazyLibrarianID: 30 * time.Second, bookBridgeID: 30 * time.Second,
 		},
-		poller: &poller{clock: &fakeClock{now: now}, data: map[string]snapshot{
+		poller: newTestPoller(&fakeClock{now: now}, map[string]poll.Snapshot{
 			absID: {
-				updatedAt: now.Add(-time.Minute), staleSince: now, failure: &adapters.Failure{Code: "timeout"},
-				data: adapters.Data{
+				UpdatedAt: now.Add(-time.Minute), StaleSince: now, Failure: &adapters.Failure{Code: "timeout"},
+				Data: adapters.Data{
 					Counts: []adapters.Count{{Label: "Books", Value: 7}},
 					Recent: []adapters.Item{{ID: "island", Title: "Treasure Island"}},
 					Readers: []adapters.Reader{
@@ -45,14 +46,14 @@ func TestDashboardFiltersSectionsAndEscapesProgress(t *testing.T) {
 				},
 			},
 			grimmoryID: {
-				updatedAt: now,
-				data:      adapters.Data{Recent: []adapters.Item{{ID: "12", Title: "The Secret Garden"}}},
+				UpdatedAt: now,
+				Data:      adapters.Data{Recent: []adapters.Item{{ID: "12", Title: "The Secret Garden"}}},
 			},
 			lazyLibrarianID: {
-				updatedAt: now, data: adapters.Data{Counts: []adapters.Count{{Label: "Wanted", Value: 13}}},
+				UpdatedAt: now, Data: adapters.Data{Counts: []adapters.Count{{Label: "Wanted", Value: 13}}},
 			},
-			bookBridgeID: {updatedAt: now},
-		}},
+			bookBridgeID: {UpdatedAt: now},
+		}),
 	}
 	call := func(path, email, groups string) string {
 		t.Helper()
@@ -150,14 +151,15 @@ func TestOpenServesSavedDataWhileUpstreamRefreshRuns(t *testing.T) {
 		},
 	}
 	db := testDB(t, opts.DBPath)
-	saved := snapshot{
-		updatedAt: time.Now().UTC(),
-		data:      adapters.Data{Recent: []adapters.Item{{ID: "island", Title: "Treasure Island"}}},
+	saved := poll.Snapshot{
+		UpdatedAt: time.Now().UTC(),
+		Data:      adapters.Data{Recent: []adapters.Item{{ID: "island", Title: "Treasure Island"}}},
 	}
-	if err := db.save(t.Context(), opts.Upstreams.connect().jobs[0], saved); err != nil {
+	job := opts.Upstreams.connect().jobs[0]
+	if err := db.SaveSnapshot(t.Context(), job.id, job.sourceKey, saved.Data, saved.UpdatedAt); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.db.Close(); err != nil {
+	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
 	handler, err := Open(t.Context(), opts)
@@ -186,9 +188,9 @@ func TestNeverFetchedServiceIsUnavailableNotStale(t *testing.T) {
 	handler := &Server{
 		configPath: writeConfig(t, cfg), adminGroup: "hub-admins",
 		intervals: map[string]time.Duration{grimmoryID: 5 * time.Minute},
-		poller: &poller{clock: &fakeClock{now: now}, data: map[string]snapshot{
-			grimmoryID: {staleSince: now, failure: &adapters.Failure{Code: "connection_error"}},
-		}},
+		poller: newTestPoller(&fakeClock{now: now}, map[string]poll.Snapshot{
+			grimmoryID: {StaleSince: now, Failure: &adapters.Failure{Code: "connection_error"}},
+		}),
 	}
 	get := func(path string) string {
 		t.Helper()
@@ -206,5 +208,19 @@ func TestNeverFetchedServiceIsUnavailableNotStale(t *testing.T) {
 	}
 	if html := get("/"); strings.Contains(html, "Stale since") || !strings.Contains(html, "Library unavailable") {
 		t.Errorf("never-fetched library rendered as stale: %s", html)
+	}
+}
+
+func TestContinueSeriesLinksPreserveInput(t *testing.T) {
+	const originalURL = "/books/reading/abs/copy"
+	sections := []continueSection{{ID: absID, Items: []dashboardItem{
+		{Item: adapters.Item{ID: "copy"}, BookURL: originalURL},
+	}}}
+	got := continueWithSeriesLinks(sections, map[string]string{absID + "\x00copy": "/series/17/books/101"})
+	if got[0].Items[0].BookURL != "/series/17/books/101" || got[0].Items[0].TimelineURL != "/series/17#book-101" {
+		t.Fatalf("Continue links = %+v", got)
+	}
+	if sections[0].Items[0].BookURL != originalURL || sections[0].Items[0].TimelineURL != "" {
+		t.Fatalf("Continue input changed: %+v", sections)
 	}
 }

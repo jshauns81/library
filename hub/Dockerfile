@@ -3,6 +3,9 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY adapters/*.go ./adapters/
+COPY match/*.go ./match/
+COPY poll/*.go ./poll/
+COPY store/*.go ./store/
 COPY app/*.go app/page.html app/series.html app/services.example.json ./app/
 COPY app/assets/ ./app/assets/
 COPY cmd/ ./cmd/

@@ -13,27 +13,28 @@ import (
 	"time"
 
 	"github.com/jshauns81/library/hub/adapters"
+	"github.com/jshauns81/library/hub/poll"
+	"github.com/jshauns81/library/hub/store"
 )
 
 var journeyTestTime = time.Date(2026, 1, 4, 12, 0, 0, 0, time.UTC)
 
-func saveWantedBooks(t *testing.T, db *snapshotDB, at time.Time, source string, books ...adapters.WantedBook) {
+func saveWantedBooks(t *testing.T, db *store.Store, at time.Time, source string, books ...adapters.WantedBook) {
 	t.Helper()
-	if err := db.save(t.Context(), adapterJob{id: lazyLibrarianID, sourceKey: source},
-		snapshot{data: adapters.Data{WantedBooks: books}, updatedAt: at}); err != nil {
+	if err := db.SaveAcquisition(t.Context(), source, adapters.Data{WantedBooks: books}, at, nil); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func testJourney(t *testing.T, db *snapshotDB, source, id, format string) (journey, []journeyStep) {
+func testJourney(t *testing.T, db *store.Store, source, id, format string) (store.Journey, []store.JourneyStep) {
 	t.Helper()
-	journeys, err := readJourneys(t.Context(), db.db, source, journeyBookKey(source, id))
+	journeys, err := db.Journeys(t.Context(), source, store.JourneyBookKey(source, id))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, j := range journeys {
 		if j.Format == format {
-			steps, err := db.journeySteps(t.Context(), j.ID)
+			steps, err := db.JourneySteps(t.Context(), j.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -41,7 +42,7 @@ func testJourney(t *testing.T, db *snapshotDB, source, id, format string) (journ
 		}
 	}
 	t.Fatalf("missing Journey for %s in %s", id, format)
-	return journey{}, nil
+	return store.Journey{}, nil
 }
 
 func TestJourneyTransitionsRestartAndRetention(t *testing.T) {
@@ -60,21 +61,21 @@ func TestJourneyTransitionsRestartAndRetention(t *testing.T) {
 	// A change mid-poll can return both observations for the same Format.
 	saveWantedBooks(t, db, downloading, source, snatch, wantedEbook, wantedAudio)
 
-	if err := db.db.Close(); err != nil {
+	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
 	db = testDB(t, path)
 	saveWantedBooks(t, db, downloading.Add(time.Minute), source, wantedAudio)
 	j, steps := testJourney(t, db, source, "oz", "ebook")
-	if j.Stage != stageDownloading || !j.Hidden || !slices.Equal(steps, []journeyStep{
-		{stageWanted, created}, {stageDownloading, downloading},
+	if j.Stage != store.StageDownloading || !j.Hidden || !slices.Equal(steps, []store.JourneyStep{
+		{Stage: store.StageWanted, At: created}, {Stage: store.StageDownloading, At: downloading},
 	}) {
 		t.Fatalf("Journey after restart: %+v, steps %+v", j, steps)
 	}
 
 	h := &seriesHub{db: db, journeySource: source}
 	entry := testSeries(t, 17, "Oz")
-	index := indexSeries([]cachedSeries{{Series: entry}})
+	index := indexSeries([]store.CachedSeries{{Series: entry}})
 	targets, err := h.journeyTargets(t.Context(), index)
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +88,7 @@ func TestJourneyTransitionsRestartAndRetention(t *testing.T) {
 	if err := h.refreshMatches(t.Context(), ebookShelf, index, targets, func() time.Time { return arrived }); err == nil {
 		t.Fatal("partial catalogue refresh should fail")
 	}
-	if current, _ := testJourney(t, db, source, "oz", "ebook"); current.Stage != stageDownloading {
+	if current, _ := testJourney(t, db, source, "oz", "ebook"); current.Stage != store.StageDownloading {
 		t.Fatal("a Match from a partial catalogue recorded arrival")
 	}
 	ebookShelf.fetch = func(_ context.Context, _ matchIndex, emit func(adapters.CatalogBook)) error {
@@ -100,40 +101,37 @@ func TestJourneyTransitionsRestartAndRetention(t *testing.T) {
 		}
 	}
 	j, steps = testJourney(t, db, source, "oz", "ebook")
-	if j.Stage != stageLibrary || !j.Since.Equal(arrived) || !slices.Equal(steps, []journeyStep{
-		{stageWanted, created}, {stageDownloading, downloading}, {stageLibrary, arrived},
+	if j.Stage != store.StageLibrary || !j.Since.Equal(arrived) || !slices.Equal(steps, []store.JourneyStep{
+		{Stage: store.StageWanted, At: created}, {Stage: store.StageDownloading, At: downloading}, {Stage: store.StageLibrary, At: arrived},
 	}) {
 		t.Fatalf("arrived Journey: %+v, steps %+v", j, steps)
 	}
-	if audio, _ := testJourney(t, db, source, "oz", "audiobook"); audio.Stage != stageWanted {
+	if audio, _ := testJourney(t, db, source, "oz", "audiobook"); audio.Stage != store.StageWanted {
 		t.Fatalf("ebook arrival changed the audiobook: %+v", audio)
 	}
-	links, err := db.journeyLinks(t.Context(), source, j.BookKey)
+	links, err := db.JourneyLinks(t.Context(), source, j.BookKey)
 	if err != nil || len(links) != 1 || links[0].ItemID != "20" {
 		t.Fatalf("Journey links: %+v, %v", links, err)
 	}
 
 	saveWantedBooks(t, db, arrived.Add(time.Hour), source, snatch, wantedAudio)
-	if err := db.expireJourneys(t.Context(), arrived.Add(journeyRetention-time.Second)); err != nil {
+	if err := db.ExpireJourneys(t.Context(), arrived.Add(store.JourneyRetention-time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	testJourney(t, db, source, "oz", "ebook")
-	expiry := arrived.Add(journeyRetention)
-	if err := db.expireJourneys(t.Context(), expiry); err != nil {
+	expiry := arrived.Add(store.JourneyRetention)
+	if err := db.ExpireJourneys(t.Context(), expiry); err != nil {
 		t.Fatal(err)
 	}
 	saveWantedBooks(t, db, expiry.Add(time.Minute), source, snatch, wantedAudio)
-	remaining, err := readJourneys(t.Context(), db.db, source, "")
+	remaining, err := db.Journeys(t.Context(), source, "")
 	if err != nil || len(remaining) != 1 || remaining[0].Format != "audiobook" {
 		t.Fatalf("Journeys after retention: %+v, %v", remaining, err)
 	}
-	if steps, err := db.journeySteps(t.Context(), j.ID); err != nil || len(steps) != 0 {
+	if steps, err := db.JourneySteps(t.Context(), j.ID); err != nil || len(steps) != 0 {
 		t.Fatalf("expired stage history remained: %v, %v", steps, err)
 	}
-	var orphanLinks int
-	if err := db.db.QueryRow("SELECT count(*) FROM book_journey_links WHERE journey_id = ?", j.ID).Scan(&orphanLinks); err != nil || orphanLinks != 0 {
-		t.Fatalf("expired Journey kept %d Service links: %v", orphanLinks, err)
-	}
+
 }
 
 func TestJourneyHiddenWantedCanReturn(t *testing.T) {
@@ -165,17 +163,17 @@ func TestJourneyDownloadThatDisappearsExpiresWithoutArrival(t *testing.T) {
 	saveWantedBooks(t, db, ended, source)
 	saveWantedBooks(t, db, ended.Add(time.Hour), source)
 	j, _ := testJourney(t, db, source, book.Book.ID, book.Format)
-	if j.Stage != stageDownloading || !j.Hidden {
+	if j.Stage != store.StageDownloading || !j.Hidden {
 		t.Fatalf("disappeared Downloading Journey: %+v", j)
 	}
-	if err := db.expireJourneys(t.Context(), ended.Add(journeyRetention-time.Second)); err != nil {
+	if err := db.ExpireJourneys(t.Context(), ended.Add(store.JourneyRetention-time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	testJourney(t, db, source, book.Book.ID, book.Format)
-	if err := db.expireJourneys(t.Context(), ended.Add(journeyRetention)); err != nil {
+	if err := db.ExpireJourneys(t.Context(), ended.Add(store.JourneyRetention)); err != nil {
 		t.Fatal(err)
 	}
-	if journeys, err := readJourneys(t.Context(), db.db, source, ""); err != nil || len(journeys) != 0 {
+	if journeys, err := db.Journeys(t.Context(), source, ""); err != nil || len(journeys) != 0 {
 		t.Fatalf("ended Journey survived expiry: %+v, %v", journeys, err)
 	}
 }
@@ -189,37 +187,37 @@ func TestOwnedFormatRecordsArrivalAndCanBeRequestedAgain(t *testing.T) {
 	snatched := request
 	snatched.State = "transit"
 	at := journeyTestTime
-	if err := db.replaceMatchResults(ctx, lazyLibrarianID, []bookMatch{
+	if err := db.ReplaceMatchResults(ctx, lazyLibrarianID, []store.BookMatch{
 		{BookID: 41, ItemID: book.ID, Provenance: "title_author"},
 	}, nil, nil, at); err != nil {
 		t.Fatal(err)
 	}
-	copy := bookMatch{BookID: 41, ItemID: "12", Ebook: "owned", Provenance: "hardcover_id"}
-	if err := db.replaceMatchResults(ctx, grimmoryID, []bookMatch{copy}, nil, nil, at); err != nil {
+	copy := store.BookMatch{BookID: 41, ItemID: "12", Ebook: "owned", Provenance: "hardcover_id"}
+	if err := db.ReplaceMatchResults(ctx, grimmoryID, []store.BookMatch{copy}, nil, nil, at); err != nil {
 		t.Fatal(err)
 	}
 	saveWantedBooks(t, db, at, source, request)
 	saveWantedBooks(t, db, at.Add(time.Hour), source, snatched)
 	j, steps := testJourney(t, db, source, book.ID, request.Format)
-	if j.Stage != stageLibrary || !slices.Equal(steps, []journeyStep{{stageLibrary, at}}) {
+	if j.Stage != store.StageLibrary || !slices.Equal(steps, []store.JourneyStep{{Stage: store.StageLibrary, At: at}}) {
 		t.Fatalf("already Owned Journey recorded active stages: %+v, steps %+v", j, steps)
 	}
 	retry := at.Add(2 * time.Hour)
-	if err := db.replaceMatchResults(ctx, grimmoryID, nil, nil, map[string][]journeyLibraryMatch{}, retry); err != nil {
+	if err := db.ReplaceMatchResults(ctx, grimmoryID, nil, nil, map[string][]store.Arrival{}, retry); err != nil {
 		t.Fatal(err)
 	}
 	saveWantedBooks(t, db, retry, source, request)
 	j, steps = testJourney(t, db, source, book.ID, request.Format)
-	if j.Stage != stageWanted || !slices.Equal(steps, []journeyStep{{stageWanted, retry}}) {
+	if j.Stage != store.StageWanted || !slices.Equal(steps, []store.JourneyStep{{Stage: store.StageWanted, At: retry}}) {
 		t.Fatalf("new request did not start a fresh Journey: %+v, steps %+v", j, steps)
 	}
 	arrivedAgain := retry.Add(time.Hour)
-	arrivals := map[string][]journeyLibraryMatch{j.ID: {{ItemID: copy.ItemID, Ebook: true}}}
-	if err := db.replaceMatchResults(ctx, grimmoryID, []bookMatch{copy}, nil, arrivals, arrivedAgain); err != nil {
+	arrivals := map[string][]store.Arrival{j.ID: {{ItemID: copy.ItemID, Ebook: true}}}
+	if err := db.ReplaceMatchResults(ctx, grimmoryID, []store.BookMatch{copy}, nil, arrivals, arrivedAgain); err != nil {
 		t.Fatal(err)
 	}
 	j, steps = testJourney(t, db, source, book.ID, request.Format)
-	if j.Stage != stageLibrary || !slices.Equal(steps, []journeyStep{{stageWanted, retry}, {stageLibrary, arrivedAgain}}) {
+	if j.Stage != store.StageLibrary || !slices.Equal(steps, []store.JourneyStep{{Stage: store.StageWanted, At: retry}, {Stage: store.StageLibrary, At: arrivedAgain}}) {
 		t.Fatalf("new request did not record a second arrival: %+v, steps %+v", j, steps)
 	}
 }
@@ -234,18 +232,18 @@ func TestJourneyPagesAndNeedsAttention(t *testing.T) {
 	}})
 	h.intervals[grimmoryID] = time.Minute
 	now := journeyTestTime
-	h.poller.clock = &fakeClock{now: now}
-	h.poller.data[absID] = snapshot{staleSince: now, updatedAt: now.Add(-time.Minute), data: adapters.Data{
+	h.poller = poll.New(&fakeClock{now: now})
+	h.poller.Seed(absID, poll.Snapshot{StaleSince: now, UpdatedAt: now.Add(-time.Minute), Data: adapters.Data{
 		Readers: []adapters.Reader{{Username: "test-reader", SeriesProgress: map[string]adapters.ReadPosition{
 			"audio-104": {Fraction: 0.45},
-		}}}}}
-	h.poller.data[grimmoryID] = snapshot{staleSince: now}
+		}}}}})
+	h.poller.Seed(grimmoryID, poll.Snapshot{StaleSince: now})
 
 	series := testSeries(t, 17, "Oz")
-	if err := db.saveSeries(t.Context(), series, now); err != nil {
+	if err := db.SaveSeries(t.Context(), series, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.setFollowed(t.Context(), series.ID, true); err != nil {
+	if err := db.SetFollowed(t.Context(), series.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	want := adapters.WantedBook{Format: "ebook", State: "wanted",
@@ -258,7 +256,7 @@ func TestJourneyPagesAndNeedsAttention(t *testing.T) {
 	saveWantedBooks(t, db, now.Add(-26*time.Hour), h.series.journeySource, want, snatch)
 	saveWantedBooks(t, db, now, h.series.journeySource, want, snatch, fail)
 
-	index := indexSeries([]cachedSeries{{Series: series}})
+	index := indexSeries([]store.CachedSeries{{Series: series}})
 	targets, err := h.series.journeyTargets(t.Context(), index)
 	if err != nil {
 		t.Fatal(err)
@@ -304,7 +302,7 @@ func TestJourneyPagesAndNeedsAttention(t *testing.T) {
 		}
 	}
 	const path = "/series/17/books/104"
-	external := acquisitionBookPath(journeyBookKey(h.series.journeySource, fail.Book.ID))
+	external := acquisitionBookPath(store.JourneyBookKey(h.series.journeySource, fail.Book.ID))
 	adminHome := get("/", "test-admin", true)
 	body := adminHome.Body.String()
 	attentionIndex, continueIndex := strings.Index(body, `id="needs-attention"`), strings.Index(body, `id="continue"`)
@@ -344,16 +342,16 @@ func TestJourneyWaitLimits(t *testing.T) {
 		limits journeyLimits
 		want   bool
 	}{
-		{stageWanted, 72 * time.Hour, false, journeyLimits{}, false},
-		{stageWanted, 72*time.Hour + time.Second, false, journeyLimits{}, true},
-		{stageDownloading, 24 * time.Hour, false, journeyLimits{}, false},
-		{stageDownloading, 24*time.Hour + time.Second, false, journeyLimits{}, true},
-		{stageWanted, 75 * time.Hour, true, journeyLimits{}, false},
-		{stageLibrary, 90 * 24 * time.Hour, false, journeyLimits{}, false},
-		{stageDownloading, 2 * time.Hour, false, journeyLimits{downloading: time.Hour}, true},
-		{stageWanted, 2 * time.Hour, false, journeyLimits{wanted: 3 * time.Hour}, false},
+		{store.StageWanted, 72 * time.Hour, false, journeyLimits{}, false},
+		{store.StageWanted, 72*time.Hour + time.Second, false, journeyLimits{}, true},
+		{store.StageDownloading, 24 * time.Hour, false, journeyLimits{}, false},
+		{store.StageDownloading, 24*time.Hour + time.Second, false, journeyLimits{}, true},
+		{store.StageWanted, 75 * time.Hour, true, journeyLimits{}, false},
+		{store.StageLibrary, 90 * 24 * time.Hour, false, journeyLimits{}, false},
+		{store.StageDownloading, 2 * time.Hour, false, journeyLimits{downloading: time.Hour}, true},
+		{store.StageWanted, 2 * time.Hour, false, journeyLimits{wanted: 3 * time.Hour}, false},
 	} {
-		if got := tc.limits.stuck(journey{Stage: tc.stage, Since: now.Add(-tc.wait), Hidden: tc.hidden}, clock.Now()); got != tc.want {
+		if got := tc.limits.stuck(store.Journey{Stage: tc.stage, Since: now.Add(-tc.wait), Hidden: tc.hidden}, clock.Now()); got != tc.want {
 			t.Errorf("%+v: stuck returned %t", tc, got)
 		}
 	}
@@ -365,18 +363,18 @@ func TestActiveJourneysOnSeriesAndNextCards(t *testing.T) {
 	series := testSeries(t, 17, "Oz")
 	preview := testSeries(t, 18, "Oz Preview")
 	for _, result := range []adapters.Series{series, preview} {
-		if err := db.saveSeries(t.Context(), result, journeyTestTime); err != nil {
+		if err := db.SaveSeries(t.Context(), result, journeyTestTime); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := db.setFollowed(t.Context(), series.ID, true); err != nil {
+	if err := db.SetFollowed(t.Context(), series.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	book := adapters.CatalogBook{ID: "oz", HardcoverID: 101, Title: "The Wonderful Wizard of Oz"}
 	saveWantedBooks(t, db, journeyTestTime, h.series.journeySource,
 		adapters.WantedBook{Book: book, Format: "ebook", State: "wanted"},
 		adapters.WantedBook{Book: book, Format: "audiobook", State: "transit"})
-	if err := db.replaceMatchResults(t.Context(), lazyLibrarianID, []bookMatch{
+	if err := db.ReplaceMatchResults(t.Context(), lazyLibrarianID, []store.BookMatch{
 		{BookID: book.HardcoverID, ItemID: book.ID, Provenance: "hardcover_id"},
 	}, nil, nil, journeyTestTime); err != nil {
 		t.Fatal(err)
@@ -486,7 +484,7 @@ func TestAcquisitionBookUsesEnrichedHardcoverIDForProgress(t *testing.T) {
 	if err := h.series.refreshBridge(t.Context(), index); err != nil {
 		t.Fatal(err)
 	}
-	path := acquisitionBookPath(journeyBookKey(source, "garden"))
+	path := acquisitionBookPath(store.JourneyBookKey(source, "garden"))
 	req := httptest.NewRequest(http.MethodGet, "https://hub.example.org"+path, nil)
 	req.Header.Set("X-authentik-username", "test-reader")
 	req.Header.Set("X-authentik-groups", "test-admins")
@@ -524,19 +522,19 @@ func TestJourneyOutsideFollowedSeriesRetainsAllOwningServiceLinks(t *testing.T) 
 		if err := h.series.refreshMatches(t.Context(), catalog, index, targets, func() time.Time { return at.Add(time.Hour) }); err != nil {
 			t.Fatal(err)
 		}
-		if j, _ := testJourney(t, db, h.series.journeySource, want.Book.ID, want.Format); source == absID && j.Stage != stageDownloading {
+		if j, _ := testJourney(t, db, h.series.journeySource, want.Book.ID, want.Format); source == absID && j.Stage != store.StageDownloading {
 			t.Fatal("owning the audiobook ended the ebook Journey")
 		}
 	}
 	j, _ := testJourney(t, db, h.series.journeySource, want.Book.ID, want.Format)
-	links, err := db.journeyLinks(t.Context(), h.series.journeySource, j.BookKey)
-	if err != nil || len(links) != 2 || j.Stage != stageLibrary ||
-		availability(links, "ebook") != "owned" || availability(links, "audiobook") != "owned" {
+	links, err := db.JourneyLinks(t.Context(), h.series.journeySource, j.BookKey)
+	if err != nil || len(links) != 2 || j.Stage != store.StageLibrary ||
+		store.Availability(links, "ebook") != "owned" || store.Availability(links, "audiobook") != "owned" {
 		t.Fatalf("Journey = %+v, links = %+v, error = %v", j, links, err)
 	}
 	audio := adapters.WantedBook{Book: book, Format: "audiobook", State: "wanted"}
 	saveWantedBooks(t, db, at.Add(2*time.Hour), h.series.journeySource, want, audio)
-	if j, steps := testJourney(t, db, h.series.journeySource, book.ID, audio.Format); j.Stage != stageLibrary || len(steps) != 1 {
+	if j, steps := testJourney(t, db, h.series.journeySource, book.ID, audio.Format); j.Stage != store.StageLibrary || len(steps) != 1 {
 		t.Fatalf("arrival link should complete already-Owned audio: %+v, steps %+v", j, steps)
 	}
 }
@@ -545,7 +543,7 @@ func TestJourneyMatchIssueResolution(t *testing.T) {
 	h, db := setupSeries(t)
 	series := testSeries(t, 17, "Oz")
 	series.Books[2].Book.Editions = series.Books[0].Book.Editions
-	index := indexSeries([]cachedSeries{{Series: series}})
+	index := indexSeries([]store.CachedSeries{{Series: series}})
 	catalog := seriesCatalog{id: absID, fetch: func(_ context.Context, _ matchIndex, emit func(adapters.CatalogBook)) error {
 		emit(adapters.CatalogBook{ID: "ambiguous", ISBNs: []string{"9780000000019"}, Audiobook: "owned"})
 		return nil
@@ -554,8 +552,8 @@ func TestJourneyMatchIssueResolution(t *testing.T) {
 	if err := h.series.refreshMatches(t.Context(), catalog, index, journeyTargets{}, clock); err != nil {
 		t.Fatal(err)
 	}
-	issues, err := db.matchIssues(t.Context())
-	if want := []matchIssue{{101, absID, "ambiguous"}, {102, absID, "ambiguous"}}; err != nil || !slices.Equal(issues, want) {
+	issues, err := db.MatchIssues(t.Context())
+	if want := []store.MatchIssue{{BookID: 101, Source: absID, Reason: "ambiguous"}, {BookID: 102, Source: absID, Reason: "ambiguous"}}; err != nil || !slices.Equal(issues, want) {
 		t.Fatalf("Match issues = %+v, error %v, want %+v", issues, err, want)
 	}
 	catalog.fetch = func(_ context.Context, _ matchIndex, emit func(adapters.CatalogBook)) error {
@@ -565,14 +563,14 @@ func TestJourneyMatchIssueResolution(t *testing.T) {
 	if err := h.series.refreshMatches(t.Context(), catalog, index, journeyTargets{}, clock); err != nil {
 		t.Fatal(err)
 	}
-	if issues, err := db.matchIssues(t.Context()); err != nil || len(issues) != 0 {
+	if issues, err := db.MatchIssues(t.Context()); err != nil || len(issues) != 0 {
 		t.Fatalf("resolved Match issues = %+v, error %v", issues, err)
 	}
 }
 
 func TestCommonTitleAcrossLargeCatalogDoesNotCreateMatchIssues(t *testing.T) {
 	h, db := setupSeries(t)
-	index := indexSeries([]cachedSeries{{Series: testSeries(t, 17, "Oz")}})
+	index := indexSeries([]store.CachedSeries{{Series: testSeries(t, 17, "Oz")}})
 	catalog := seriesCatalog{id: absID, fetch: func(_ context.Context, _ matchIndex, emit func(adapters.CatalogBook)) error {
 		for n := range 5000 {
 			id := fmt.Sprintf("copy-%d", n)
@@ -584,7 +582,7 @@ func TestCommonTitleAcrossLargeCatalogDoesNotCreateMatchIssues(t *testing.T) {
 	if err := h.series.refreshMatches(t.Context(), catalog, index, journeyTargets{}, func() time.Time { return journeyTestTime }); err != nil {
 		t.Fatal(err)
 	}
-	if issues, err := db.matchIssues(t.Context()); err != nil || len(issues) != 0 {
+	if issues, err := db.MatchIssues(t.Context()); err != nil || len(issues) != 0 {
 		t.Fatalf("unrelated authors should leave no Match issues: %+v, %v", issues, err)
 	}
 }
@@ -615,11 +613,11 @@ func TestArrivedJourneyAloneDoesNotScanCatalogues(t *testing.T) {
 	}
 	refresh(journeyTestTime)
 	j, _ := testJourney(t, db, h.journeySource, book.ID, want.Format)
-	if j.Stage != stageLibrary || calls != 1 {
+	if j.Stage != store.StageLibrary || calls != 1 {
 		t.Fatalf("active Journey did not arrive, stage = %s, calls = %d", j.Stage, calls)
 	}
 	refresh(journeyTestTime.Add(time.Minute))
-	links, err := db.journeyLinks(t.Context(), h.journeySource, j.BookKey)
+	links, err := db.JourneyLinks(t.Context(), h.journeySource, j.BookKey)
 	if calls != 1 || err != nil || len(links) != 1 || links[0].ItemID != "fixture-copy" {
 		t.Fatalf("refresh scanned for an arrived Journey or lost its saved link: calls = %d, links = %+v, error = %v", calls, links, err)
 	}
@@ -630,7 +628,7 @@ func TestArrivedJourneyAloneDoesNotScanCatalogues(t *testing.T) {
 	other.Book.ID, other.Book.Title = "another-fixture", "Another Fixture Book"
 	saveWantedBooks(t, db, journeyTestTime.Add(2*time.Minute), h.journeySource, want, other)
 	refresh(journeyTestTime.Add(2 * time.Minute))
-	links, err = db.journeyLinks(t.Context(), h.journeySource, j.BookKey)
+	links, err = db.JourneyLinks(t.Context(), h.journeySource, j.BookKey)
 	if calls != 2 || err != nil || len(links) != 0 {
 		t.Fatalf("catalogue scan kept a removed copy: calls = %d, links = %+v, error = %v", calls, links, err)
 	}

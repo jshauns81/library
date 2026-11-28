@@ -32,3 +32,25 @@ address. A header sent from the LAN to BookBridge's published port is rejected a
 - `hub/`: the hub image source.
 - `authentik/`: idempotent provider/app setup.
 - `docs/operations.md`: settings that live inside app databases, verification commands and gotchas.
+
+
+## Hub packages
+
+`hub/app` owns the HTTP boundary and wires the background jobs. The request
+handler checks proxy identity and verifies the origin and Reader token before
+dispatching any POST. Page rendering derives the Continue links from Matches
+using a separate copy of the view data.
+
+`hub/poll` owns scheduling, probes, cached snapshot freshness and Journey
+observers. Adapter refreshes call a persistence function supplied at startup.
+For LazyLibrarian that function asks `hub/store` to record the snapshot and its
+Journey changes in one SQLite transaction. The store also owns migrations,
+the series cache, Matches and Read records.
+
+The Services normalize their wire data in `hub/adapters`. `hub/match` shares the
+extension table and Book identity rules across catalogue and Journey matching.
+The resolver prefers Hardcover ID, then ISBN or ASIN, then title with full
+author name. It can use a surname with the title when one of the names is
+incomplete. Ties at the strongest tier stay unresolved, and a conflicting
+Hardcover ID rules out a candidate. Syncthing supplies the title and author
+from the transfer path, while Bookdrop can also supply identifiers.

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jshauns81/library/hub/adapters"
+	"github.com/jshauns81/library/hub/store"
 )
 
 type pageIdentity struct {
@@ -64,20 +65,20 @@ type nextSeries struct {
 }
 
 type seriesReader struct {
-	matches  map[int][]bookMatch
-	journeys map[int][]journey
+	matches  map[int][]store.BookMatch
+	journeys map[int][]store.Journey
 	manual   map[int]bool
 	abs      map[string]adapters.ReadPosition
 	bridge   map[int]adapters.ReadPosition
 }
 
-func (v *seriesReader) loadJourneys(ctx context.Context, h *seriesHub, series []cachedSeries) error {
-	journeys, err := readJourneys(ctx, h.db.db, h.journeySource, "")
+func (v *seriesReader) loadJourneys(ctx context.Context, h *seriesHub, series []store.CachedSeries) error {
+	journeys, err := h.db.Journeys(ctx, h.journeySource, "")
 	if err != nil || len(journeys) == 0 {
 		return err
 	}
 	canonical := canonicalJourneys(journeys, indexSeries(series), v.matches)
-	v.journeys = make(map[int][]journey)
+	v.journeys = make(map[int][]store.Journey)
 	for _, j := range journeys {
 		if id := canonical[j.ID]; id != 0 {
 			v.journeys[id] = append(v.journeys[id], j)
@@ -86,19 +87,19 @@ func (v *seriesReader) loadJourneys(ctx context.Context, h *seriesHub, series []
 	return nil
 }
 
-func (h *Server) newSeriesReader(ctx context.Context, cfg config, who visitor) (seriesReader, error) {
+func (h *Server) newSeriesReader(ctx context.Context, cfg config, who reader) (seriesReader, error) {
 	var value seriesReader
 	var err error
-	value.matches, err = h.series.db.matches(ctx)
+	value.matches, err = h.series.db.Matches(ctx)
 	if err != nil {
 		return value, err
 	}
-	value.manual, err = h.series.db.manualReads(ctx, strings.TrimSpace(who.Username))
+	value.manual, err = h.series.db.ManualReads(ctx, strings.TrimSpace(who.Username))
 	if err != nil {
 		return value, err
 	}
 	if data, ok := h.snapshot(absID, who); ok && who.Username != "" {
-		if reader := matchReader(data.data.Readers, who, cfg.IdentityMappings[absID]); reader != nil {
+		if reader := matchReader(data.Data.Readers, who, cfg.IdentityMappings[absID]); reader != nil {
 			value.abs = reader.SeriesProgress
 		}
 	}
@@ -159,14 +160,14 @@ func (v seriesReader) book(series adapters.SeriesInfo, member adapters.SeriesBoo
 	audio := journeyAvailability(v.matches[id], v.journeys[id], "audiobook")
 	result.Ebook = visibleFormatBadge("Ebook", ebook, admin)
 	result.Audio = visibleFormatBadge("Audiobook", audio, admin)
-	if canQueue && queueItem(v.matches[id]) != "" {
+	if canQueue && store.WantedItem(v.matches[id]) != "" {
 		result.QueueEbook, result.QueueAudio = ebook == "missing", audio == "missing"
 	}
 	result.Links = owningLinks(v.matches[id], services)
 	return result
 }
 
-func owningLinks(matches []bookMatch, services []service) []bookLink {
+func owningLinks(matches []store.BookMatch, services []service) []bookLink {
 	var links []bookLink
 	for _, tile := range services {
 		if tile.ID != absID && tile.ID != grimmoryID {
@@ -196,57 +197,22 @@ func badge(format, value string) formatBadge {
 	return formatBadge{format, value, labels[value]}
 }
 
-func availability(items []bookMatch, format string) string {
-	best := "missing"
-	for _, item := range items {
-		state := item.Ebook
-		if format == "audiobook" {
-			state = item.Audiobook
-		}
-		if state == "owned" {
-			return "owned"
-		}
-		if state == "transit" || (state == "wanted" && best == "missing") {
-			best = state
-		}
-	}
-	return best
-}
-
-func queueItem(items []bookMatch) string {
-	ranks := map[string]int{"hardcover_id": 3, "isbn_asin": 2, "title_author": 1}
-	best, id := 0, ""
-	for _, item := range items {
-		if item.Source != lazyLibrarianID {
-			continue
-		}
-		rank := ranks[item.Provenance]
-		switch {
-		case rank > best:
-			best, id = rank, item.ItemID
-		case rank == best:
-			id = ""
-		}
-	}
-	return id
-}
-
-func (h *Server) homeSeries(r *http.Request, cfg config, who visitor, sections []continueSection) ([]nextSeries, error) {
+func (h *Server) homeSeries(r *http.Request, cfg config, who reader) ([]nextSeries, map[string]string, error) {
 	if h.series == nil || strings.TrimSpace(who.Username) == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	ctx := r.Context()
-	followed, err := h.series.db.followed(ctx)
+	followed, err := h.series.db.Followed(ctx)
 	if err != nil || len(followed) == 0 {
-		return nil, err
+		return nil, nil, err
 	}
 	reader, err := h.newSeriesReader(ctx, cfg, who)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if who.Admin {
 		if err := reader.loadJourneys(ctx, h.series, followed); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	result := make([]nextSeries, 0, len(followed))
@@ -276,7 +242,19 @@ func (h *Server) homeSeries(r *http.Request, cfg config, who visitor, sections [
 		}
 		result = append(result, card)
 	}
+	slices.SortStableFunc(result, func(a, b nextSeries) int {
+		return cmp.Compare(a.rank(), b.rank())
+	})
+	return result, links, nil
+}
+
+func continueWithSeriesLinks(sections []continueSection, links map[string]string) []continueSection {
+	if len(links) == 0 {
+		return sections
+	}
+	sections = slices.Clone(sections)
 	for s := range sections {
+		sections[s].Items = slices.Clone(sections[s].Items)
 		for i := range sections[s].Items {
 			item := &sections[s].Items[i]
 			if path := links[sections[s].ID+"\x00"+item.ID]; path != "" {
@@ -286,10 +264,7 @@ func (h *Server) homeSeries(r *http.Request, cfg config, who visitor, sections [
 			}
 		}
 	}
-	slices.SortStableFunc(result, func(a, b nextSeries) int {
-		return cmp.Compare(a.rank(), b.rank())
-	})
-	return result, nil
+	return sections
 }
 
 func (s nextSeries) rank() int {
