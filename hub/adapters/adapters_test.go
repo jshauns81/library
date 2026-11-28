@@ -80,6 +80,9 @@ func TestAudiobookshelf(t *testing.T) {
 	if books[0].Kind != "Ebook" || *books[0].Progress != .42 || books[1].Kind != "Audiobook" || *books[1].Progress != .27 {
 		t.Errorf("unexpected progress: %+v", books)
 	}
+	if position := data.Readers[0].SeriesProgress["poems-audio"]; !position.Finished || position.Fraction != .77 {
+		t.Errorf("unexpected finished audiobook: %+v", position)
+	}
 }
 
 func TestGrimmory(t *testing.T) {

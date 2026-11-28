@@ -34,7 +34,7 @@ with no progress. Grimmory always shows recently added books.
 |---|---|---|
 | `PORT` | `8080` | HTTP listener |
 | `HUB_CONFIG` | `/config/services.json` | Tiles and identity aliases |
-| `HUB_TITLE` | Config title or `Library` | Page title override |
+| `HUB_TITLE` | Config title | Optional browser title suffix for Book Hoard |
 | `HUB_ADMIN_GROUP` | `authentik Admins` | Authentik group with admin visibility |
 | `HUB_DB` | `/data/hub.db` | Persistent SQLite file inside the container |
 | `HUB_LIBRARY_INTERVAL` | `5m` | Audiobookshelf and Grimmory refresh interval |
@@ -42,8 +42,10 @@ with no progress. Grimmory always shows recently added books.
 | `HUB_ADAPTER_TIMEOUT` | `20s` | Deadline for one full library or download fetch |
 | `ABS_URL`, `ABS_TOKEN` | Empty | Direct Audiobookshelf URL and an admin API token with access to the household libraries |
 | `GRIMMORY_URL`, `GRIMMORY_USERNAME`, `GRIMMORY_PASSWORD` | Empty | Direct Grimmory URL and a local service account with access to the household libraries |
-| `LAZYLIBRARIAN_URL`, `LAZYLIBRARIAN_API_KEY` | Empty | Direct LazyLibrarian URL and API key. The read-only key is sufficient |
+| `LAZYLIBRARIAN_URL`, `LAZYLIBRARIAN_API_KEY` | Empty | Direct LazyLibrarian URL and API key. A read-only key supports status and matching. A full API key enables requests |
 | `BOOKBRIDGE_URL` | Empty | Direct BookBridge dashboard URL |
+| `HARDCOVER_TOKEN` | Empty | Hardcover access token for series search and refresh |
+| `BOOKBRIDGE_KOSYNC_URL`, `BOOKBRIDGE_KOSYNC_ACCOUNTS` | Empty | Optional direct KOSync URL and per-reader credentials for BookBridge positions |
 
 Use upstream base URLs that the hub can reach from the SSO network. Include the
 deployment path if the service has one, such as `/lazylibrarian`. An empty base URL
@@ -79,11 +81,38 @@ before deploying. SQLite uses WAL and one writer. The database contains househol
 book metadata, service identities and reading progress, so keep the directory
 private. The journey table is reserved for the next shipping step.
 
+## Followed series
+
+An administrator can find a series by name on Home and follow it from its reading
+order page. Followed series are shared. Reading progress and manually marked books
+belong to the signed-in reader, including when a book appears in several series.
+Hardcover metadata is served from SQLite and refreshed daily. Matching compares
+the followed books with audiobook and ebook catalogue pages and with the
+corresponding LazyLibrarian authors. SQLite keeps the matches and their
+provenance. Matching runs when the followed list changes and on the library
+polling interval, at least hourly.
+
+Book Hoard reads Audiobookshelf's per-user finished state using the configured
+admin token. To include BookBridge positions, point `BOOKBRIDGE_KOSYNC_URL` at the
+KOSync listener and set `BOOKBRIDGE_KOSYNC_ACCOUNTS` privately as a JSON object.
+Each key is an Authentik username, and each value has a `username` and `key` for
+that reader's KOSync account. The hub requests positions for matched
+Audiobookshelf items and Grimmory-backed BookBridge items in that reader's device
+manifest. It uses the reader's mapped KOSync position when one is available.
+
+“Want this” requests the chosen format for an existing, unambiguous
+LazyLibrarian match. Use the full API key for this action. The auth proxy must
+preserve the request Host and set `X-Forwarded-Proto: https` for HTTPS requests
+that it forwards over HTTP so the hub can verify the form origin.
+
 ## HTTP endpoints
 
 | Endpoint | Response |
 |---|---|
 | `GET /` | Server-rendered dashboard. The visible sections refresh roughly every 20 seconds |
+| `GET /series/search` | Administrator search for a series to follow |
+| `GET /series/{id}`, `GET /series/{id}/books/{bookId}` | Reading order and book detail |
+| `POST /series/{id}`, `POST /series/{id}/books/{bookId}` | Follow or unfollow, mark as read, and request a format |
 | `GET /api/continue` | Visible library sections with personal progress or household recents |
 | `GET /api/services` | Visible service tiles with counts, health and freshness |
 | `GET /api/status` | Legacy viewer and visible tile-probe statuses |
@@ -98,8 +127,8 @@ headers are evaluated per request. Responses use `Cache-Control: no-store`.
 From the repository root, try the image with synthetic identity headers.
 
 ```sh
-docker build -t library-hub:0.4.0 hub/
-docker run -d --rm --name library-hub-smoke -p 127.0.0.1:8080:8080 library-hub:0.4.0
+docker build -t library-hub:0.5.0 hub/
+docker run -d --rm --name library-hub-smoke -p 127.0.0.1:8080:8080 library-hub:0.5.0
 curl -fsS -H 'X-authentik-username: test-reader' http://localhost:8080/
 curl -fsS -H 'X-authentik-groups: readers|authentik Admins' http://localhost:8080/api/services
 docker exec library-hub-smoke /library-hub healthcheck
@@ -108,5 +137,6 @@ docker stop library-hub-smoke
 
 Run `go test -race ./...` and `go vet ./...` from `hub/`. After merging a release,
 an annotated `vX.Y.Z` tag publishes `ghcr.io/<owner>/library-hub:X.Y.Z` (and `X.Y`). Deploy
-by setting the pinned tag in `stack/compose.yaml` and redeploying the `books` stack. Roll back
-by restoring the previous image tag.
+by setting the pinned tag in `stack/compose.yaml` and redeploying the `books` stack.
+Back up the SQLite database before upgrading to 0.5.0. Rolling back to 0.4.0
+requires restoring the previous image tag and the pre-upgrade database backup.

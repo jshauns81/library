@@ -22,12 +22,16 @@ func NewAudiobookshelf(base, token string, timeout time.Duration) (*Audiobookshe
 type absItem struct {
 	ID      string `json:"id"`
 	AddedAt int64  `json:"addedAt"`
+	Missing bool   `json:"isMissing"`
+	Invalid bool   `json:"isInvalid"`
 	Media   struct {
 		NumTracks   int    `json:"numTracks"`
 		EbookFormat string `json:"ebookFormat"`
 		Metadata    struct {
 			Title      string `json:"title"`
 			AuthorName string `json:"authorName"`
+			ISBN       string `json:"isbn"`
+			ASIN       string `json:"asin"`
 		} `json:"metadata"`
 	} `json:"media"`
 }
@@ -50,26 +54,38 @@ func (a *Audiobookshelf) Fetch(ctx context.Context) (Data, error) {
 	return Data{Counts: counts, Recent: recent, Readers: readers}, nil
 }
 
-func (a *Audiobookshelf) libraryItems(ctx context.Context) ([]Item, []Count, error) {
+type absLibrary struct {
+	ID        string `json:"id"`
+	MediaType string `json:"mediaType"`
+}
+
+func (a *Audiobookshelf) libraries(ctx context.Context) ([]absLibrary, error) {
 	var catalog struct {
-		Libraries []struct {
-			ID        string `json:"id"`
-			MediaType string `json:"mediaType"`
-		} `json:"libraries"`
+		Libraries []absLibrary `json:"libraries"`
 	}
 	if err := a.json(ctx, http.MethodGet, "/api/libraries", a.token, nil, &catalog); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if catalog.Libraries == nil {
-		return nil, nil, invalidResponse()
+		return nil, invalidResponse()
+	}
+	for _, library := range catalog.Libraries {
+		if !validABSID(library.ID) {
+			return nil, invalidResponse()
+		}
+	}
+	return catalog.Libraries, nil
+}
+
+func (a *Audiobookshelf) libraryItems(ctx context.Context) ([]Item, []Count, error) {
+	libraries, err := a.libraries(ctx)
+	if err != nil {
+		return nil, nil, err
 	}
 	var recent []Item
 	bookCount, podcastCount := 0, 0
 	var hasPodcasts bool
-	for _, library := range catalog.Libraries {
-		if !validABSID(library.ID) {
-			return nil, nil, invalidResponse()
-		}
+	for _, library := range libraries {
 		var items struct {
 			Total   *int      `json:"total"`
 			Results []absItem `json:"results"`
@@ -163,10 +179,19 @@ func (a *Audiobookshelf) readers(ctx context.Context) ([]Reader, error) {
 		if detail.MediaProgress == nil {
 			return nil, invalidResponse()
 		}
-		reader := Reader{Username: user.Username, Email: user.Email}
+		reader := Reader{Username: user.Username, Email: user.Email, SeriesProgress: make(map[string]ReadPosition)}
 		for _, progress := range detail.MediaProgress {
-			if progress.Finished || progress.Hidden || progress.EpisodeID != "" ||
-				progress.MediaItemType != "book" || !validABSID(progress.LibraryItemID) || progress.DisplayTitle == "" {
+			if progress.EpisodeID != "" || progress.MediaItemType != "book" || !validABSID(progress.LibraryItemID) {
+				continue
+			}
+			fraction := max(progress.Progress, progress.EbookProgress)
+			if progress.Finished || fraction > 0 {
+				previous := reader.SeriesProgress[progress.LibraryItemID]
+				reader.SeriesProgress[progress.LibraryItemID] = ReadPosition{
+					Fraction: max(previous.Fraction, fraction), Finished: previous.Finished || progress.Finished,
+				}
+			}
+			if progress.Finished || progress.Hidden || progress.DisplayTitle == "" {
 				continue
 			}
 			appendProgress := func(kind string, fraction float64) {

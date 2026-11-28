@@ -61,8 +61,11 @@ func serve(ctx context.Context, port string) error {
 			GrimmoryURL: os.Getenv("GRIMMORY_URL"), GrimmoryUsername: os.Getenv("GRIMMORY_USERNAME"),
 			GrimmoryPassword: os.Getenv("GRIMMORY_PASSWORD"),
 			LazyLibrarianURL: os.Getenv("LAZYLIBRARIAN_URL"), LazyAPIKey: os.Getenv("LAZYLIBRARIAN_API_KEY"),
-			BookBridgeURL:   os.Getenv("BOOKBRIDGE_URL"),
-			LibraryInterval: libraryInterval, DownloadInterval: downloadInterval, Timeout: timeout,
+			BookBridgeURL:      os.Getenv("BOOKBRIDGE_URL"),
+			HardcoverToken:     os.Getenv("HARDCOVER_TOKEN"),
+			BookBridgeSyncURL:  os.Getenv("BOOKBRIDGE_KOSYNC_URL"),
+			BookBridgeAccounts: os.Getenv("BOOKBRIDGE_KOSYNC_ACCOUNTS"),
+			LibraryInterval:    libraryInterval, DownloadInterval: downloadInterval, Timeout: timeout,
 		},
 	})
 	if err != nil {

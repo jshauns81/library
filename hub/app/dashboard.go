@@ -28,6 +28,7 @@ func timeOrNil(t time.Time) *time.Time {
 type dashboardItem struct {
 	adapters.Item
 	URL     string `json:"url,omitempty"`
+	BookURL string `json:"-"`
 	Percent int    `json:"-"`
 }
 

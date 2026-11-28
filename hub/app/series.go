@@ -1,0 +1,301 @@
+package app
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jshauns81/library/hub/adapters"
+)
+
+const seriesRefresh = 24 * time.Hour
+
+type seriesDirectory interface {
+	Search(context.Context, string) ([]adapters.SeriesInfo, error)
+	Series(context.Context, int) (adapters.Series, error)
+}
+
+type seriesCatalog struct {
+	id, fingerprint string
+	fetch           func(context.Context, matchIndex, func(adapters.CatalogBook)) error
+}
+
+type seriesHub struct {
+	db       *snapshotDB
+	source   seriesDirectory
+	catalogs []seriesCatalog
+	lazy     *adapters.LazyLibrarian
+	bridge   *adapters.BookBridgeProgress
+	wake     chan struct{}
+	lazySlot chan struct{}
+
+	bridgeMutex sync.RWMutex
+	positions   map[string]map[int]adapters.ReadPosition
+}
+
+func newSeriesHub(ctx context.Context, db *snapshotDB, u Upstreams) (*seriesHub, error) {
+	h := &seriesHub{db: db, wake: make(chan struct{}, 1), lazySlot: make(chan struct{}, 1),
+		positions: make(map[string]map[int]adapters.ReadPosition)}
+	timeout := u.Timeout
+	if timeout <= 0 {
+		timeout = DefaultAdapterTimeout
+	}
+	if strings.TrimSpace(u.HardcoverToken) != "" {
+		source, err := adapters.NewHardcover(adapters.HardcoverEndpoint, u.HardcoverToken, timeout)
+		if err != nil {
+			return nil, err
+		}
+		h.source = source
+	}
+	register := func(id, base string, fetch func(context.Context, matchIndex, func(adapters.CatalogBook)) error) {
+		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(base)))
+		h.catalogs = append(h.catalogs, seriesCatalog{id, hash, fetch})
+	}
+	if u.ABSURL != "" {
+		a, err := adapters.NewAudiobookshelf(u.ABSURL, u.ABSToken, timeout)
+		if err == nil {
+			register(absID, u.ABSURL, func(ctx context.Context, _ matchIndex, emit func(adapters.CatalogBook)) error {
+				return a.Catalog(ctx, emit)
+			})
+		}
+	}
+	if u.GrimmoryURL != "" {
+		g, err := adapters.NewGrimmory(u.GrimmoryURL, u.GrimmoryUsername, u.GrimmoryPassword, timeout)
+		if err == nil {
+			register(grimmoryID, u.GrimmoryURL+"\x00"+u.GrimmoryUsername, func(ctx context.Context, _ matchIndex, emit func(adapters.CatalogBook)) error {
+				return g.Catalog(ctx, emit)
+			})
+		}
+	}
+	if u.LazyLibrarianURL != "" {
+		l, err := adapters.NewLazyLibrarian(u.LazyLibrarianURL, u.LazyAPIKey, timeout)
+		if err == nil {
+			if u.LazyAPIKey != "" {
+				h.lazy = l
+			}
+			register(lazyLibrarianID, u.LazyLibrarianURL, func(ctx context.Context, index matchIndex, emit func(adapters.CatalogBook)) error {
+				return l.Catalog(ctx, func(author string) bool { return index.surnames[surname(author)] }, emit)
+			})
+		}
+	}
+	if u.BookBridgeSyncURL != "" && u.BookBridgeAccounts != "" {
+		bridge, err := adapters.NewBookBridgeProgress(u.BookBridgeSyncURL, u.BookBridgeAccounts, timeout)
+		if err != nil {
+			return nil, err
+		}
+		h.bridge = bridge
+	}
+	configured := make(map[string]string, len(h.catalogs))
+	for _, job := range h.catalogs {
+		configured[job.id] = job.fingerprint
+	}
+	for _, id := range []string{absID, grimmoryID, lazyLibrarianID} {
+		if err := db.checkMatchSource(ctx, id, configured[id]); err != nil {
+			return nil, err
+		}
+	}
+	return h, nil
+}
+
+func (h *seriesHub) run(ctx context.Context, interval time.Duration) {
+	if interval <= 0 {
+		interval = DefaultLibraryInterval
+	}
+	ticker := time.NewTicker(min(interval, time.Hour))
+	defer ticker.Stop()
+	attempts := make(map[int]time.Time)
+	for ctx.Err() == nil {
+		if err := h.refresh(ctx, time.Now(), attempts); err != nil && ctx.Err() == nil {
+			log.Print("could not refresh followed series")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		case <-h.wake:
+		}
+	}
+}
+
+func (h *seriesHub) signal() {
+	select {
+	case h.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (h *seriesHub) lookup(ctx context.Context, id int, allowFetch bool) (cachedSeries, error) {
+	entry, err := h.db.getSeries(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) && allowFetch && h.source != nil {
+		value, err := h.source.Series(ctx, id)
+		if err != nil {
+			return cachedSeries{}, err
+		}
+		now := time.Now()
+		return cachedSeries{Series: value, fetchedAt: now}, h.db.saveSeries(ctx, value, now)
+	}
+	return entry, err
+}
+
+func (h *seriesHub) refresh(ctx context.Context, now time.Time, attempts map[int]time.Time) error {
+	followed, err := h.db.followed(ctx)
+	if err != nil {
+		return err
+	}
+	for i := range followed {
+		entry := &followed[i]
+		if h.source == nil || now.Sub(entry.fetchedAt) < seriesRefresh || now.Sub(attempts[entry.ID]) < time.Hour {
+			continue
+		}
+		attempts[entry.ID] = now
+		value, err := h.source.Series(ctx, entry.ID)
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Print("could not refresh Hardcover series")
+			}
+			continue
+		}
+		if err := h.db.saveSeries(ctx, value, now); err != nil {
+			return err
+		}
+		entry.Series = value
+	}
+	index := indexSeries(followed)
+	var workers sync.WaitGroup
+	for _, catalog := range h.catalogs {
+		workers.Go(func() {
+			if err := h.refreshMatches(ctx, catalog, index); err != nil && ctx.Err() == nil {
+				log.Printf("could not match followed series for %s", catalog.id)
+			}
+		})
+	}
+	workers.Wait()
+	if h.bridge != nil && ctx.Err() == nil {
+		return h.refreshBridge(ctx, index)
+	}
+	return ctx.Err()
+}
+
+func (h *seriesHub) refreshMatches(ctx context.Context, catalog seriesCatalog, index matchIndex) error {
+	if catalog.id == lazyLibrarianID {
+		if err := h.acquireLazy(ctx); err != nil {
+			return err
+		}
+		defer h.releaseLazy()
+	}
+	var matches []bookMatch
+	seen := make(map[string]bool)
+	if len(index.byID) != 0 {
+		err := catalog.fetch(ctx, index, func(entry adapters.CatalogBook) {
+			if id, provenance := index.find(entry); id != 0 && !seen[entry.ID] {
+				matches = append(matches, bookMatch{id, catalog.id, entry.ID, entry.Ebook, entry.Audiobook, provenance})
+				seen[entry.ID] = true
+			}
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return h.db.replaceMatches(ctx, catalog.id, matches)
+}
+
+func (h *seriesHub) refreshBridge(ctx context.Context, index matchIndex) error {
+	matches, err := h.db.matches(ctx)
+	if err != nil {
+		return err
+	}
+	ids := make(map[string]int)
+	for bookID, items := range matches {
+		if !index.byID[bookID] {
+			continue
+		}
+		for _, item := range items {
+			switch item.Source {
+			case absID:
+				ids[item.ItemID] = bookID
+			case grimmoryID:
+				ids["booklore:"+item.ItemID] = bookID
+			}
+		}
+	}
+	for _, user := range h.bridge.Readers() {
+		positions, err := h.bridge.Positions(ctx, user, ids)
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Print("could not refresh BookBridge positions")
+			}
+			continue
+		}
+		h.bridgeMutex.Lock()
+		h.positions[user] = positions
+		h.bridgeMutex.Unlock()
+	}
+	return nil
+}
+
+func (h *seriesHub) acquireLazy(ctx context.Context) error {
+	select {
+	case h.lazySlot <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (h *seriesHub) releaseLazy() { <-h.lazySlot }
+
+func (h *seriesHub) setFollowed(ctx context.Context, id int, follow bool) error {
+	if err := h.acquireLazy(ctx); err != nil {
+		return err
+	}
+	defer h.releaseLazy()
+	if err := h.db.setFollowed(ctx, id, follow); err != nil {
+		return err
+	}
+	h.signal()
+	return nil
+}
+
+func (h *seriesHub) want(ctx context.Context, seriesID, bookID int, format string) (int, error) {
+	if h.lazy == nil {
+		return http.StatusServiceUnavailable, errors.New("LazyLibrarian is unavailable")
+	}
+	if err := h.acquireLazy(ctx); err != nil {
+		return http.StatusServiceUnavailable, errors.New("LazyLibrarian is busy")
+	}
+	defer h.releaseLazy()
+	followed, err := h.db.follows(ctx, seriesID)
+	if err != nil {
+		return http.StatusInternalServerError, errors.New("could not load followed series")
+	}
+	if !followed {
+		return http.StatusNotFound, errors.New("series is not followed")
+	}
+	matches, err := h.db.matches(ctx)
+	if err != nil {
+		return http.StatusInternalServerError, errors.New("could not load matches")
+	}
+	formatState := availability(matches[bookID], format)
+	if formatState != "missing" {
+		return http.StatusSeeOther, nil
+	}
+	itemID := queueItem(matches[bookID])
+	if itemID == "" {
+		return http.StatusConflict, errors.New("no unambiguous LazyLibrarian match for this book")
+	}
+	if err := h.lazy.Queue(ctx, itemID, format); err != nil {
+		return http.StatusBadGateway, errors.New("LazyLibrarian did not confirm the request")
+	}
+	if err := h.db.recordWanted(ctx, bookID, itemID, format); err != nil {
+		log.Print("could not save queued format")
+		h.signal()
+	}
+	return http.StatusSeeOther, nil
+}

@@ -26,12 +26,13 @@ const (
 )
 
 type Upstreams struct {
-	ABSURL, ABSToken                           string
-	GrimmoryURL, GrimmoryUsername              string
-	GrimmoryPassword                           string
-	LazyLibrarianURL, LazyAPIKey               string
-	BookBridgeURL                              string
-	LibraryInterval, DownloadInterval, Timeout time.Duration
+	ABSURL, ABSToken                                      string
+	GrimmoryURL, GrimmoryUsername                         string
+	GrimmoryPassword                                      string
+	LazyLibrarianURL, LazyAPIKey                          string
+	BookBridgeURL                                         string
+	HardcoverToken, BookBridgeSyncURL, BookBridgeAccounts string
+	LibraryInterval, DownloadInterval, Timeout            time.Duration
 }
 
 type adapterJob struct {

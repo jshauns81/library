@@ -35,6 +35,33 @@ var migrations = []string{`
 		details TEXT NOT NULL DEFAULT '{}'
 	);
 	CREATE INDEX book_journeys_arrived ON book_journeys(arrived_at);
+`, `
+	CREATE TABLE series_cache (
+		id INTEGER PRIMARY KEY,
+		fetched_at INTEGER NOT NULL,
+		payload TEXT NOT NULL
+	);
+	CREATE TABLE followed_series (
+		id INTEGER PRIMARY KEY
+	);
+	CREATE TABLE series_matches (
+		book_id INTEGER NOT NULL,
+		source TEXT NOT NULL,
+		item_id TEXT NOT NULL,
+		ebook TEXT NOT NULL,
+		audiobook TEXT NOT NULL,
+		provenance TEXT NOT NULL,
+		PRIMARY KEY (source, book_id, item_id)
+	);
+	CREATE TABLE series_match_sources (
+		source TEXT PRIMARY KEY,
+		fingerprint TEXT NOT NULL
+	);
+	CREATE TABLE series_read (
+		reader TEXT NOT NULL,
+		book_id INTEGER NOT NULL,
+		PRIMARY KEY (reader, book_id)
+	);
 `}
 
 type snapshotDB struct{ db *sql.DB }

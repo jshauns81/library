@@ -3,7 +3,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY adapters/*.go ./adapters/
-COPY app/*.go app/page.html app/services.example.json ./app/
+COPY app/*.go app/page.html app/series.html app/services.example.json ./app/
 COPY app/assets/ ./app/assets/
 COPY cmd/ ./cmd/
 RUN CGO_ENABLED=0 go build -trimpath -o /library-hub ./cmd/library-hub \

@@ -52,12 +52,35 @@
 {{if .Author}}<p class="detail">{{.Author}}</p>{{end}}
 {{if .Progress}}<progress aria-label="{{.Title}} progress" value="{{.Percent}}" max="100"></progress>
 <p class="detail percent">{{.Percent}}%</p>{{end}}
+{{if .BookURL}}<p class="detail"><a href="{{.BookURL}}">Book details</a></p>{{end}}
 </div>
 </li>
 {{end}}
 </ul>{{end}}
 </div>
 {{else}}<p class="detail">Library data is unavailable.</p>{{end}}
+</section>
+
+<section id="next-series" aria-labelledby="next-title"{{if not (or .Next .SeriesSearch .SeriesError)}} hidden{{end}}>
+<div class="section-bar"><h2 id="next-title" class="section-title">Next in your series</h2>
+{{if .SeriesSearch}}<a href="/series/search">Find a series</a>{{end}}</div>
+{{if .SeriesError}}<p class="detail">Followed series are unavailable.</p>{{end}}
+{{if .Next}}<ul class="next-grid" role="list">
+{{range .Next}}
+<li class="next-card">
+<div class="shelf-head"><h3><a href="/series/{{.ID}}">{{.Name}}</a></h3>
+<p class="detail">{{.Read}} of {{.Total}} read</p></div>
+{{with .Book}}
+<div class="next-book">
+<div class="cover cover-small" aria-hidden="true"><span>{{.Position}}</span><strong>{{.Title}}</strong><span>{{.Author}}</span></div>
+<div><p class="detail">{{if .Position}}Book {{.Position}} · {{end}}{{.Kind}}</p>
+<h4><a href="{{.URL}}">{{.Title}}</a></h4>
+{{template "format-badges" .}}
+</div></div>
+{{else}}<p class="detail">{{if .Total}}Series complete{{else}}No books are listed yet.{{end}}</p>{{end}}
+</li>
+{{end}}</ul>
+{{else if .SeriesSearch}}<p class="detail">No series followed yet.</p>{{end}}
 </section>
 
 {{if .Admin}}

@@ -22,6 +22,15 @@ document.addEventListener('DOMContentLoaded', () => {
   updateToggle();
   toggle.hidden = false;
 
+  for (const actions of document.querySelectorAll('.book-actions')) {
+    for (const button of actions.querySelectorAll('[data-dialog]')) {
+      const dialog = document.getElementById(button.dataset.dialog);
+      button.addEventListener('click', () => dialog.showModal());
+      dialog.querySelector('[data-close]').addEventListener('click', () => dialog.close());
+    }
+    actions.hidden = false;
+  }
+
   const refreshMillis = Number(document.getElementById('continue')?.dataset.refresh);
   if (!refreshMillis) return;
   let refreshing = false;
@@ -32,7 +41,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const response = await fetch(location.pathname, {redirect: 'error'});
       if (!response.ok) return;
       const updated = new DOMParser().parseFromString(await response.text(), 'text/html');
-      for (const id of ['continue', 'services']) {
+      for (const id of ['continue', 'next-series', 'services']) {
         const current = document.getElementById(id);
         const next = updated.getElementById(id);
         if (next && !current.contains(document.activeElement) && !current.isEqualNode(next)) {

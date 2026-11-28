@@ -1,0 +1,142 @@
+{{define "search"}}
+{{template "head" .}}
+<main>
+<p class="back"><a href="/">← Home</a></p>
+<h1 class="section-title">Find a series</h1>
+<form class="search-form" method="get" action="/series/search">
+<label for="q">Series name</label>
+<div><input id="q" name="q" type="search" maxlength="150" value="{{.Query}}" required>
+<button class="button" type="submit">Search</button></div>
+</form>
+{{if .Error}}<p class="detail search-result">{{.Error}}</p>{{end}}
+{{if .Results}}<ul class="search-results" role="list">
+{{range .Results}}
+<li class="panel"><h2><a href="/series/{{.ID}}">{{.Name}}</a></h2>
+{{if .Author.Name}}<p class="detail">{{.Author.Name}}</p>{{end}}</li>
+{{end}}
+</ul>{{end}}
+</main>
+{{template "foot" .}}
+{{end}}
+
+{{define "series"}}
+{{template "head" .}}
+<main class="series-page">
+<p class="back"><a href="/">← Home</a>{{if .CanFollow}} <a href="/series/search">Find a series</a>{{end}}</p>
+<header class="series-hero panel">
+<div class="series-heading">
+<div><h1>{{.Title}}</h1>{{if .Author}}<p class="detail">{{.Author}}</p>{{end}}</div>
+{{if .CanFollow}}<form method="post" action="/series/{{.ID}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<button class="button" type="submit" name="action" value="{{if .Followed}}unfollow{{else}}follow{{end}}">{{if .Followed}}Unfollow series{{else}}Follow series{{end}}</button>
+</form>{{end}}
+</div>
+{{if .Description}}<p class="series-description">{{.Description}}</p>{{end}}
+{{if .Books}}
+<div class="series-controls">
+<label><input id="novels-only" type="checkbox"> Novels only</label>
+{{if .Followed}}<span class="detail">{{.Read}} of {{.Total}} read</span>{{end}}
+</div>
+{{end}}
+</header>
+
+{{if .Books}}<ol class="timeline" aria-label="Reading order" role="list">
+{{range .Books}}
+<li id="book-{{.ID}}" class="timeline-item{{if .Short}} is-short{{end}}{{if .Omnibus}} is-omnibus{{end}}">
+<span class="timeline-position {{.StateClass}}">{{if .Position}}<span class="visually-hidden">Position </span>{{.Position}}{{else}}<span aria-hidden="true">·</span>{{end}}</span>
+<article class="timeline-card panel">
+<div class="cover cover-small{{if .Omnibus}} oxblood{{else if .Short}} gold{{end}}" aria-hidden="true">
+<span>{{.Kind}}</span><strong>{{.Title}}</strong><span>{{.Author}}</span></div>
+<div class="timeline-main">
+{{template "book-meta" .}}
+<h2><a href="{{.URL}}">{{.Title}}</a></h2>
+{{if .Author}}<p class="detail">{{.Author}}</p>{{end}}
+{{template "format-badges" .}}
+{{if .Percent}}<progress aria-label="{{.Title}} progress" value="{{.Percent}}" max="100"></progress>{{end}}
+{{if $.Followed}}{{template "book-actions" (bookActions . $.CSRF true)}}{{end}}
+</div></article>
+</li>
+{{end}}
+</ol>
+{{else}}<p class="detail search-result">Hardcover has no books listed here.</p>{{end}}
+</main>
+{{template "foot" .}}
+{{end}}
+
+{{define "book"}}
+{{template "head" .}}
+<main>
+<p class="back"><a href="/series/{{.ID}}">← Reading order</a></p>
+{{with .Book}}
+<article class="timeline-card panel book-detail">
+<div class="cover{{if .Omnibus}} oxblood{{else if .Short}} gold{{end}}" aria-hidden="true">
+<span>{{.Kind}}</span><strong>{{.Title}}</strong><span>{{.Author}}</span></div>
+<div class="timeline-main">
+{{template "book-meta" .}}
+<h1>{{.Title}}</h1>
+{{if .Author}}<p class="detail">{{.Author}}</p>{{end}}
+{{if .Position}}<p class="detail">{{if .Omnibus}}Range{{else}}Position{{end}} {{.Position}}</p>{{end}}
+{{if .Omnibus}}<p class="detail">Ownership is tracked for this edition.</p>{{end}}
+{{template "format-badges" .}}
+{{if .Percent}}<progress aria-label="{{.Title}} progress" value="{{.Percent}}" max="100"></progress>{{end}}
+{{if .Links}}<ul class="owning-services" role="list">
+{{range .Links}}<li><a href="{{.URL}}">Open in {{.Name}}</a></li>{{end}}
+</ul>{{end}}
+{{if $.Followed}}{{template "book-actions" (bookActions . $.CSRF false)}}{{end}}
+</div></article>
+{{end}}
+</main>
+{{template "foot" .}}
+{{end}}
+
+{{define "book-actions"}}
+<div class="book-actions" hidden>
+{{if ne .State "Read"}}<button type="button" class="button" data-dialog="read-confirm-{{.ID}}">Mark as read</button>{{end}}
+{{if or .QueueEbook .QueueAudio}}<button type="button" class="button" data-dialog="want-confirm-{{.ID}}">Want this</button>{{end}}
+</div>
+{{if ne .State "Read"}}
+<dialog id="read-confirm-{{.ID}}" aria-labelledby="read-title-{{.ID}}">
+<h2 id="read-title-{{.ID}}">Mark as read?</h2>
+<p>Save <strong>{{.Title}}</strong> as read for your Book Hoard account.</p>
+<form method="post" action="{{.URL}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+{{if .Timeline}}<input type="hidden" name="return" value="timeline">{{end}}
+<button type="button" class="button" data-close autofocus>Cancel</button>
+<button class="button primary" type="submit" name="action" value="read">Mark as read</button>
+</form>
+</dialog>
+{{end}}
+{{if or .QueueEbook .QueueAudio}}
+<dialog id="want-confirm-{{.ID}}" aria-labelledby="want-title-{{.ID}}">
+<h2 id="want-title-{{.ID}}">Request this book?</h2>
+<p>Add <strong>{{.Title}}</strong> to LazyLibrarian as Wanted.</p>
+<form method="post" action="{{.URL}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+{{if .Timeline}}<input type="hidden" name="return" value="timeline">{{end}}
+<fieldset><legend>Format</legend>
+{{if .QueueEbook}}<label><input type="radio" name="format" value="ebook" required {{if not .QueueAudio}}checked{{end}}> Ebook</label>{{end}}
+{{if .QueueAudio}}<label><input type="radio" name="format" value="audiobook" required {{if not .QueueEbook}}checked{{end}}> Audiobook</label>{{end}}
+</fieldset>
+<button type="button" class="button" data-close autofocus>Cancel</button>
+<button class="button primary" type="submit" name="action" value="want">Confirm request</button>
+</form>
+</dialog>
+{{end}}
+{{end}}
+
+{{define "book-meta"}}
+<div class="book-meta">
+<p class="detail">{{.Kind}}{{if .Year}} · {{.Year}}{{end}}</p>
+{{if .State}}<p class="reading-state {{.StateClass}}">{{.State}}{{if .Percent}} · {{.Percent}}%{{end}}</p>{{end}}
+</div>
+{{end}}
+
+{{define "format-badges"}}
+{{if .Ebook.Label}}
+<div class="badges">{{template "format-badge" .Ebook}}{{template "format-badge" .Audio}}</div>
+{{end}}
+{{end}}
+
+{{define "format-badge"}}
+<span class="format-badge {{.Value}}">{{.Format}}: {{.Label}}</span>
+{{end}}

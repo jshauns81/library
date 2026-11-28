@@ -25,9 +25,15 @@ type Item struct {
 }
 
 type Reader struct {
-	Username string `json:"username"`
-	Email    string `json:"email,omitempty"`
-	Items    []Item `json:"items,omitempty"`
+	Username       string                  `json:"username"`
+	Email          string                  `json:"email,omitempty"`
+	Items          []Item                  `json:"items,omitempty"`
+	SeriesProgress map[string]ReadPosition `json:"series_progress,omitempty"`
+}
+
+type ReadPosition struct {
+	Fraction float64
+	Finished bool
 }
 
 type Count struct {
@@ -76,6 +82,10 @@ func newClient(base string, timeout time.Duration) (client, error) {
 }
 
 func (c client) request(ctx context.Context, method, path, token string, body []byte) ([]byte, error) {
+	return c.requestWithHeaders(ctx, method, path, token, body, nil)
+}
+
+func (c client) requestWithHeaders(ctx context.Context, method, path, token string, body []byte, headers http.Header) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, Failure{Code: "invalid_request"}
@@ -86,6 +96,11 @@ func (c client) request(ctx context.Context, method, path, token string, body []
 	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	for key, values := range headers {
+		for _, value := range values {
+			req.Header.Add(key, value)
+		}
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {

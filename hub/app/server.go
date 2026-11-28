@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"embed"
 	"encoding/json"
 	"html/template"
@@ -17,14 +18,24 @@ import (
 //go:embed page.html
 var pageHTML string
 
+//go:embed series.html
+var seriesHTML string
+
 //go:embed assets/*
 var assets embed.FS
 
 const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
-var page = template.Must(template.New("hub").Funcs(template.FuncMap{
+var page = template.Must(template.Must(template.New("hub").Funcs(template.FuncMap{
 	"shortTime": func(t *time.Time) string { return t.Local().Format("15:04") },
-}).Parse(pageHTML))
+	"bookActions": func(book seriesBookView, token string, timeline bool) any {
+		return struct {
+			seriesBookView
+			CSRF     string
+			Timeline bool
+		}{book, token, timeline}
+	},
+}).Parse(pageHTML)).Parse(seriesHTML))
 
 type Options struct {
 	ConfigPath string
@@ -41,6 +52,8 @@ type Server struct {
 	cache      statusCache
 	poller     *poller
 	intervals  map[string]time.Duration
+	series     *seriesHub
+	csrfKey    [32]byte
 	stop       context.CancelFunc
 	workers    sync.WaitGroup
 }
@@ -57,6 +70,12 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 		poller:    &poller{clock: wallClock{}, db: db, data: make(map[string]snapshot)},
 		intervals: make(map[string]time.Duration),
 	}
+	h.series, err = newSeriesHub(startup, db, opts.Upstreams)
+	if err != nil {
+		db.db.Close()
+		return nil, err
+	}
+	rand.Read(h.csrfKey[:])
 	jobs := opts.Upstreams.jobs()
 	for _, job := range jobs {
 		value, err := db.load(startup, job)
@@ -69,6 +88,7 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 
 	runCtx, stop := context.WithCancel(ctx)
 	h.stop = stop
+	h.workers.Go(func() { h.series.run(runCtx, opts.Upstreams.LibraryInterval) })
 	for _, job := range jobs {
 		h.workers.Go(func() {
 			schedule(runCtx, h.poller.clock, job.interval, func(ctx context.Context) {
@@ -98,11 +118,23 @@ func (h *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Security-Policy", contentSecurityPolicy)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if r.Method != http.MethodGet {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		send(w, http.StatusNotImplemented, "text/plain", []byte("unsupported method"))
 		return
 	}
 	path := r.URL.EscapedPath()
+	who := readVisitor(r.Header, h.adminGroup)
+	if r.Method == http.MethodPost && !h.validPost(w, r, who) {
+		return
+	}
+	if strings.HasPrefix(path, "/series/") {
+		h.serveSeries(w, r, who)
+		return
+	}
+	if r.Method != http.MethodGet {
+		send(w, http.StatusNotImplemented, "text/plain", []byte("unsupported method"))
+		return
+	}
 	switch path {
 	case "/assets/dragon-32.webp", "/assets/dragon-192.webp":
 		serveAsset(w, path, "image/webp")
@@ -128,7 +160,6 @@ func (h *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not load services", http.StatusInternalServerError)
 		return
 	}
-	who := readVisitor(r.Header, h.adminGroup)
 	services := visibleServices(cfg.Services, who)
 	switch path {
 	case "/api/status":
@@ -152,11 +183,11 @@ func (h *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Services []dashboardTile `json:"services"`
 		}{h.dashboardTiles(who, services)})
 	default:
-		h.render(w, cfg, who, services)
+		h.render(w, r, cfg, who, services)
 	}
 }
 
-func (h *Server) render(w http.ResponseWriter, cfg config, who visitor, services []service) {
+func (h *Server) render(w http.ResponseWriter, r *http.Request, cfg config, who visitor, services []service) {
 	title := h.title
 	if title == "" {
 		title = cfg.Title
@@ -164,23 +195,36 @@ func (h *Server) render(w http.ResponseWriter, cfg config, who visitor, services
 	if title == "Library" || title == "Book Hoard" {
 		title = ""
 	}
+	continueReading := h.continueSections(cfg, who, services)
+	next, err := h.homeSeries(r, cfg, who, continueReading)
+	if err != nil {
+		log.Print("could not load followed series")
+	}
 	pageData := struct {
-		Title         string
-		Name          string
+		pageIdentity
 		Admin         bool
 		Continue      []continueSection
 		Services      []dashboardTile
-		CacheSeconds  int
+		Next          []nextSeries
+		SeriesSearch  bool
+		SeriesError   bool
 		RefreshMillis int64
-	}{title, who.Name, who.Admin, h.continueSections(cfg, who, services), h.dashboardTiles(who, services),
-		int(cacheTTL / time.Second), cacheTTL.Milliseconds()}
-	var body bytes.Buffer
-	if err := page.Execute(&body, pageData); err != nil {
-		log.Print("could not render page")
-		http.Error(w, "could not render page", http.StatusInternalServerError)
-		return
+	}{
+		pageIdentity: pageIdentity{title, who.Name, int(cacheTTL / time.Second)},
+		Admin:        who.Admin, Continue: continueReading, Services: h.dashboardTiles(who, services), Next: next,
+		SeriesSearch: who.Admin && strings.TrimSpace(who.Username) != "" && h.series != nil && h.series.source != nil,
+		SeriesError:  err != nil, RefreshMillis: cacheTTL.Milliseconds(),
 	}
-	send(w, http.StatusOK, "text/html; charset=utf-8", body.Bytes())
+	renderTemplate(w, http.StatusOK, "hub", pageData)
+}
+
+func executeTemplate(w http.ResponseWriter, code int, name string, data any) error {
+	var body bytes.Buffer
+	if err := page.ExecuteTemplate(&body, name, data); err != nil {
+		return err
+	}
+	send(w, code, "text/html; charset=utf-8", body.Bytes())
+	return nil
 }
 
 func serveAsset(w http.ResponseWriter, path, contentType string) {

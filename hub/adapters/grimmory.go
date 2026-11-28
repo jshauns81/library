@@ -26,17 +26,29 @@ func NewGrimmory(base, username, password string, timeout time.Duration) (*Grimm
 type grimmoryPage struct {
 	Metadata *struct {
 		Total int `json:"totalElements"`
+		Pages int `json:"totalPages"`
 	} `json:"page"`
 	Content []struct {
-		ID       int       `json:"id"`
-		Title    string    `json:"title"`
-		AddedOn  time.Time `json:"addedOn"`
-		Physical bool      `json:"isPhysical"`
-		Metadata struct {
-			Title   string   `json:"title"`
-			Authors []string `json:"authors"`
+		ID          int            `json:"id"`
+		Title       string         `json:"title"`
+		AddedOn     time.Time      `json:"addedOn"`
+		Physical    bool           `json:"isPhysical"`
+		PrimaryFile *grimmoryFile  `json:"primaryFile"`
+		Files       []grimmoryFile `json:"alternativeFormats"`
+		Metadata    struct {
+			Title            string          `json:"title"`
+			Authors          []string        `json:"authors"`
+			ISBN10           string          `json:"isbn10"`
+			ISBN13           string          `json:"isbn13"`
+			ASIN             string          `json:"asin"`
+			HardcoverBookID  json.RawMessage `json:"hardcoverBookId"`
+			HardcoverSnakeID json.RawMessage `json:"hardcover_book_id"`
 		} `json:"metadata"`
 	} `json:"content"`
+}
+
+type grimmoryFile struct {
+	Type string `json:"bookType"`
 }
 
 func (g *Grimmory) Fetch(ctx context.Context) (Data, error) {
@@ -45,35 +57,39 @@ func (g *Grimmory) Fetch(ctx context.Context) (Data, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, g.timeout)
 	defer cancel()
+	query := url.Values{"size": {strconv.Itoa(recentLimit)}, "sort": {"-addedOn"}}
+	var page grimmoryPage
+	return page.data(g.fetchPage(ctx, query, &page))
+}
+
+func (g *Grimmory) fetchPage(ctx context.Context, query url.Values, page *grimmoryPage) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	query := url.Values{"size": {strconv.Itoa(recentLimit)}, "sort": {"-addedOn"}}
 	path := "/api/v1/books/page?" + query.Encode()
-	var page grimmoryPage
 	if g.token != "" {
-		err := g.json(ctx, http.MethodGet, path, g.token, nil, &page)
+		err := g.json(ctx, http.MethodGet, path, g.token, nil, page)
 		if !statusIs(err, http.StatusUnauthorized) {
-			return page.data(err)
+			return err
 		}
 		g.token = ""
 	}
 
 	body, err := json.Marshal(map[string]string{"username": g.username, "password": g.password})
 	if err != nil {
-		return Data{}, Failure{Code: "invalid_request"}
+		return Failure{Code: "invalid_request"}
 	}
 	var login struct {
 		Token string `json:"accessToken"`
 	}
 	if err := g.json(ctx, http.MethodPost, "/api/v1/auth/login", "", body, &login); err != nil {
-		return Data{}, err
+		return err
 	}
 	if login.Token == "" {
-		return Data{}, invalidResponse()
+		return invalidResponse()
 	}
 	g.token = login.Token
-	return page.data(g.json(ctx, http.MethodGet, path, g.token, nil, &page))
+	return g.json(ctx, http.MethodGet, path, g.token, nil, page)
 }
 
 func (p *grimmoryPage) data(err error) (Data, error) {
