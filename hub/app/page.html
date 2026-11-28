@@ -58,11 +58,11 @@ footer{margin-top:28px;font-size:.8rem}
 <div class="shelf">
 <div class="shelf-head">
 <h3>{{.Name}}</h3>
-{{if .StaleSince}}<span class="detail stale">stale since <time datetime="{{.StaleSince.Format "2006-01-02T15:04:05Z07:00"}}">{{shortTime .StaleSince}}</time></span>
+{{if and .StaleSince .UpdatedAt}}<span class="detail stale">stale since <time datetime="{{.StaleSince.Format "2006-01-02T15:04:05Z07:00"}}">{{shortTime .StaleSince}}</time></span>
 {{else if .UpdatedAt}}<span class="detail">Updated <time datetime="{{.UpdatedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{shortTime .UpdatedAt}}</time></span>{{end}}
 </div>
 {{if eq .Mode "recent"}}
-<p class="detail">{{if .Items}}Recently added{{else if .UpdatedAt}}No recently added books{{else}}Waiting for library data{{end}}</p>
+<p class="detail">{{if .Items}}Recently added{{else if .UpdatedAt}}No recently added books{{else if .StaleSince}}Library unavailable{{else}}Waiting for library data{{end}}</p>
 {{end}}
 {{if .Items}}<ul>
 {{range .Items}}
@@ -96,7 +96,7 @@ footer{margin-top:28px;font-size:.8rem}
 {{if or .Counts .State}}
 <div class="badges">
 {{range .Counts}}<span class="tag">{{.Label}} {{.Value}}</span>{{end}}
-{{if .StaleSince}}<span class="detail stale">stale since <time datetime="{{.StaleSince.Format "2006-01-02T15:04:05Z07:00"}}">{{shortTime .StaleSince}}</time></span>
+{{if and .StaleSince .UpdatedAt}}<span class="detail stale">stale since <time datetime="{{.StaleSince.Format "2006-01-02T15:04:05Z07:00"}}">{{shortTime .StaleSince}}</time></span>
 {{else if .State}}<span class="detail">{{.State}}</span>{{end}}
 </div>
 {{end}}

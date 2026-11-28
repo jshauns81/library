@@ -181,6 +181,7 @@ func (a *Audiobookshelf) readers(ctx context.Context) ([]Reader, error) {
 			appendProgress("Ebook", progress.EbookProgress)
 		}
 		sortItems(reader.Items)
+		reader.Items = reader.Items[:min(len(reader.Items), recentLimit)]
 		readers = append(readers, reader)
 	}
 	return readers, nil

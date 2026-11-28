@@ -163,3 +163,32 @@ func TestOpenServesSavedDataWhileUpstreamRefreshRuns(t *testing.T) {
 	default:
 	}
 }
+
+func TestNeverFetchedServiceIsUnavailableNotStale(t *testing.T) {
+	cfg := config{Services: []service{{ID: grimmoryID, Name: "Grimmory", URL: "https://read.example.org/"}}}
+	now := time.Date(2024, 8, 1, 12, 10, 0, 0, time.UTC)
+	handler := &Server{
+		configPath: writeConfig(t, cfg), adminGroup: "hub-admins",
+		intervals: map[string]time.Duration{grimmoryID: 5 * time.Minute},
+		poller: &poller{clock: &fakeClock{now: now}, data: map[string]snapshot{
+			grimmoryID: {staleSince: now, failure: &adapters.Failure{Code: "connection_error"}},
+		}},
+	}
+	get := func(path string) string {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set("X-authentik-email", "alpha@example.org")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s returned %d %s", path, w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	if services := get("/api/services"); !strings.Contains(services, `"state":"Unavailable"`) || strings.Contains(services, `"state":"Stale"`) {
+		t.Errorf("never-fetched service should be unavailable, not stale: %s", services)
+	}
+	if html := get("/"); strings.Contains(html, "stale since") || !strings.Contains(html, "Library unavailable") {
+		t.Errorf("never-fetched library rendered as stale: %s", html)
+	}
+}

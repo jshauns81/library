@@ -125,6 +125,9 @@ func (h *Server) dashboardTiles(who visitor, services []service) []dashboardTile
 			entry.freshness = value.freshness()
 			entry.Counts = value.data.Counts
 			switch {
+			case entry.StaleSince != nil && entry.UpdatedAt == nil:
+				// Never fetched successfully: nothing is stale yet, the service is just unavailable.
+				entry.Badge, entry.State = "down", "Unavailable"
 			case entry.StaleSince != nil:
 				entry.Badge, entry.State = "down", "Stale"
 			case entry.UpdatedAt != nil && entry.Badge != "down":

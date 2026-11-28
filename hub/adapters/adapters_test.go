@@ -252,3 +252,35 @@ func TestAdapterDoesNotFollowRedirect(t *testing.T) {
 		t.Fatalf("unexpected failure: %v", err)
 	}
 }
+
+func TestAudiobookshelfCapsContinueItems(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/libraries":
+			fmt.Fprint(w, `{"libraries":[]}`)
+		case "/api/users":
+			fmt.Fprint(w, `{"users":[{"id":"alpha","username":"test-alpha","isActive":true}]}`)
+		case "/api/users/alpha":
+			var progress []string
+			for i := range 9 {
+				progress = append(progress, fmt.Sprintf(`{"libraryItemId":"book-%d","mediaItemType":"book","displayTitle":"Book %d","progress":0.5,"lastUpdate":%d}`, i, i, 1722679200000+int64(i)))
+			}
+			fmt.Fprintf(w, `{"mediaProgress":[%s]}`, strings.Join(progress, ","))
+		default:
+			t.Errorf("unexpected request for %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer upstream.Close()
+	a, err := NewAudiobookshelf(upstream.URL, "fixture-token", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := a.Fetch(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data.Readers) != 1 || len(data.Readers[0].Items) != recentLimit || data.Readers[0].Items[0].ID != "book-8" {
+		t.Fatalf("continue items were not capped to the newest %d: %+v", recentLimit, data.Readers)
+	}
+}
