@@ -125,7 +125,7 @@ The home section showing, for each Followed series, the first Book the Reader ha
 _Avoid_: Up next, queue
 
 **Needs attention**:
-The Admin section listing Journeys or Matches that need a person to look at them.
+The Admin section listing Journeys, Matches and Services that need a person to look at them.
 _Avoid_: Errors, alerts, problems
 
 **Stale**:

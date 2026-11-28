@@ -84,17 +84,41 @@
 </section>
 
 {{if .Admin}}
-<div class="placeholders">
-<section><h2 class="section-title">On the way</h2><p class="panel detail">Planned for a future release</p></section>
-<section><h2 class="section-title">Needs attention</h2><p class="panel detail">Planned for a future release</p></section>
-</div>
+<section id="on-the-way" aria-labelledby="journeys-title">
+<h2 id="journeys-title" class="section-title">On the way</h2>
+{{if .Journeys}}<div class="shelf"><ul class="journey-grid" role="list">
+{{range .Journeys}}
+<li class="panel journey-card">
+<h3><a href="{{.URL}}">{{.Title}}</a></h3>
+<p class="detail">{{.Format}} · {{.Stage}}</p>
+<p class="detail">Since {{template "journey-time" .Since}}</p>
+</li>
+{{end}}
+</ul></div>{{else}}
+<p class="detail">{{if .AcquisitionError}}Journeys are unavailable.{{else}}No Books on the way.{{end}}</p>
+{{end}}
+</section>
+
+<section id="needs-attention" aria-labelledby="attention-title">
+<h2 id="attention-title" class="section-title">Needs attention</h2>
+{{if .Attention}}<ul class="attention-list" role="list">
+{{range .Attention}}
+<li class="panel">
+<h3>{{if .URL}}<a href="{{.URL}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</h3>
+<p>{{.Problem}}</p>
+{{if .Fix.URL}}<p><a href="{{.Fix.URL}}">{{.Fix.Name}}</a></p>{{end}}
+</li>
+{{end}}
+</ul>{{end}}
+{{if .AcquisitionError}}<p class="detail">Some checks are unavailable.</p>{{else if not .Attention}}<p class="detail">Nothing needs attention.</p>{{end}}
+</section>
 {{end}}
 
 <section id="services" aria-labelledby="services-title">
 <h2 id="services-title" class="section-title">Services</h2>
 <ul class="tiles" role="list">
 {{range .Services}}
-<li class="tile" data-id="{{.ID}}">
+<li class="tile" id="service-{{.ID}}" data-id="{{.ID}}">
 <div class="tile-head">
 <h3>{{if .URL}}<a href="{{.URL}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{if .Admin}} <span class="tag">admin</span>{{end}}</h3>
 {{if .State}}<span class="status {{.Badge}}">{{.State}}</span>{{end}}

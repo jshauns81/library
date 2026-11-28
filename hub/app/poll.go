@@ -58,7 +58,7 @@ func (u Upstreams) jobs() []adapterJob {
 		if err != nil {
 			fetch = func(context.Context) (adapters.Data, error) { return adapters.Data{}, err }
 		}
-		sourceKey := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.TrimRight(base, "/"))))
+		sourceKey := sourceFingerprint(base)
 		jobs = append(jobs, adapterJob{id, sourceKey, interval, fetch})
 	}
 	if u.ABSURL != "" {
@@ -78,6 +78,10 @@ func (u Upstreams) jobs() []adapterJob {
 		add(bookBridgeID, u.BookBridgeURL, u.DownloadInterval, source, err)
 	}
 	return jobs
+}
+
+func sourceFingerprint(base string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.TrimRight(base, "/"))))
 }
 
 type pollClock interface {

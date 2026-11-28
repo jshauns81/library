@@ -81,3 +81,15 @@ func TestLazyLibrarianAuthorRecordsAndEbookRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLazyLibrarianStage(t *testing.T) {
+	for _, test := range []struct{ state, want string }{
+		{"Wanted", "wanted"}, {"Snatched", "transit"}, {"DownLoading", "transit"},
+		{"Processing", "transit"}, {"Downloaded", "transit"}, {"Processed", "transit"}, {"Seeding", "transit"},
+		{"Have", ""}, {"Open", ""}, {"Skipped", ""}, {"Failed", ""}, {"", ""},
+	} {
+		if got := lazyStage(test.state); got != test.want {
+			t.Errorf("lazyStage(%q) = %q, want %q", test.state, got, test.want)
+		}
+	}
+}

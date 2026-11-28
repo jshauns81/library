@@ -111,6 +111,12 @@ func (s *snapshotDB) checkMatchSource(ctx context.Context, source, fingerprint s
 		return err
 	}
 	if previous != fingerprint {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM series_match_issues WHERE source = ?", source); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM book_journey_links WHERE source = ?", source); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM series_matches WHERE source = ?", source); err != nil {
 			return err
 		}
@@ -124,7 +130,13 @@ func (s *snapshotDB) checkMatchSource(ctx context.Context, source, fingerprint s
 	return tx.Commit()
 }
 
-func (s *snapshotDB) replaceMatches(ctx context.Context, source string, items []bookMatch) error {
+type matchIssue struct {
+	BookID         int
+	Source, Reason string
+}
+
+func (s *snapshotDB) replaceMatchResults(ctx context.Context, source string, items []bookMatch,
+	issues map[matchIssue]bool, arrivals map[string][]journeyLibraryMatch, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -138,12 +150,57 @@ func (s *snapshotDB) replaceMatches(ctx context.Context, source string, items []
 		return err
 	}
 	defer stmt.Close()
+	matched := make(map[int][]bookMatch)
 	for _, item := range items {
+		matched[item.BookID] = append(matched[item.BookID], item)
 		if _, err := stmt.ExecContext(ctx, item.BookID, source, item.ItemID, item.Ebook, item.Audiobook, item.Provenance); err != nil {
 			return err
 		}
 	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM series_match_issues WHERE source = ?", source); err != nil {
+		return err
+	}
+	for issue := range issues {
+		if issue.Reason == "failed" && len(matched[issue.BookID]) != 0 {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO series_match_issues VALUES (?, ?, ?)",
+			issue.BookID, source, issue.Reason); err != nil {
+			return err
+		}
+	}
+	if source == lazyLibrarianID {
+		for id, books := range matched {
+			if len(books) > 1 && queueItem(books) == "" && !issues[matchIssue{id, source, "ambiguous"}] {
+				if _, err := tx.ExecContext(ctx, "INSERT INTO series_match_issues VALUES (?, ?, 'ambiguous')", id, source); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if arrivals != nil {
+		if err := recordArrivals(ctx, tx, source, arrivals, now); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
+}
+
+func (s *snapshotDB) matchIssues(ctx context.Context) ([]matchIssue, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT book_id, source, reason FROM series_match_issues ORDER BY book_id, source, reason")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var issues []matchIssue
+	for rows.Next() {
+		var issue matchIssue
+		if err := rows.Scan(&issue.BookID, &issue.Source, &issue.Reason); err != nil {
+			return nil, err
+		}
+		issues = append(issues, issue)
+	}
+	return issues, rows.Err()
 }
 
 func (s *snapshotDB) matches(ctx context.Context) (map[int][]bookMatch, error) {

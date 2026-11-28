@@ -11,10 +11,9 @@ counts underneath.
   port; only the auth proxy reaches it over the private SSO network.
 - **0.2.0 is a straight port** of the Python hub. It keeps the `X-authentik-*` header handling, the `services.json`
   format, `/`, `/api/status`, `/healthz` and the health-probe behaviour, so the two can be compared like for like.
-- Adapters: Grimmory, Audiobookshelf, BookBridge, LazyLibrarian (direct URL with an API key), Syncthing (REST API)
-  and `ebook-mover` (it writes small event files to a folder the hub mounts read-only). Deluge and Prowlarr stay
-  links only.
-- The server polls on a schedule and caches the results: downloads and the pipeline every 30 s, libraries every 5 min.
+- Adapters in 0.6.0 cover Grimmory, Audiobookshelf, BookBridge and LazyLibrarian. Syncthing REST polling and
+  read-only `ebook-mover` event files are planned. Deluge and Prowlarr stay links only.
+- The server polls on a schedule and caches the results. LazyLibrarian polls every 30 s and library Matches refresh every 5 min by default.
   The page refreshes from that cache. API keys stay in the stack env and never reach the browser. Responses are
   filtered by the viewer's groups.
 - Matching the same book across services: ISBN or Hardcover ID first, then normalised title plus author surname,
@@ -34,15 +33,19 @@ reconciles the whole library; Grimmory and Audiobookshelf stay the places to bro
 1. **Continue** (everyone): the viewer's own reading and listening progress, matched from their Authentik
    identity, where each API allows it. Otherwise household-wide recently added.
 2. **Next in your series** (everyone): for each followed series, the next unread book and whether it is owned.
-3. **On the way** (admins): journey cards for ebooks (wanted → downloading → syncing → inbox → in Grimmory) and
-   audiobooks (wanted → downloading → syncing → audiobook inbox → in Audiobookshelf).
-4. **Needs attention** (admins): stalled or rejected downloads, mover failures, books stuck at one step past a set
-   limit, and items that couldn't be matched. No new notifications; ntfy already alerts.
+3. **On the way** (Admins) shows each Format while it is Wanted or Downloading. In 0.6.0 the hub records Wanted,
+   Downloading and In the library from LazyLibrarian's per-Format state and fresh Matches in Grimmory or
+   Audiobookshelf. The Journey timeline shows when the hub observed each stage. Syncing and Inbox are unobserved.
+4. **Needs attention** (Admins) lists Journeys past the wait limit (72 hours Wanted or 24 hours Downloading by
+   default), failed or rejected LazyLibrarian attempts for Wanted Formats when history is accessible, possible
+   copies that could not be matched to Books in Followed series, and Stale or Unavailable Services.
+   Mover failures can appear here once mover events are available. Existing notifications continue through ntfy.
 5. **Services**: the existing tiles with health and count badges.
 
-**Series pages** (everyone): every book in the series' reading order, each with an ebook and an audiobook marker
-(owned, wanted, on the way, missing) and the viewer's progress. Book pages are a step down from a series or a
-Continue card, never a catalogue.
+**Series and Book pages.** Readers see Reading order, Owned Formats, links to Services that hold the Book and their
+own read state. Admins also see acquisition states and Journey history. The same Hardcover Book ID is used from
+a Followed series, Continue and On the way when a Match exists. Books outside a Followed series use a link from
+their visible Home card. Book pages are reached through those cards or a Series.
 
 - Series membership, reading order (fractional positions), and novella/short-story/omnibus flags come from the
   Hardcover API (token in the stack env), cached in SQLite and refreshed daily. LazyLibrarian's API cannot list
@@ -66,7 +69,8 @@ link into the owning service.
 **Look.** A deliberate design pass (cover art, shelf-like reading order, typography with character) chosen from
 two or three clickable prototypes before the series interface is built.
 
-Outside the hub: `ebook-mover` delivers into Grimmory's bookdrop folder, so the ebook journey ends in Grimmory.
+The remaining `ebook-mover` change lives outside the hub. Grimmory imports ebooks through Bookdrop. Audiobooks pass
+through Audiobook inbox before they reach Audiobookshelf.
 
 ## Repository and CI
 
@@ -82,7 +86,8 @@ Outside the hub: `ebook-mover` delivers into Grimmory's bookdrop folder, so the 
 
 1. Repository cleanup and the 0.2.0 Go port.
 2. Adapters, poller, SQLite, tile badges and Continue.
-3. Design prototypes, then the series slice: Hardcover series data, matching for followed series, series and book
-   pages, Next in your series, follow and mark as read.
-4. The `ebook-mover` bookdrop change, the On the way journey row and want this.
-5. Needs attention and manual linking.
+3. Shipped in 0.5.x. Hardcover series data, matching for Followed series, Series pages, Next in your series,
+   Follow, Mark as read and Want this.
+4. Shipped in 0.6.0. On the way, Book pages and 90 days of finished Journey history. The external `ebook-mover`
+   Bookdrop change and direct observation of Syncing and Inbox remain.
+5. Needs attention shipped in 0.6.0. Manual Match linking and mover failures remain.

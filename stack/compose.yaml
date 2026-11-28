@@ -87,7 +87,7 @@ services:
     restart: unless-stopped
 
   library-hub:
-    image: ghcr.io/jshauns81/library-hub:0.5.2   # published by .github/workflows/release.yml
+    image: ghcr.io/jshauns81/library-hub:0.6.0   # published by .github/workflows/release.yml
     container_name: library-hub
     environment:
       - TZ=${TZ}
@@ -95,6 +95,8 @@ services:
       - HUB_TRUSTED_PROXIES=${SSO_PROXY_IP}/32   # only the auth proxy may send identity headers
       - HUB_LIBRARY_INTERVAL=${HUB_LIBRARY_INTERVAL:-5m}
       - HUB_DOWNLOAD_INTERVAL=${HUB_DOWNLOAD_INTERVAL:-30s}
+      - HUB_WANTED_LIMIT=${HUB_WANTED_LIMIT:-72h}
+      - HUB_DOWNLOADING_LIMIT=${HUB_DOWNLOADING_LIMIT:-24h}
       - HUB_ADAPTER_TIMEOUT=${HUB_ADAPTER_TIMEOUT:-20s}
       - ABS_URL=${ABS_URL:-}
       - ABS_TOKEN=${ABS_TOKEN:-}

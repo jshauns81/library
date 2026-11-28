@@ -5,8 +5,9 @@ with SQLite and an embedded page. Local development requires Go 1.26 or newer.
 
 The hub trusts `X-authentik-username`, `X-authentik-email`, `X-authentik-name` and
 pipe-separated `X-authentik-groups` from the Authentik proxy. Keep it on the private
-SSO network without a published host port. Tiles marked `"admin": true` and the
-planned journey sections are visible only to the configured admin group.
+SSO network without a published host port. Tiles marked `"admin": true` are visible to
+the configured admin group. On the way, Journey timelines and Needs attention
+require a signed-in Admin.
 LazyLibrarian counts and BookBridge adapter details always require that group.
 
 Copy [app/services.example.json](app/services.example.json) for your own tiles. The
@@ -40,6 +41,8 @@ with no progress. Grimmory always shows recently added books.
 | `HUB_DB` | `/data/hub.db` | Persistent SQLite file inside the container |
 | `HUB_LIBRARY_INTERVAL` | `5m` | Audiobookshelf and Grimmory refresh interval |
 | `HUB_DOWNLOAD_INTERVAL` | `30s` | LazyLibrarian and BookBridge refresh interval |
+| `HUB_WANTED_LIMIT` | `72h` | Time in Wanted before a Journey needs attention |
+| `HUB_DOWNLOADING_LIMIT` | `24h` | Time in Downloading before a Journey needs attention |
 | `HUB_ADAPTER_TIMEOUT` | `20s` | Deadline for one full library or download fetch |
 | `ABS_URL`, `ABS_TOKEN` | Empty | Direct Audiobookshelf URL and an admin API token with access to the household libraries |
 | `GRIMMORY_URL`, `GRIMMORY_USERNAME`, `GRIMMORY_PASSWORD` | Empty | Direct Grimmory URL and a local service account with access to the household libraries |
@@ -112,10 +115,33 @@ and add the hub's SSO address to BookBridge's trusted proxies. See
 The hub checks that the dashboard feed requires authentication before reading
 saved KoSync positions as the Reader. KOReader handles device synchronization.
 
-“Want this” requests the chosen format for an existing, unambiguous
-LazyLibrarian match. Use the full API key for this action. The auth proxy must
+An Admin can use **Want this** for one Missing Format with an unambiguous
+LazyLibrarian Match in a Followed series. Use the full API key for this action. The auth proxy must
 preserve the request Host and set `X-Forwarded-Proto: https` for HTTPS requests
 that it forwards over HTTP so the hub can verify the form origin.
+
+## Journeys and Needs attention
+
+On the way shows one card per tracked Format while it is Wanted or Downloading.
+LazyLibrarian reports ebook and audiobook states through `getAllBooks`. A Snatched
+Format is Downloading in its Journey until a successful library refresh matches it
+to a copy in Grimmory or Audiobookshelf. A Format can disappear from LazyLibrarian's
+active lists while its copy is being moved. Book Hoard keeps tracking the most recent
+Downloading stage in that case. A Wanted Format that disappears leaves On the way.
+
+Book pages give Readers their read state and links into Services that hold their
+Books. Admins can also see acquisition states and the Journey timeline. The
+timeline records when the hub observed each stage in UTC. Syncing and Inbox
+stay unobserved until Book Hoard can read Syncthing and mover signals. The SQLite
+database keeps the stage history across restarts and expires finished Journeys
+90 days after their arrival. A completed Journey stays off On the way.
+
+Needs attention lists stages past their wait limits, failures from the latest
+LazyLibrarian attempt for a Wanted Format when `getHistory` is accessible, and
+ambiguous or failed Matches for Books in Followed series. A failed Match requires
+evidence of a possible copy, such as the same Book name with conflicting identity
+details. Stale or Unavailable Services also appear here. The page links to Books
+and the Services where Admins can investigate.
 
 ## HTTP endpoints
 
@@ -124,6 +150,8 @@ that it forwards over HTTP so the hub can verify the form origin.
 | `GET /` | Server-rendered dashboard. The visible sections refresh roughly every 20 seconds |
 | `GET /series/search` | Administrator search for a series to follow |
 | `GET /series/{id}`, `GET /series/{id}/books/{bookId}` | Reading order and book detail |
+| `GET /books/reading/{service}/{itemId}` | Visible Continue Book outside a Followed series |
+| `GET /books/acquisition/{key}` | Admin-only Book detail for a tracked Journey outside a Followed series |
 | `POST /series/{id}`, `POST /series/{id}/books/{bookId}` | Follow or unfollow, mark as read, and request a format |
 | `GET /api/continue` | Visible library sections with personal progress or household recents |
 | `GET /api/services` | Visible service tiles with counts, health and freshness |
@@ -139,8 +167,8 @@ headers are evaluated per request. Responses use `Cache-Control: no-store`.
 From the repository root, try the image with synthetic identity headers.
 
 ```sh
-docker build -t library-hub:0.5.0 hub/
-docker run -d --rm --name library-hub-smoke -p 127.0.0.1:8080:8080 library-hub:0.5.0
+docker build -t library-hub:0.6.0 hub/
+docker run -d --rm --name library-hub-smoke -p 127.0.0.1:8080:8080 library-hub:0.6.0
 curl -fsS -H 'X-authentik-username: test-reader' http://localhost:8080/
 curl -fsS -H 'X-authentik-groups: readers|authentik Admins' http://localhost:8080/api/services
 docker exec library-hub-smoke /library-hub healthcheck
@@ -150,5 +178,7 @@ docker stop library-hub-smoke
 Run `go test -race ./...` and `go vet ./...` from `hub/`. After merging a release,
 an annotated `vX.Y.Z` tag publishes `ghcr.io/<owner>/library-hub:X.Y.Z` (and `X.Y`). Deploy
 by setting the pinned tag in `stack/compose.yaml` and redeploying the `books` stack.
-Back up the SQLite database before upgrading to 0.5.0. Rolling back to 0.4.0
-requires restoring the previous image tag and the pre-upgrade database backup.
+Back up the SQLite database before upgrading to 0.6.0. The hub migrates the
+reserved Journey table and retains existing snapshots, Followed series, Matches
+and Read records. Rolling back requires restoring the earlier image tag and the
+pre-upgrade database backup.

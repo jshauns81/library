@@ -77,7 +77,7 @@
 {{define "book"}}
 {{template "head" .}}
 <main>
-<p class="back"><a href="/series/{{.ID}}">← Reading order</a></p>
+<p class="back">{{if .ID}}<a href="/series/{{.ID}}">← Reading order</a>{{else}}<a href="/">← Home</a>{{end}}</p>
 {{with .Book}}
 <article class="timeline-card panel book-detail">
 <div class="cover{{if .Omnibus}} oxblood{{else if .Short}} gold{{end}}" aria-hidden="true">
@@ -87,7 +87,7 @@
 <h1>{{.Title}}</h1>
 {{if .Author}}<p class="detail">{{.Author}}</p>{{end}}
 {{if .Position}}<p class="detail">{{if .Omnibus}}Range{{else}}Position{{end}} {{.Position}}</p>{{end}}
-{{if .Omnibus}}<p class="detail">Ownership is tracked for this edition.</p>{{end}}
+{{if .Omnibus}}<p class="detail">This Omnibus has its own Formats.</p>{{end}}
 {{template "format-badges" .}}
 {{if .Percent}}<progress aria-label="{{.Title}} progress" value="{{.Percent}}" max="100"></progress>{{end}}
 {{if .Links}}<ul class="owning-services" role="list">
@@ -96,9 +96,27 @@
 {{if $.Followed}}{{template "book-actions" (bookActions . $.CSRF false)}}{{end}}
 </div></article>
 {{end}}
+{{if .Admin}}{{template "journey-timeline" .Journeys}}{{end}}
 </main>
 {{template "foot" .}}
 {{end}}
+
+{{define "journey-timeline"}}
+<section class="journey-history" aria-labelledby="timeline-title">
+<h2 id="timeline-title" class="section-title">Journey timeline</h2>
+{{range .}}
+<div class="panel">
+<h3>{{.Format}} · {{.Current}}</h3>
+<ol>
+{{range .Steps}}<li><span>{{stageLabel .Stage}}</span> {{template "journey-time" .At}}</li>{{end}}
+</ol>
+{{if .Unobserved}}<p class="detail">Not observed{{range $index, $stage := .Unobserved}}{{if $index}},{{else}} ·{{end}} {{$stage}}{{end}}</p>{{end}}
+</div>
+{{else}}<p class="detail">No Journey recorded.</p>{{end}}
+</section>
+{{end}}
+
+{{define "journey-time"}}<time datetime="{{.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{.UTC.Format "2 Jan 2006, 15:04 UTC"}}</time>{{end}}
 
 {{define "book-actions"}}
 <div class="book-actions" hidden>
@@ -108,7 +126,7 @@
 {{if ne .State "Read"}}
 <dialog id="read-confirm-{{.ID}}" aria-labelledby="read-title-{{.ID}}">
 <h2 id="read-title-{{.ID}}">Mark as read?</h2>
-<p>Save <strong>{{.Title}}</strong> as read for your Book Hoard account.</p>
+<p>Save <strong>{{.Title}}</strong> as read for you in Book Hoard.</p>
 <form method="post" action="{{.URL}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 {{if .Timeline}}<input type="hidden" name="return" value="timeline">{{end}}
@@ -119,7 +137,7 @@
 {{end}}
 {{if or .QueueEbook .QueueAudio}}
 <dialog id="want-confirm-{{.ID}}" aria-labelledby="want-title-{{.ID}}">
-<h2 id="want-title-{{.ID}}">Request this book?</h2>
+<h2 id="want-title-{{.ID}}">Want this Book?</h2>
 <p>Add <strong>{{.Title}}</strong> to LazyLibrarian as Wanted.</p>
 <form method="post" action="{{.URL}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -129,7 +147,7 @@
 {{if .QueueAudio}}<label><input type="radio" name="format" value="audiobook" required {{if not .QueueEbook}}checked{{end}}> Audiobook</label>{{end}}
 </fieldset>
 <button type="button" class="button" data-close autofocus>Cancel</button>
-<button class="button primary" type="submit" name="action" value="want">Confirm request</button>
+<button class="button primary" type="submit" name="action" value="want">Confirm</button>
 </form>
 </dialog>
 {{end}}
@@ -143,8 +161,11 @@
 {{end}}
 
 {{define "format-badges"}}
-{{if .Ebook.Label}}
-<div class="badges">{{template "format-badge" .Ebook}}{{template "format-badge" .Audio}}</div>
+{{if or .Ebook.Label .Audio.Label}}
+<div class="badges">
+{{if .Ebook.Label}}{{template "format-badge" .Ebook}}{{end}}
+{{if .Audio.Label}}{{template "format-badge" .Audio}}{{end}}
+</div>
 {{end}}
 {{end}}
 

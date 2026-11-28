@@ -16,16 +16,25 @@ type bookMatch struct {
 }
 
 type matchIndex struct {
-	byID      map[int]bool
-	byEdition map[string]map[int]bool
-	byTitle   map[string]map[int]bool
-	surnames  map[string]bool
+	byID        map[int]bool
+	hardcover   map[int]int
+	byHardcover map[int]map[int]bool
+	byEdition   map[string]map[int]bool
+	byTitle     map[string]map[int]bool
+	titles      map[string]map[int]bool
+	surnames    map[string]bool
 }
 
-func indexSeries(series []cachedSeries) matchIndex {
-	index := matchIndex{make(map[int]bool), make(map[string]map[int]bool),
-		make(map[string]map[int]bool), make(map[string]bool)}
-	add := func(target map[string]map[int]bool, key string, id int) {
+func newMatchIndex() matchIndex {
+	return matchIndex{
+		byID: make(map[int]bool), hardcover: make(map[int]int), byHardcover: make(map[int]map[int]bool), byEdition: make(map[string]map[int]bool),
+		byTitle: make(map[string]map[int]bool), titles: make(map[string]map[int]bool),
+		surnames: make(map[string]bool),
+	}
+}
+
+func (x matchIndex) add(id int, book adapters.CatalogBook) {
+	add := func(target map[string]map[int]bool, key string) {
 		if key == "" {
 			return
 		}
@@ -34,21 +43,41 @@ func indexSeries(series []cachedSeries) matchIndex {
 		}
 		target[key][id] = true
 	}
+	x.byID[id] = true
+	if book.HardcoverID > 0 {
+		x.hardcover[id] = book.HardcoverID
+		if x.byHardcover[book.HardcoverID] == nil {
+			x.byHardcover[book.HardcoverID] = make(map[int]bool)
+		}
+		x.byHardcover[book.HardcoverID][id] = true
+	}
+	for _, raw := range book.ISBNs {
+		add(x.byEdition, isbnKey(raw))
+	}
+	for _, raw := range book.ASINs {
+		add(x.byEdition, asinKey(raw))
+	}
+	add(x.titles, strings.Join(normalizedWords(book.Title), " "))
+	for _, author := range book.Authors {
+		if last := surname(author); last != "" {
+			x.surnames[last] = true
+			add(x.byTitle, titleNameKey(book.Title, last))
+		}
+	}
+}
+
+func indexSeries(series []cachedSeries) matchIndex {
+	index := newMatchIndex()
 	for _, entry := range series {
 		for _, member := range entry.Books {
 			book := member.Book
-			index.byID[book.ID] = true
+			keys := adapters.CatalogBook{HardcoverID: book.ID, Title: book.Title,
+				Authors: memberAuthors(member, entry.SeriesInfo)}
 			for _, edition := range book.Editions {
-				add(index.byEdition, isbnKey(edition.ISBN10), book.ID)
-				add(index.byEdition, isbnKey(edition.ISBN13), book.ID)
-				add(index.byEdition, asinKey(edition.ASIN), book.ID)
+				keys.ISBNs = append(keys.ISBNs, edition.ISBN10, edition.ISBN13)
+				keys.ASINs = append(keys.ASINs, edition.ASIN)
 			}
-			for _, author := range memberAuthors(member, entry.SeriesInfo) {
-				if last := surname(author); last != "" {
-					index.surnames[last] = true
-					add(index.byTitle, titleNameKey(book.Title, last), book.ID)
-				}
-			}
+			index.add(book.ID, keys)
 		}
 	}
 	return index
@@ -67,9 +96,25 @@ func memberAuthors(member adapters.SeriesBook, series adapters.SeriesInfo) []str
 	return authors
 }
 
+type matchDecision struct {
+	id         int
+	provenance string
+	candidates map[int]bool
+	issue      string
+}
+
 func (x matchIndex) find(candidate adapters.CatalogBook) (int, string) {
-	if x.byID[candidate.HardcoverID] {
-		return candidate.HardcoverID, "hardcover_id"
+	result := x.resolve(candidate)
+	return result.id, result.provenance
+}
+
+func (x matchIndex) resolve(candidate adapters.CatalogBook) matchDecision {
+	direct := x.byHardcover[candidate.HardcoverID]
+	if len(direct) > 1 {
+		return matchDecision{candidates: direct, issue: "ambiguous"}
+	}
+	for id := range direct {
+		return matchDecision{id: id, provenance: "hardcover_id"}
 	}
 	matches := make(map[int]bool)
 	add := func(ids map[int]bool) {
@@ -83,23 +128,25 @@ func (x matchIndex) find(candidate adapters.CatalogBook) (int, string) {
 	for _, raw := range candidate.ASINs {
 		add(x.byEdition[asinKey(raw)])
 	}
-	if len(matches) != 0 {
-		for id := range matches {
-			if len(matches) == 1 {
-				return id, "isbn_asin"
-			}
+	provenance := "isbn_asin"
+	if len(matches) == 0 {
+		provenance = "title_author"
+		for _, author := range candidate.Authors {
+			add(x.byTitle[titleNameKey(candidate.Title, surname(author))])
 		}
-		return 0, ""
 	}
-	for _, author := range candidate.Authors {
-		add(x.byTitle[titleNameKey(candidate.Title, surname(author))])
+	if len(matches) > 1 {
+		return matchDecision{candidates: matches, issue: "ambiguous"}
 	}
 	for id := range matches {
-		if len(matches) == 1 {
-			return id, "title_author"
+		if known := x.hardcover[id]; known > 0 && candidate.HardcoverID > 0 && candidate.HardcoverID != known {
+			return matchDecision{candidates: matches, issue: "failed"}
 		}
+		return matchDecision{id: id, provenance: provenance}
 	}
-	return 0, ""
+	// A same-name copy is evidence of a possible failed Match. A missing Book
+	// without any candidate is ordinary library state.
+	return matchDecision{candidates: x.titles[strings.Join(normalizedWords(candidate.Title), " ")], issue: "failed"}
 }
 
 func normalizedWords(value string) []string {

@@ -1,0 +1,8 @@
+[
+  {"BookID":"garden","AuxInfo":"eBook","Status":"Failed","NZBDate":"2026-01-02 12:00:00"},
+  {"BookID":"garden","AuxInfo":"eBook","Status":"Snatched","NZBDate":"2026-01-01 12:00:00"},
+  {"BookID":"garden","AuxInfo":"AudioBook","Status":"Processed","NZBDate":"2026-01-03 12:00:00"},
+  {"BookID":"time-machine","AuxInfo":"eBook","Status":"Failed","NZBDate":"2026-01-01 12:00:00"},
+  {"BookID":"time-machine","AuxInfo":"eBook","Status":"Processed","NZBDate":"2026-01-03 12:00:00"},
+  {"BookID":"sherlock","AuxInfo":"eBook","Status":"Failed","NZBDate":"2026-01-02 12:00:00"}
+]

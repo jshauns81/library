@@ -62,6 +62,33 @@ var migrations = []string{`
 		book_id INTEGER NOT NULL,
 		PRIMARY KEY (reader, book_id)
 	);
+`, `
+	ALTER TABLE book_journeys ADD COLUMN source TEXT NOT NULL DEFAULT '';
+	ALTER TABLE book_journeys ADD COLUMN book_key TEXT NOT NULL DEFAULT '';
+	ALTER TABLE book_journeys ADD COLUMN failed INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE book_journeys ADD COLUMN hidden_at TEXT;
+	CREATE INDEX book_journeys_book ON book_journeys(source, book_key);
+	CREATE TABLE book_journey_stages (
+		seq INTEGER PRIMARY KEY,
+		journey_id TEXT NOT NULL REFERENCES book_journeys(id) ON DELETE CASCADE,
+		stage TEXT NOT NULL,
+		observed_at TEXT NOT NULL
+	);
+	CREATE INDEX book_journey_stages_journey ON book_journey_stages(journey_id);
+	CREATE TABLE book_journey_links (
+		journey_id TEXT NOT NULL REFERENCES book_journeys(id) ON DELETE CASCADE,
+		source TEXT NOT NULL,
+		item_id TEXT NOT NULL,
+		ebook INTEGER NOT NULL,
+		audiobook INTEGER NOT NULL,
+		PRIMARY KEY (journey_id, source, item_id)
+	);
+	CREATE TABLE series_match_issues (
+		book_id INTEGER NOT NULL,
+		source TEXT NOT NULL,
+		reason TEXT NOT NULL,
+		PRIMARY KEY (book_id, source, reason)
+	);
 `}
 
 type snapshotDB struct{ db *sql.DB }
@@ -81,7 +108,7 @@ func openSnapshotDB(ctx context.Context, path string) (*snapshotDB, error) {
 		return nil, err
 	}
 
-	pragmas := url.Values{"_pragma": {"busy_timeout(4000)", "journal_mode(WAL)"}}
+	pragmas := url.Values{"_pragma": {"busy_timeout(4000)", "journal_mode(WAL)", "foreign_keys(ON)"}}
 	dsn := url.URL{Scheme: "file", Path: absolute, RawQuery: pragmas.Encode()}
 	db, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
@@ -121,11 +148,20 @@ func migrate(ctx context.Context, db *sql.DB) error {
 }
 
 func (s *snapshotDB) save(ctx context.Context, job adapterJob, value snapshot) error {
+	if job.id == lazyLibrarianID {
+		return s.saveAcquisition(ctx, job, value)
+	}
+	return saveSnapshot(ctx, s.db, job, value)
+}
+
+func saveSnapshot(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, job adapterJob, value snapshot) error {
 	payload, err := json.Marshal(value.data)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `
+	_, err = db.ExecContext(ctx, `
 		INSERT INTO adapter_snapshots(adapter, source, updated_at, payload) VALUES (?, ?, ?, ?)
 		ON CONFLICT(adapter) DO UPDATE SET
 			source=excluded.source, updated_at=excluded.updated_at, payload=excluded.payload

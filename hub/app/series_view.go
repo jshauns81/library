@@ -18,6 +18,8 @@ type pageIdentity struct {
 type seriesPage struct {
 	pageIdentity
 	ID, Total, Read     int
+	Admin               bool
+	Journeys            []journeyTimeline
 	Description, Author string
 	Followed, CanFollow bool
 	CSRF                string
@@ -101,11 +103,11 @@ func (v seriesReader) reading(bookID int) (string, string, int) {
 	return "Unread", "unread", 0
 }
 
-func (v seriesReader) book(series adapters.SeriesInfo, member adapters.SeriesBook, followed, canQueue bool, services []service) seriesBookView {
+func (v seriesReader) book(series adapters.SeriesInfo, member adapters.SeriesBook, followed, admin, canQueue bool, services []service) seriesBookView {
 	id := member.Book.ID
 	result := seriesBookView{ID: id, Title: member.Book.Title, Year: member.Book.ReleaseYear,
 		Author: strings.Join(memberAuthors(member, series), ", "),
-		URL:    seriesPath(series.ID) + "/books/" + strconv.Itoa(id), Kind: "Novel"}
+		URL:    seriesBookPath(series.ID, id), Kind: "Novel"}
 	if member.Position != nil {
 		result.Position = strconv.FormatFloat(*member.Position, 'f', -1, 64)
 	}
@@ -127,25 +129,38 @@ func (v seriesReader) book(series adapters.SeriesInfo, member adapters.SeriesBoo
 	}
 	result.State, result.StateClass, result.Percent = v.reading(id)
 	ebook, audio := availability(v.matches[id], "ebook"), availability(v.matches[id], "audiobook")
-	result.Ebook = badge("Ebook", ebook)
-	result.Audio = badge("Audio", audio)
+	result.Ebook = visibleFormatBadge("Ebook", ebook, admin)
+	result.Audio = visibleFormatBadge("Audiobook", audio, admin)
 	if canQueue && queueItem(v.matches[id]) != "" {
 		result.QueueEbook, result.QueueAudio = ebook == "missing", audio == "missing"
 	}
+	result.Links = owningLinks(v.matches[id], services)
+	return result
+}
+
+func owningLinks(matches []bookMatch, services []service) []bookLink {
+	var links []bookLink
 	for _, tile := range services {
 		if tile.ID != absID && tile.ID != grimmoryID {
 			continue
 		}
-		for _, match := range v.matches[id] {
-			if match.Source == tile.ID {
+		for _, match := range matches {
+			if match.Source == tile.ID && (match.Ebook == "owned" || match.Audiobook == "owned") {
 				if link := itemLink(tile, match.ItemID); link != "" {
-					result.Links = append(result.Links, bookLink{tile.Name, link})
+					links = append(links, bookLink{tile.Name, link})
 					break
 				}
 			}
 		}
 	}
-	return result
+	return links
+}
+
+func visibleFormatBadge(format, value string, admin bool) formatBadge {
+	if !admin && value != "owned" {
+		return formatBadge{}
+	}
+	return badge(format, value)
 }
 
 func badge(format, value string) formatBadge {
@@ -210,7 +225,7 @@ func (h *Server) homeSeries(r *http.Request, cfg config, who visitor, sections [
 			for _, match := range reader.matches[id] {
 				key := match.Source + "\x00" + match.ItemID
 				if links[key] == "" {
-					links[key] = seriesPath(entry.ID) + "/books/" + strconv.Itoa(id)
+					links[key] = seriesBookPath(entry.ID, id)
 				}
 			}
 			if member.Compilation {
@@ -221,7 +236,7 @@ func (h *Server) homeSeries(r *http.Request, cfg config, who visitor, sections [
 			if state == "Read" {
 				card.Read++
 			} else if card.Book == nil {
-				book := reader.book(entry.SeriesInfo, member, true, false, nil)
+				book := reader.book(entry.SeriesInfo, member, true, who.Admin, false, nil)
 				card.Book = &book
 			}
 		}
@@ -230,10 +245,16 @@ func (h *Server) homeSeries(r *http.Request, cfg config, who visitor, sections [
 	for s := range sections {
 		for i := range sections[s].Items {
 			item := &sections[s].Items[i]
-			item.BookURL = links[sections[s].ID+"\x00"+item.ID]
+			if path := links[sections[s].ID+"\x00"+item.ID]; path != "" {
+				item.BookURL = path
+			}
 		}
 	}
 	return result, nil
 }
 
 func seriesPath(id int) string { return "/series/" + strconv.Itoa(id) }
+
+func seriesBookPath(seriesID, bookID int) string {
+	return seriesPath(seriesID) + "/books/" + strconv.Itoa(bookID)
+}

@@ -45,10 +45,10 @@ document.addEventListener('DOMContentLoaded', () => {
       const response = await fetch(location.pathname, {redirect: 'error'});
       if (!response.ok) return;
       const updated = new DOMParser().parseFromString(await response.text(), 'text/html');
-      for (const id of ['continue', 'next-series', 'services']) {
+      for (const id of ['continue', 'next-series', 'on-the-way', 'needs-attention', 'services']) {
         const current = document.getElementById(id);
         const next = updated.getElementById(id);
-        if (next && !current.contains(document.activeElement) && !current.isEqualNode(next)) {
+        if (current && next && !current.contains(document.activeElement) && !current.isEqualNode(next)) {
           current.replaceWith(next);
         }
       }

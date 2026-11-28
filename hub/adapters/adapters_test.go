@@ -139,8 +139,15 @@ func TestLazyLibrarian(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		q := r.URL.Query()
-		if r.URL.Path != "/lazylibrarian/api" || q.Get("apikey") != "test+key&?" || q.Get("cmd") != "getAllBooks" {
+		if r.URL.Path != "/lazylibrarian/api" || q.Get("apikey") != "test+key&?" {
 			t.Error("wrong LazyLibrarian API request")
+		}
+		if q.Get("cmd") == "getHistory" {
+			fixtures(t, w, "lazylibrarian-history.json")
+			return
+		}
+		if q.Get("cmd") != "getAllBooks" {
+			t.Error("unexpected LazyLibrarian command")
 		}
 		switch {
 		case q.Get("status") == "Wanted":
@@ -161,9 +168,21 @@ func TestLazyLibrarian(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, err := l.Fetch(t.Context())
-	if err != nil || !slices.Equal(data.Counts, []Count{{"Wanted", 3}, {"Snatched", 1}}) || calls.Load() != 4 {
+	if err != nil || !slices.Equal(data.Counts, []Count{{"Wanted", 3}, {"Snatched", 1}}) || calls.Load() != 5 {
 		t.Fatalf("unexpected LazyLibrarian data: %+v (%v), %d calls", data, err, calls.Load())
 	}
+	var got []string
+	for _, book := range data.WantedBooks {
+		value := book.Book.ID + "/" + book.Format + "/" + book.State
+		if book.Failed {
+			value += "/failed"
+		}
+		got = append(got, value)
+	}
+	if want := []string{"garden/ebook/wanted/failed", "time-machine/ebook/wanted", "garden/audiobook/wanted", "island/audiobook/wanted", "sherlock/ebook/transit"}; !slices.Equal(got, want) {
+		t.Fatalf("per-Format observations = %v, want %v", got, want)
+	}
+
 }
 
 func TestBookBridge(t *testing.T) {

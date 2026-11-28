@@ -24,6 +24,7 @@ func TestDashboardFiltersSectionsAndEscapesProgress(t *testing.T) {
 	fraction := 0.42
 	handler := &Server{
 		configPath: writeConfig(t, cfg), adminGroup: "hub-admins",
+		series: &seriesHub{db: testDB(t, filepath.Join(t.TempDir(), "series.db"))},
 		intervals: map[string]time.Duration{
 			absID: 5 * time.Minute, grimmoryID: 5 * time.Minute, lazyLibrarianID: 30 * time.Second, bookBridgeID: 30 * time.Second,
 		},
@@ -57,6 +58,9 @@ func TestDashboardFiltersSectionsAndEscapesProgress(t *testing.T) {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodGet, path, nil)
 		r.Header.Set("X-authentik-email", email)
+		if email == "alpha@example.org" {
+			r.Header.Set("X-authentik-username", "test-alpha")
+		}
 		r.Header.Set("X-authentik-groups", groups)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
@@ -93,6 +97,18 @@ func TestDashboardFiltersSectionsAndEscapesProgress(t *testing.T) {
 	fallback := call("/api/continue", "unknown@example.org", "")
 	if !strings.Contains(fallback, "Treasure Island") || strings.Contains(fallback, "other-progress") {
 		t.Errorf("unexpected fallback: %s", fallback)
+	}
+
+	reading := call("/books/reading/abs/continue-book", "alpha@example.org", "")
+	if !strings.Contains(reading, "In progress · 42%") || strings.Contains(reading, "Journey timeline") {
+		t.Errorf("unexpected Book detail: %s", reading)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/books/reading/abs/other-progress", nil)
+	req.Header.Set("X-authentik-username", "test-alpha")
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	if res.Code != http.StatusNotFound {
+		t.Errorf("another Reader’s Book detail returned %d", res.Code)
 	}
 
 	for _, group := range []string{"hub-admins-copy", "readers|hub-admins"} {

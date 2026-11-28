@@ -305,7 +305,7 @@ func TestSeriesReadingAndActions(t *testing.T) {
 			{BookID: 102, ItemID: "test-private-catalog-id", Ebook: "transit", Provenance: "hardcover_id"},
 		},
 	} {
-		if err := db.replaceMatches(t.Context(), source, matches); err != nil {
+		if err := db.replaceMatchResults(t.Context(), source, matches, nil, nil, time.Time{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -392,11 +392,11 @@ func TestSeriesReadingAndActions(t *testing.T) {
 		[]string{"Next in your series", "2 of 4 read", "/series/18/books/102"},
 		[]string{"Synthetic Admin Tile", "Find a series", "Oz Preview"})
 	assertPage(get("/series/17", reader, false),
-		[]string{"Novels only", "Short story", "Novella", "1–3", "is-omnibus", "Ebook: Missing", "Audio: Owned", "In progress · 70%", "&lt;script&gt;", "&lt;img src=x&gt;"},
+		[]string{"Novels only", "Short story", "Novella", "1–3", "is-omnibus", "Audiobook: Owned", "In progress · 70%", "&lt;script&gt;", "&lt;img src=x&gt;"},
 		[]string{"<script>title</script>", "<img src=x>", "Want this", "Unfollow series", "test-private-catalog-id"})
-	assertPage(get(book, reader, false), []string{"In progress · 70%", "Ebook: On the way", "Mark as read?"}, []string{"Want this"})
-	assertPage(get(book, "test-admin", true), []string{"Request this book?", "name=\"format\" value=\"audiobook\"", "Unread"}, []string{"value=\"ebook\""})
-	assertPage(get("/series/17/books/101", reader, false), []string{"Audio: Owned", "Ebook: Missing", "reading-state read"}, []string{"Mark as read?"})
+	assertPage(get(book, reader, false), []string{"In progress · 70%", "Mark as read?"}, []string{"Want this", "Ebook: On the way", "Journey timeline"})
+	assertPage(get(book, "test-admin", true), []string{"Want this Book?", "name=\"format\" value=\"audiobook\"", "Unread"}, []string{"value=\"ebook\""})
+	assertPage(get("/series/17/books/101", reader, false), []string{"Audiobook: Owned", "reading-state read"}, []string{"Mark as read?"})
 	assertPage(get("/series/17/books/103", reader, false), []string{"Ebook: Owned", "Range 1–3"}, nil)
 
 	post(book, reader, domain, readerToken, false, "want", http.StatusForbidden)
@@ -417,7 +417,7 @@ func TestSeriesReadingAndActions(t *testing.T) {
 	if queued.Load() != 1 {
 		t.Fatalf("duplicate request reached LazyLibrarian: %d", queued.Load())
 	}
-	assertPage(get("/series/18/books/102", reader, false), []string{"Audio: Wanted", "reading-state read"}, []string{"Mark as read?"})
+	assertPage(get("/series/18/books/102", reader, false), []string{"reading-state read"}, []string{"Mark as read?", "Audiobook: Wanted"})
 	assertPage(get(book, "test-other", false), []string{"Unread", "Mark as read?"}, []string{"In progress · 70%"})
 	if get("/series/19", reader, false).Code != http.StatusNotFound {
 		t.Fatal("unfollowed series was visible to a non-admin")

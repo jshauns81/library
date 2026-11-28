@@ -39,13 +39,14 @@ type seriesCatalog struct {
 }
 
 type seriesHub struct {
-	db       *snapshotDB
-	source   seriesDirectory
-	catalogs []seriesCatalog
-	lazy     *adapters.LazyLibrarian
-	bridge   *adapters.BookBridgeProgress
-	wake     chan struct{}
-	lazySlot chan struct{}
+	journeySource string
+	db            *snapshotDB
+	source        seriesDirectory
+	catalogs      []seriesCatalog
+	lazy          *adapters.LazyLibrarian
+	bridge        *adapters.BookBridgeProgress
+	wake          chan struct{}
+	lazySlot      chan struct{}
 
 	loads     chan int
 	loadMutex sync.Mutex
@@ -91,6 +92,7 @@ func newSeriesHub(ctx context.Context, db *snapshotDB, u Upstreams) (*seriesHub,
 		}
 	}
 	if u.LazyLibrarianURL != "" {
+		h.journeySource = sourceFingerprint(u.LazyLibrarianURL)
 		l, err := adapters.NewLazyLibrarian(u.LazyLibrarianURL, u.LazyAPIKey, timeout)
 		if err == nil {
 			if u.LazyAPIKey != "" {
@@ -206,6 +208,9 @@ func (h *seriesHub) loadPreview(ctx context.Context, id int) error {
 }
 
 func (h *seriesHub) refresh(ctx context.Context, now time.Time, attempts map[int]time.Time) error {
+	if err := h.db.expireJourneys(ctx, now); err != nil {
+		return err
+	}
 	if err := h.db.expireSeriesPreviews(ctx, now.Add(-seriesPreviewTTL)); err != nil {
 		return err
 	}
@@ -234,10 +239,14 @@ func (h *seriesHub) refresh(ctx context.Context, now time.Time, attempts map[int
 		entry.Series = value
 	}
 	index := indexSeries(followed)
+	targets, err := h.journeyTargets(ctx, index)
+	if err != nil {
+		return err
+	}
 	var workers sync.WaitGroup
 	for _, catalog := range h.catalogs {
 		workers.Go(func() {
-			if err := h.refreshMatches(ctx, catalog, index); err != nil && ctx.Err() == nil {
+			if err := h.refreshMatches(ctx, catalog, index, targets, time.Now); err != nil && ctx.Err() == nil {
 				log.Printf("could not match followed series for %s", catalog.id)
 			}
 		})
@@ -249,7 +258,8 @@ func (h *seriesHub) refresh(ctx context.Context, now time.Time, attempts map[int
 	return ctx.Err()
 }
 
-func (h *seriesHub) refreshMatches(ctx context.Context, catalog seriesCatalog, index matchIndex) error {
+func (h *seriesHub) refreshMatches(ctx context.Context, catalog seriesCatalog, index matchIndex, targets journeyTargets, observedAt func() time.Time) error {
+	library := catalog.id == absID || catalog.id == grimmoryID
 	if catalog.id == lazyLibrarianID {
 		if err := h.acquireLazy(ctx); err != nil {
 			return err
@@ -258,18 +268,30 @@ func (h *seriesHub) refreshMatches(ctx context.Context, catalog seriesCatalog, i
 	}
 	var matches []bookMatch
 	seen := make(map[string]bool)
-	if len(index.byID) != 0 {
+	issues := make(map[matchIssue]bool)
+	var arrivals map[string][]journeyLibraryMatch
+	if library {
+		arrivals = make(map[string][]journeyLibraryMatch)
+	}
+	if len(index.byID) != 0 || (library && len(targets.byAlias)+len(targets.byBook) != 0) {
 		err := catalog.fetch(ctx, index, func(entry adapters.CatalogBook) {
-			if id, provenance := index.find(entry); id != 0 && !seen[entry.ID] {
-				matches = append(matches, bookMatch{id, catalog.id, entry.ID, entry.Ebook, entry.Audiobook, provenance})
+			match := index.resolve(entry)
+			if match.id != 0 && !seen[entry.ID] {
+				matches = append(matches, bookMatch{match.id, catalog.id, entry.ID, entry.Ebook, entry.Audiobook, match.provenance})
 				seen[entry.ID] = true
+			}
+			for candidate := range match.candidates {
+				issues[matchIssue{candidate, catalog.id, match.issue}] = true
+			}
+			if library && match.issue != "ambiguous" {
+				targets.match(entry, match.id, arrivals)
 			}
 		})
 		if err != nil {
 			return err
 		}
 	}
-	return h.db.replaceMatches(ctx, catalog.id, matches)
+	return h.db.replaceMatchResults(ctx, catalog.id, matches, issues, arrivals, observedAt())
 }
 
 func (h *seriesHub) refreshBridge(ctx context.Context, index matchIndex) error {

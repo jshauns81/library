@@ -167,10 +167,10 @@ func positiveID(raw string) int {
 }
 
 func lazyStage(status string) string {
-	switch strings.ToLower(status) {
+	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "wanted":
 		return "wanted"
-	case "snatched", "downloading", "downloaded", "processed", "seeding":
+	case "snatched", "downloading", "downloaded", "processing", "processed", "seeding":
 		return "transit"
 	default:
 		return ""

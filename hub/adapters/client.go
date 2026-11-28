@@ -42,9 +42,10 @@ type Count struct {
 }
 
 type Data struct {
-	Counts  []Count  `json:"counts,omitempty"`
-	Recent  []Item   `json:"recent,omitempty"`
-	Readers []Reader `json:"readers,omitempty"`
+	Counts      []Count      `json:"counts,omitempty"`
+	Recent      []Item       `json:"recent,omitempty"`
+	Readers     []Reader     `json:"readers,omitempty"`
+	WantedBooks []WantedBook `json:"wanted_books,omitempty"`
 }
 
 type Source interface {

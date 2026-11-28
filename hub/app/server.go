@@ -29,7 +29,8 @@ var assets embed.FS
 const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 var page = template.Must(template.Must(template.New("hub").Funcs(template.FuncMap{
-	"shortTime": func(t *time.Time) string { return t.Local().Format("15:04") },
+	"stageLabel": stageLabel,
+	"shortTime":  func(t *time.Time) string { return t.Local().Format("15:04") },
 	"bookActions": func(book seriesBookView, token string, timeline bool) any {
 		return struct {
 			seriesBookView
@@ -40,11 +41,12 @@ var page = template.Must(template.Must(template.New("hub").Funcs(template.FuncMa
 }).Parse(pageHTML)).Parse(seriesHTML))
 
 type Options struct {
-	ConfigPath string
-	Title      string
-	AdminGroup string
-	DBPath     string
-	Upstreams  Upstreams
+	ConfigPath                    string
+	Title                         string
+	AdminGroup                    string
+	DBPath                        string
+	Upstreams                     Upstreams
+	WantedLimit, DownloadingLimit time.Duration
 	// TrustedProxies limits which peers may send requests (and so the
 	// X-authentik-* identity headers). Empty trusts every peer, which is only
 	// safe when nothing but the auth proxy can reach the hub.
@@ -52,17 +54,18 @@ type Options struct {
 }
 
 type Server struct {
-	configPath string
-	title      string
-	adminGroup string
-	trusted    []netip.Prefix
-	cache      statusCache
-	poller     *poller
-	intervals  map[string]time.Duration
-	series     *seriesHub
-	csrfKey    [32]byte
-	stop       context.CancelFunc
-	workers    sync.WaitGroup
+	configPath    string
+	title         string
+	adminGroup    string
+	trusted       []netip.Prefix
+	cache         statusCache
+	poller        *poller
+	intervals     map[string]time.Duration
+	series        *seriesHub
+	journeyLimits journeyLimits
+	csrfKey       [32]byte
+	stop          context.CancelFunc
+	workers       sync.WaitGroup
 }
 
 func Open(ctx context.Context, opts Options) (*Server, error) {
@@ -74,8 +77,9 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 	}
 	h := &Server{
 		configPath: opts.ConfigPath, title: opts.Title, adminGroup: opts.AdminGroup, trusted: opts.TrustedProxies,
-		poller:    &poller{clock: wallClock{}, db: db, data: make(map[string]snapshot)},
-		intervals: make(map[string]time.Duration),
+		poller:        &poller{clock: wallClock{}, db: db, data: make(map[string]snapshot)},
+		intervals:     make(map[string]time.Duration),
+		journeyLimits: journeyLimits{opts.WantedLimit, opts.DownloadingLimit},
 	}
 	h.series, err = newSeriesHub(startup, db, opts.Upstreams)
 	if err != nil {
@@ -139,6 +143,14 @@ func (h *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	who := readVisitor(r.Header, h.adminGroup)
 	if r.Method == http.MethodPost && !h.validPost(w, r, who) {
+		return
+	}
+	if strings.HasPrefix(path, "/books/reading/") {
+		h.serveReadingBook(w, r, who)
+		return
+	}
+	if strings.HasPrefix(path, "/books/acquisition/") {
+		h.serveAcquisitionBook(w, r, who)
 		return
 	}
 	if strings.HasPrefix(path, "/series/") {
@@ -214,18 +226,33 @@ func (h *Server) render(w http.ResponseWriter, r *http.Request, cfg config, who 
 	if err != nil {
 		log.Print("could not load followed series")
 	}
+	tiles := h.dashboardTiles(who, services)
+	var journeys []journeyCard
+	var attention []attentionItem
+	var acquisitionErr error
+	admin := who.Admin && strings.TrimSpace(who.Username) != "" && h.series != nil
+	if admin {
+		journeys, attention, acquisitionErr = h.journeyOverview(r.Context(), tiles)
+		if acquisitionErr != nil {
+			log.Print("could not load Journeys and Needs attention")
+		}
+	}
 	pageData := struct {
 		pageIdentity
-		Admin         bool
-		Continue      []continueSection
-		Services      []dashboardTile
-		Next          []nextSeries
-		SeriesSearch  bool
-		SeriesError   bool
-		RefreshMillis int64
+		Admin            bool
+		Journeys         []journeyCard
+		Attention        []attentionItem
+		AcquisitionError bool
+		Continue         []continueSection
+		Services         []dashboardTile
+		Next             []nextSeries
+		SeriesSearch     bool
+		SeriesError      bool
+		RefreshMillis    int64
 	}{
 		pageIdentity: pageIdentity{title, who.Name, int(cacheTTL / time.Second)},
-		Admin:        who.Admin, Continue: continueReading, Services: h.dashboardTiles(who, services), Next: next,
+		Admin:        admin, Continue: continueReading, Services: tiles, Next: next,
+		Journeys: journeys, Attention: attention, AcquisitionError: acquisitionErr != nil,
 		SeriesSearch: who.Admin && strings.TrimSpace(who.Username) != "" && h.series != nil && h.series.source != nil,
 		SeriesError:  err != nil, RefreshMillis: cacheTTL.Milliseconds(),
 	}

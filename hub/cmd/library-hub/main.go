@@ -53,6 +53,14 @@ func serve(ctx context.Context, port string) error {
 	if err != nil {
 		return err
 	}
+	wantedLimit, err := durationEnv("HUB_WANTED_LIMIT", app.DefaultWantedLimit)
+	if err != nil {
+		return err
+	}
+	downloadingLimit, err := durationEnv("HUB_DOWNLOADING_LIMIT", app.DefaultDownloadingLimit)
+	if err != nil {
+		return err
+	}
 	trusted, err := parseTrustedProxies(os.Getenv("HUB_TRUSTED_PROXIES"))
 	if err != nil {
 		return err
@@ -63,6 +71,7 @@ func serve(ctx context.Context, port string) error {
 		AdminGroup:     env("HUB_ADMIN_GROUP", "authentik Admins"),
 		DBPath:         env("HUB_DB", "/data/hub.db"),
 		TrustedProxies: trusted,
+		WantedLimit:    wantedLimit, DownloadingLimit: downloadingLimit,
 		Upstreams: app.Upstreams{
 			ABSURL: os.Getenv("ABS_URL"), ABSToken: os.Getenv("ABS_TOKEN"),
 			GrimmoryURL: os.Getenv("GRIMMORY_URL"), GrimmoryUsername: os.Getenv("GRIMMORY_USERNAME"),

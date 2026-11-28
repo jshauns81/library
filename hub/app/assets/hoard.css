@@ -54,7 +54,7 @@ ul[role="list"] { margin: 0; padding: 0; list-style: none; }
   border-radius: 999px; padding: 8px 12px; min-height: 36px; font: 600 .78rem var(--mono); cursor: pointer;
 }
 .button:hover, .button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
-main > section + section, .placeholders, .placeholders + section { margin-top: 26px; }
+main > section + section { margin-top: 26px; }
 .section-title { font-size: 1.3rem; border-bottom: 1px solid var(--rule); padding-bottom: 8px; margin-bottom: 12px; }
 .shelf, .panel, .tiles { border: 1px solid var(--rule); border-radius: 13px; }
 .shelf { background: var(--surface-alt); border-bottom: 5px solid var(--shelf-lip); padding: 12px; }
@@ -88,7 +88,6 @@ main > section + section, .placeholders, .placeholders + section { margin-top: 2
 .book h3 { margin: 3px 0; }
 progress { display: block; width: 100%; height: 9px; margin: 8px 0 2px; accent-color: var(--accent); }
 .percent { text-align: right; }
-.placeholders { display: grid; gap: 18px; }
 .panel { background: var(--surface); padding: 13px; }
 .tiles { display: grid; background: var(--rule); gap: 1px; overflow: hidden; }
 .tile { min-width: 0; background: var(--surface); padding: 13px; }
@@ -107,7 +106,7 @@ footer {
   padding-top: 12px; border-top: 1px solid var(--rule); color: var(--muted); font: .78rem/1.4 var(--mono);
 }
 @media (min-width: 620px) {
-  .shelf .continue-grid, .tiles, .placeholders { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .shelf .continue-grid, .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 [hidden] { display: none !important; }
@@ -187,3 +186,16 @@ dialog form { margin-top: 14px; }
 dialog fieldset { margin: 0 0 12px; border: 1px solid var(--control); }
 dialog fieldset label { display: block; }
 .button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+
+
+.journey-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 10px;
+}
+.journey-card, .attention-list li { min-width: 0; }
+.journey-card p, .attention-list p { margin-top: 5px; }
+.attention-list { display: grid; gap: 8px; }
+.journey-history { margin-top: 24px; }
+.journey-history .panel + .panel { margin-top: 8px; }
+.journey-history ol { margin: 8px 0; padding-inline-start: 1.6rem; }
+.journey-history li + li { margin-top: 4px; }
+.journey-history time { color: var(--muted); font-size: .86rem; }

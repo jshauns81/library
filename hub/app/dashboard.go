@@ -69,6 +69,9 @@ func (h *Server) continueSections(cfg config, who visitor, services []service) [
 		section.Items = make([]dashboardItem, 0, len(items))
 		for _, item := range items {
 			entry := dashboardItem{Item: item, URL: itemLink(tile, item.ID)}
+			if strings.TrimSpace(who.Username) != "" {
+				entry.BookURL = readingBookPath(section.ID, item.ID)
+			}
 			if item.Progress != nil {
 				entry.Percent = min(99, max(1, int(*item.Progress*100+0.5)))
 			}
@@ -80,13 +83,17 @@ func (h *Server) continueSections(cfg config, who visitor, services []service) [
 }
 
 func itemLink(tile service, id string) string {
+	return serviceLink(tile, itemPath(tile.ID, id))
+}
+
+func serviceLink(tile service, path string) string {
 	for _, base := range []string{tile.URL, tile.LAN} {
 		u, err := url.Parse(base)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
 			continue
 		}
 		u.Fragment, u.RawFragment, u.RawQuery, u.ForceQuery = "", "", "", false
-		return strings.TrimRight(u.String(), "/") + itemPath(tile.ID, id)
+		return strings.TrimRight(u.String(), "/") + path
 	}
 	return ""
 }

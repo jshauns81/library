@@ -188,19 +188,34 @@ func (h *Server) renderSeries(w http.ResponseWriter, r *http.Request, who visito
 		return
 	}
 	view := seriesPage{pageIdentity: pageIdentity{Title: result.Name, Name: who.Name},
-		ID: result.ID, Author: result.Author.Name, Description: result.Description, Followed: followed, CanFollow: who.Admin,
+		ID: result.ID, Admin: who.Admin, Author: result.Author.Name, Description: result.Description, Followed: followed, CanFollow: who.Admin,
 		CSRF: h.csrfToken(who)}
 	canQueue := who.Admin && h.series.lazy != nil
 	services := visibleServices(cfg.Services, who)
 	if member != nil {
-		book := reader.book(result.SeriesInfo, *member, followed, canQueue, services)
+		book := reader.book(result.SeriesInfo, *member, followed, who.Admin, canQueue, services)
 		view.Book = &book
 		view.Title = book.Title
+		if who.Admin && followed {
+			ctx := r.Context()
+			journeys, err := h.followedBookJourneys(ctx, member.Book.ID)
+			if err == nil {
+				view.Journeys, err = h.series.db.journeyTimelines(ctx, journeys)
+			}
+			if err != nil {
+				http.Error(w, "could not load Journey history", http.StatusInternalServerError)
+				return
+			}
+			book.Ebook = badge("Ebook", journeyAvailability(reader.matches[book.ID], journeys, "ebook"))
+			book.Audio = badge("Audiobook", journeyAvailability(reader.matches[book.ID], journeys, "audiobook"))
+			book.QueueEbook = book.QueueEbook && book.Ebook.Value == "missing"
+			book.QueueAudio = book.QueueAudio && book.Audio.Value == "missing"
+		}
 		renderTemplate(w, http.StatusOK, "book", view)
 		return
 	}
 	for _, item := range result.Books {
-		book := reader.book(result.SeriesInfo, item, followed, canQueue, nil)
+		book := reader.book(result.SeriesInfo, item, followed, who.Admin, canQueue, nil)
 		view.Books = append(view.Books, book)
 		if !book.Omnibus {
 			view.Total++
