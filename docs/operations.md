@@ -1,16 +1,18 @@
 # Operations
 
-All commands take values from the private env (see `../.env.example`); nothing here is environment-specific.
+Set the shell variables used by these commands from your private deployment
+environment. See [.env.example](../.env.example) for their names.
 
 ## Settings that live inside app databases
 
-**BookBridge header auth**
+### BookBridge remote auth
 
 When the hub reads BookBridge progress, `REMOTE_AUTH_TRUSTED_PROXIES` must include
 the hub's SSO-network address alongside the auth proxy's. This BookBridge database
 setting overrides environment variables. Change it in BookBridge's Settings UI
 or use the recipe below after backing up `data/database.db`. For deployments
-without hub progress, use just the auth proxy's address.
+without hub progress, use just the auth proxy's address. Enable BookBridge web login
+and remote auth before verifying the feed.
 
 ```sh
 docker exec -i abs-kosync-bridge python3 - <<PY
@@ -28,10 +30,30 @@ that access only to read the progress feed for Readers listed in
 their Authentik username. Set `BOOKBRIDGE_URL=http://bookbridge-sso:5757` in the
 hub environment so the request leaves from the hub's SSO address, and match
 `BOOKBRIDGE_REMOTE_AUTH_HEADER` to BookBridge's `REMOTE_AUTH_HEADER`.
-If the hub logs `bridge_remote_auth_refused`, check the trusted addresses,
-header name, and whether the Reader has an active BookBridge login.
 
-**Grimmory OIDC** (`app_settings` table; Grimmory caches settings, so restart it afterwards):
+To verify, request the progress feed over the private network without a session
+or identity header. An unauthenticated request with `Accept: application/json`
+must return HTTP 401. Run this from a client that can reach the BookBridge web
+listener and has `BOOKBRIDGE_URL` set to that direct address.
+
+```sh
+curl -sS -o /dev/null -w '%{http_code}\n' -H 'Accept: application/json' \
+  "${BOOKBRIDGE_URL%/}/api/status/progress"
+```
+
+Sign in to Book Hoard as a listed Reader with a saved KoSync position for a
+Matched Book in a Followed series. After a refresh, check for that reading
+position on Home or the Book page. The startup log should include
+`BookBridge progress`. A healthy BookBridge tile checks only its health
+endpoint. If **Needs attention** reports a refused sign-in or the hub logs
+`bridge_remote_auth_refused`, verify that the request reaches BookBridge from
+`SSO_HUB_IP`, the two header settings agree, and the Reader has an active
+BookBridge login. A hint that web login is required means the anonymous feed
+responded successfully.
+
+### Grimmory OIDC
+
+Grimmory caches the `app_settings` table. Restart it after changing these values.
 
 | name | value |
 |---|---|
@@ -43,31 +65,102 @@ header name, and whether the Reader has an active BookBridge login.
 
 With auto-provisioning off, each reader needs a Grimmory user whose email matches their Authentik email.
 
-## Verify
+## Verify single sign-on
 
 ```sh
-for h in $HUB_HOST $BRIDGE_HOST $SEEDBOX_PUBLIC_HOST; do curl -s -o /dev/null -w "$h %{http_code} %{redirect_url}\n" https://$h/; done
+for host in "$HUB_HOST" "$BRIDGE_HOST" "$SEEDBOX_PUBLIC_HOST"; do
+  curl -sS -o /dev/null -w "$host %{http_code} %{redirect_url}\n" "https://$host/"
+done
 # expect 302 -> https://<host>/outpost.goauthentik.io/start...
-curl -s https://$READER_HOST/api/v1/public-settings | head -c 200    # "oidcEnabled":true
-curl -s -o /dev/null -w '%{http_code}\n' -H 'X-authentik-username: someone' http://<nas>:8081/   # 302 to /login (spoof rejected)
+curl -fsS "https://$READER_HOST/api/v1/public-settings" # look for "oidcEnabled":true
 ```
 
-## Hub startup and Needs attention
+## Verify the hub
 
-- Check the version in the footer and the `library-hub started` log entry. The
-  log also lists the port, SQLite path, enabled Services and observers, and
-  trusted-proxy mode.
-- Keep `HUB_TRUSTED_PROXIES` set to the sign-in proxy’s address or CIDR. The
-  stack sets it from `SSO_PROXY_IP`. An unset value accepts sign-in headers
-  from every peer and raises a startup warning and an Admin-only Needs
-  attention item.
-- Use Needs attention for recovery hints from Services, Bookdrop, Syncthing,
-  Hardcover and BookBridge progress. Startup and refresh logs omit Service
-  addresses and credentials.
-- The hub container has a read-only root filesystem, drops all capabilities
-  and disables privilege escalation. Keep `HUB_DB` under the writable `/data`
-  volume for SQLite and its WAL files. A temporary filesystem at `/tmp` is
-  available for SQLite work files.
+### Startup log
+
+Run `docker logs library-hub 2>&1 | grep 'library-hub started'` and compare the
+version with the footer. With all sources configured, the line looks like this.
+
+```text
+library-hub started version="0.10.0" port=8080 db_path="/data/hub.db" sources="abs, grimmory, lazylibrarian, bridge, Bookdrop, Syncthing, Hardcover, BookBridge progress" trusted_proxies=restricted
+```
+
+The source list shows which jobs were enabled. Check **Needs attention** to see
+whether their refreshes succeeded. The hub's root filesystem is read-only.
+Keep `HUB_DB` on the writable `/data` volume for SQLite and its WAL files.
+The container provides a temporary filesystem at `/tmp`.
+
+### Trusted proxies
+
+1. Set `HUB_TRUSTED_PROXIES` to the sign-in proxy's peer address or CIDR. The
+   supplied Compose stack sets it to `SSO_PROXY_IP/32`. Look for
+   `trusted_proxies=restricted` in the startup line.
+2. Sign in through Authentik and confirm Home reflects the signed-in Reader.
+   Verify that a Reader outside `HUB_ADMIN_GROUP` cannot see the Admin sections.
+3. From a different peer that can reach the hub on a private stack network,
+   run the request below and expect HTTP 403. The hub checks the socket peer,
+   so forwarding headers cannot grant trust.
+
+   ```sh
+   curl -sS -o /dev/null -w '%{http_code}\n' \
+     -H 'X-authentik-username: test-reader' http://library-hub:8080/
+   ```
+
+4. Run `docker exec library-hub /library-hub healthcheck` and expect exit status 0.
+   Loopback `/healthz` is available to this check.
+
+An empty list logs `trusted_proxies=trust-all` and adds a **Trusted proxies**
+hint to **Needs attention**. In that mode the hub accepts identity headers from
+every peer.
+
+### Grimmory Bookdrop
+
+1. Set `GRIMMORY_BOOKDROP=true`, configure both Grimmory and LazyLibrarian in
+   the hub environment, and grant **Access Bookdrop** to the local Grimmory
+   account the hub uses. Confirm that account can open Grimmory's Bookdrop review
+   page and that the startup source list includes `Bookdrop`.
+2. With a known pending ebook that matches an active LazyLibrarian Journey,
+   refresh Book Hoard after a download polling interval. As an Admin, check
+   **On the way** or the Book's Journey timeline for **Bookdrop**. A pending
+   Journey past `HUB_BOOKDROP_LIMIT` appears in **Needs attention** with a link
+   to Grimmory's review page.
+3. If a **Bookdrop** refresh hint appears, check the Grimmory account and its
+   permission for HTTP 401 or 403, and make sure the hub can reach Grimmory's
+   `GET /api/v1/bookdrop/files` endpoint. Unmatched pending files can still be
+   reviewed in Grimmory.
+
+### Syncthing
+
+1. Set `SYNCTHING_URL` to the receiving instance's REST base URL, set its
+   `SYNCTHING_API_KEY` privately, and set `SYNCTHING_FOLDERS` to the
+   comma-separated folder IDs from that instance. Confirm the startup source
+   list includes `Syncthing`.
+2. Confirm the folder is syncing on the receiving device. During an active
+   transfer lasting at least a poll, a recognizable `Author/Title/file.ext`
+   path for a unique active Book and Format should show **Syncing** under
+   **On the way**. Other active transfers appear as folder-level activity.
+3. For a **Syncthing** refresh hint, check that the hub can reach the receiving
+   GUI or REST listener and that the key and folder IDs belong to that
+   instance. The hub checks `GET /rest/db/status` and, while a folder is
+   syncing, `GET /rest/db/need`. An idle folder can be healthy with no Syncing card.
+
+### Needs attention
+
+Open **Needs attention** on Home as an Admin. Expand the group when it contains
+several items. The label, timestamp, and link, when present, indicate where to
+investigate.
+
+| Hint | What to check |
+|---|---|
+| Wait limit or Failed | Open the Journey or the linked Service. Check how long the Format has been in its current stage or inspect the latest failed LazyLibrarian attempt. |
+| Match | Compare the possible copy with the Book in its Followed series. Check Hardcover IDs, ISBNs or ASINs, and title and author evidence. |
+| Stale, Unavailable, or Unreachable | Stale shows the most recent saved data and when it became stale. Unavailable means the hub has no successful snapshot to show. Unreachable comes from a Service tile's health probe. |
+| Refresh or Configuration | Read the named setting or failure. Check credentials and permissions on a refused sign-in, reachability for connection errors or timeouts, and the Service's status for a response it could not use. The hub retries after a rate limit. |
+
+Use the matching startup or refresh log entry for a sanitized error code and
+HTTP status when one is available. Those entries omit Service addresses and
+credentials.
 
 ## Gotchas (all hit for real)
 

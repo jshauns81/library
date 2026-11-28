@@ -96,6 +96,8 @@ services:
       - /tmp:rw,noexec,nosuid,nodev
     environment:
       - TZ=${TZ}
+      - "HUB_TITLE=${HUB_TITLE:-}"
+      - "HUB_ADMIN_GROUP=${HUB_ADMIN_GROUP:-authentik Admins}"
       - HUB_DB=${HUB_DB:-/data/hub.db}
       - HUB_TRUSTED_PROXIES=${SSO_PROXY_IP}/32   # only the auth proxy may send identity headers
       - HUB_LIBRARY_INTERVAL=${HUB_LIBRARY_INTERVAL:-5m}

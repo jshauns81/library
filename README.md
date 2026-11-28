@@ -1,44 +1,85 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+# Book Hoard
 
-# library
+Book Hoard is a series-first family library hub for a self-hosted book stack. Readers pick up their own books in **Continue**, see the first unread Book in each Followed series under **Next in your series**, and open a Series to browse its **Reading order** and Owned Formats. Admins use **On the way** to see where each active Format is in its Journey and **Needs attention** to find stalled Journeys, Match conflicts, and Services that need a look.
 
-Created in [T3 Code](https://t3.codes).
-
-Self-hosted book stack: Grimmory (ebooks), Audiobookshelf (audiobooks), BookBridge (progress sync), a small hub page,
-and a relay for hosted seedbox apps, all behind one Authentik sign-in.
-
-- Start with [AGENTS.md](AGENTS.md), [GLOSSARY.md](GLOSSARY.md), [docs/adr/](docs/adr/), [docs/design.md](docs/design.md) and [docs/architecture.md](docs/architecture.md), then [docs/operations.md](docs/operations.md).
-- Every environment-specific value is a variable in [.env.example](.env.example). Real values and secrets stay outside
-  the repo (Dockhand stack env or an untracked `.env`).
-
-| Path | What |
+| Connection | What it supplies |
 |---|---|
-| `stack/` | `books` stack compose |
-| `hub/` | hub page source (stdlib Go) |
-| `relay/` | seedbox relay (nginx template) |
-| `authentik/` | idempotent Authentik setup |
-| `docs/` | design, decisions (`adr/`), architecture, operations, gotchas |
+| Audiobookshelf | Owned audiobooks, listening progress, and Read state |
+| Grimmory | Owned ebooks, recently added Books, and optional Bookdrop observations |
+| LazyLibrarian | Wanted and Downloading states, with **Want this** available to Admins |
+| BookBridge | Reading positions for configured Readers |
+| Hardcover | Series membership, Reading order, Novellas, and Omnibuses |
+| Syncthing | Optional Syncing observations from the receiving device |
 
+## Screenshots
 
-## CI
+These screenshots use a synthetic household and book catalogue.
 
-Workflows live in `.github/workflows/` and run on GitHub-hosted runners only, with read-only default permissions and
-no repository secrets. This repository is public, so never attach a self-hosted runner to it.
+| Home on a phone | Series Reading order |
+|:---:|:---:|
+| ![Phone Home with Continue and Next in your series](docs/images/home.png) | ![Series page with numbered Books, Format states, and the Novels only filter](docs/images/series.png) |
 
-- `ci.yml` (pull requests and pushes to `main`): `gofmt`, `go vet`, `staticcheck` and `go test -race` for the hub
-  (skipped until `hub/go.mod` exists), `docker compose config` for `stack/` and `relay/` using `.env.example`,
-  a hub image build (no push), and `scripts/leak-scan.sh`.
-- `release.yml`: pushing a tag `vX.Y.Z` builds `hub/` and publishes `ghcr.io/<owner>/library-hub` with tags `X.Y.Z`
-  and `X.Y`, authenticating with the workflow token. After the **first** push, set the GHCR package visibility to
-  public once (package settings, "Change visibility") so deployments can pull it without credentials.
-- `dependabot.yml`: weekly updates for GitHub Actions and the Go module in `hub/`.
+![Admin Book page with ebook and audiobook states and a Journey timeline](docs/images/book.png)
 
-Run the same checks locally:
+## Quick start
 
-```sh
-scripts/leak-scan.sh
-docker compose --env-file .env.example -f stack/compose.yaml config -q   # needs the secret vars set to any value
-docker compose --env-file .env.example -f relay/compose.yaml config -q
-```
+1. Copy [.env.example](.env.example) to an untracked `.env` or add the values to a private Dockhand stack environment. Set the storage paths, SSO subnet and addresses, and required database secrets. Supply the URLs and credentials for the connections you want. Set `HARDCOVER_TOKEN` to enable Series search and refresh.
+2. Copy [services.example.json](hub/app/services.example.json) to `${APPDATA}/library-hub/app/services.json` on the deployment host and set the Service URLs and optional Reader identity aliases there. Create the file before starting Compose so Docker can mount it as a read-only file.
+3. Start the `books` stack from the repository root. In Dockhand, create an internal stack named `books` using [stack/compose.yaml](stack/compose.yaml) and the private stack environment.
 
-Workflow actions are pinned to full commit SHAs with a version comment; Dependabot proposes the bumps.
+   ```sh
+   docker compose --env-file .env -f stack/compose.yaml up -d
+   ```
+
+4. Join the Authentik proxy outpost to the private SSO network at `SSO_PROXY_IP`. Set up the [Authentik proxy application](authentik/README.md) and route `HUB_HOST` through it to the hub on port `8080`. If LazyLibrarian uses the seedbox relay, start the [relay stack](relay/compose.yaml) after the SSO network exists.
+5. Sign in at `HUB_HOST`. As an Admin, search for a Series, open its Reading order, and select **Follow**. Check the [startup log and Service verification steps](docs/operations.md#verify-the-hub) to confirm the connections you configured.
+
+## Hub configuration
+
+Defaults below are for the hub process. The supplied Compose stack sets `HUB_TRUSTED_PROXIES` from `SSO_PROXY_IP` and supplies Service addresses from the deployment environment. Required settings for each optional connection apply only when you enable it.
+
+| Environment variable | Required? | Default | Purpose |
+|---|---|---|---|
+| `PORT` | Optional | `8080` | HTTP listener port. |
+| `HUB_CONFIG` | Optional | `/config/services.json` | Service tiles and Reader identity aliases. Falls back to the embedded example if the file is absent. |
+| `HUB_TITLE` | Optional | Title from the config file | Browser title suffix. The bundled config yields **Book Hoard**. |
+| `HUB_ADMIN_GROUP` | Optional | `authentik Admins` | Authentik group that grants Admin access. |
+| `HUB_TRUSTED_PROXIES` | Required for deployment | Empty (trust every peer) | Comma-separated proxy IP addresses or CIDR prefixes allowed to send requests and sign-in headers. |
+| `HUB_DB` | Optional | `/data/hub.db` | Persistent SQLite database path inside the container. |
+| `HUB_LIBRARY_INTERVAL` | Optional | `5m` | Refresh interval for Audiobookshelf, Grimmory, and library Matches. |
+| `HUB_DOWNLOAD_INTERVAL` | Optional | `30s` | Refresh interval for LazyLibrarian, BookBridge health, Bookdrop, and Syncthing. |
+| `HUB_WANTED_LIMIT` | Optional | `72h` | Time in Wanted before a Journey needs attention. |
+| `HUB_DOWNLOADING_LIMIT` | Optional | `24h` | Time in Downloading before a Journey needs attention. |
+| `HUB_BOOKDROP_LIMIT` | Optional | `1h` | Time pending in Bookdrop before a Journey needs attention. |
+| `HUB_ADAPTER_TIMEOUT` | Optional | `20s` | Request budget used by library and acquisition adapters. Health probes have their own timeout. |
+| `ABS_URL` | Required for Audiobookshelf | Empty | Audiobookshelf base URL reachable from the hub. |
+| `ABS_TOKEN` | Required for Audiobookshelf | Empty | Admin API token with access to the household libraries and Reader progress. |
+| `GRIMMORY_URL` | Required for Grimmory | Empty | Grimmory base URL reachable from the hub. |
+| `GRIMMORY_USERNAME` | Required for Grimmory | Empty | Local Service account with access to the household libraries. |
+| `GRIMMORY_PASSWORD` | Required for Grimmory | Empty | Password for the local Service account. |
+| `GRIMMORY_BOOKDROP` | Optional | `false` | Reads Grimmory's pending-file list. Requires Grimmory and LazyLibrarian plus **Access Bookdrop** for the Grimmory account. |
+| `SYNCTHING_URL` | Required for Syncthing | Empty | Base URL of the receiving Syncthing instance. |
+| `SYNCTHING_API_KEY` | Required for Syncthing | Empty | REST API key for the receiving instance. |
+| `SYNCTHING_FOLDERS` | Required for Syncthing | Empty | Comma-separated folder IDs to observe. |
+| `LAZYLIBRARIAN_URL` | Required for LazyLibrarian | Empty | LazyLibrarian base URL including its deployment path, if any. |
+| `LAZYLIBRARIAN_API_KEY` | Required for LazyLibrarian | Empty | Read-only key for status and matching, or a full key to enable **Want this**. |
+| `BOOKBRIDGE_URL` | Required for BookBridge | Empty | Direct BookBridge web URL on the private SSO network. |
+| `BOOKBRIDGE_PROGRESS_READERS` | Required for BookBridge progress | Empty | Comma-separated single sign-on usernames whose BookBridge positions the hub may read. |
+| `BOOKBRIDGE_REMOTE_AUTH_HEADER` | Optional | `X-authentik-username` | Identity header matching BookBridge's `REMOTE_AUTH_HEADER`. |
+| `HARDCOVER_TOKEN` | Required for Series search and refresh | Empty | Access token for the Hardcover catalogue. |
+| `TZ` | Optional (container runtime) | `Etc/UTC` in `.env.example` | Hub time zone for timestamps rendered without JavaScript. |
+
+## Security model
+
+- Authentik handles single sign-on and sets the `X-authentik-*` identity headers. The hub publishes no host port, accepts requests from the configured proxy peers, and checks Admin access on the server. Loopback `/healthz` remains available to the container healthcheck. See [ADR 0004](docs/adr/0004-trust-sso-headers-on-private-network.md).
+- State-changing forms require a signed-in Reader, a same-origin request, and a per-Reader CSRF token. The Content Security Policy limits scripts, styles, images, connections, and form targets to the same origin and prevents framing. See [ADR 0008](docs/adr/0008-two-write-actions.md).
+- Compose uses a read-only root filesystem, drops Linux capabilities, and disables privilege escalation. SQLite writes to a private `/data` volume. Keep secrets in the private deployment environment and the deployment's `services.json` outside Git. See [ADR 0001](docs/adr/0001-public-repo-private-config.md).
+
+## Project docs
+
+- [Agent and contributor guide](AGENTS.md) and [glossary](GLOSSARY.md)
+- [Architecture decisions](docs/adr/) and [product design](docs/design.md)
+- [Architecture](docs/architecture.md) and [operations](docs/operations.md)
+- [Hub development, API connections, and smoke test](hub/README.md)
+
+GitHub-hosted CI runs Go formatting, vet, staticcheck, race tests, both Compose config checks, a hub image build, and the leak scan. Annotated `vX.Y.Z` tags publish hub images to GHCR. The supplied Compose stack uses hub `0.10.0`.

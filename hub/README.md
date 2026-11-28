@@ -1,7 +1,7 @@
-# Library hub
+# Book Hoard hub
 
-The hub is a signed-in dashboard for the book stack. It serves a single Go binary
-with SQLite and an embedded page. Local development requires Go 1.26 or newer.
+The hub serves Book Hoard as a single Go binary with SQLite and embedded pages.
+The Compose stack uses hub **0.10.0**. Local development requires Go 1.26 or newer.
 
 The hub trusts `X-authentik-username`, `X-authentik-email`, `X-authentik-name` and
 pipe-separated `X-authentik-groups` from the Authentik proxy. Keep it on the private
@@ -32,29 +32,8 @@ and places recents in a disclosure when that shelf has Books.
 
 ## Upstreams and storage
 
-| Environment variable | Default | Purpose |
-|---|---|---|
-| `PORT` | `8080` | HTTP listener |
-| `HUB_CONFIG` | `/config/services.json` | Tiles and identity aliases |
-| `HUB_TITLE` | Config title | Optional browser title suffix for Book Hoard |
-| `HUB_ADMIN_GROUP` | `authentik Admins` | Authentik group with admin visibility |
-| `HUB_TRUSTED_PROXIES` | Empty (trust every peer) | Comma-separated IPs or CIDR prefixes allowed to send requests. Set it to the auth proxy's address; other peers get 403, except loopback `/healthz` |
-| `HUB_DB` | `/data/hub.db` | Persistent SQLite file inside the container |
-| `HUB_LIBRARY_INTERVAL` | `5m` | Audiobookshelf and Grimmory refresh interval |
-| `HUB_DOWNLOAD_INTERVAL` | `30s` | LazyLibrarian, BookBridge, Bookdrop and Syncthing refresh interval |
-| `HUB_WANTED_LIMIT` | `72h` | Time in Wanted before a Journey needs attention |
-| `HUB_DOWNLOADING_LIMIT` | `24h` | Time in Downloading before a Journey needs attention |
-| `HUB_BOOKDROP_LIMIT` | `1h` | Time pending in Bookdrop before an ebook Journey needs attention |
-| `HUB_ADAPTER_TIMEOUT` | `20s` | Deadline for one full library or download fetch |
-| `ABS_URL`, `ABS_TOKEN` | Empty | Direct Audiobookshelf URL and an admin API token with access to the household libraries |
-| `GRIMMORY_URL`, `GRIMMORY_USERNAME`, `GRIMMORY_PASSWORD` | Empty | Direct Grimmory URL and a local service account with access to the household libraries |
-| `GRIMMORY_BOOKDROP` | `false` | Enable pending-file polling when the Grimmory service account has **Access Bookdrop** (`canAccessBookdrop`) |
-| `SYNCTHING_URL`, `SYNCTHING_API_KEY`, `SYNCTHING_FOLDERS` | Empty | Optional receiving Syncthing base URL, REST API key and comma-separated folder IDs. Set all three to enable polling |
-| `LAZYLIBRARIAN_URL`, `LAZYLIBRARIAN_API_KEY` | Empty | Direct LazyLibrarian URL and API key. A read-only key supports status and matching. A full API key enables Want this |
-| `BOOKBRIDGE_URL` | Empty | Direct BookBridge dashboard URL |
-| `HARDCOVER_TOKEN` | Empty | Hardcover access token for series search and refresh |
-| `BOOKBRIDGE_PROGRESS_READERS` | Empty | Comma-separated single sign-on usernames to read BookBridge positions for |
-| `BOOKBRIDGE_REMOTE_AUTH_HEADER` | `X-authentik-username` | Identity header matching BookBridge's `REMOTE_AUTH_HEADER` |
+See [Hub configuration](../README.md#hub-configuration) for environment variables
+and defaults.
 
 Use upstream base URLs that the hub can reach from the SSO network. Include the
 deployment path if the service has one, such as `/lazylibrarian`. An empty base URL
@@ -67,15 +46,24 @@ never follows API redirects.
   `GET /api/users/{id}`. Podcast counts are separate from book counts.
 - Grimmory 3.5 uses `POST /api/v1/auth/login` and
   `GET /api/v1/books/page?sort=-addedOn&size=6`. The book API returns progress for
-  the credential's own account, so the hub only uses book totals and recently
-  added metadata. Give the service account access to the libraries whose books
+  the credential's own account. The hub uses book totals, recently added Books,
+  and catalogue metadata for Matches. The optional `GET /api/v1/bookdrop/files`
+  feed supplies pending Bookdrop files. Give the Service account access to the libraries whose Books
   should appear in the household view. A server in OIDC-only mode allows local
   password login for admin accounts only.
 - LazyLibrarian uses `GET /api?cmd=getAllBooks` filtered by `status` and
-  `audiostatus` for each of Wanted and Snatched. A book is counted once per badge
-  even if both formats have the same status.
+  `audiostatus` for each of Wanted and Snatched. A Book is counted once per badge
+  even if both Formats have the same status. The hub also uses `getIndex` and
+  `getAuthor` for Matches, `getBook` for identifiers, `getHistory` for download
+  failures, and `queueBook` for **Want this**.
 - BookBridge 7.14 uses `GET /healthcheck` with a 4-second deadline. The badge
-  shows health. Existing tile probes still run when its adapter is disabled.
+  shows health. When Reader progress is configured, the hub reads KoSync positions
+  from the authenticated `GET /api/status/progress` dashboard feed.
+- Hardcover uses its GraphQL `POST /v1/graphql` endpoint with a bearer token for
+  Series search and paged Reading order, including Book identifiers, Positions,
+  and Novella and Omnibus information.
+- Syncthing uses `GET /rest/db/status` on the receiving device, then pages through
+  `GET /rest/db/need` while a configured folder is syncing. Both use the REST API key.
 
 Each adapter refreshes independently in the background and adds a small amount of
 jitter between runs. Health probes run in the background roughly every 20 seconds,
@@ -117,7 +105,7 @@ list entries and rejects duplicates and empty entries.
 Point `BOOKBRIDGE_URL` at the web listener over the private SSO network. Enable
 web login and remote auth in BookBridge, match its configured identity header,
 and add the hub's SSO address to BookBridge's trusted proxies. See
-[BookBridge header auth](../docs/operations.md#settings-that-live-inside-app-databases).
+[BookBridge remote auth](../docs/operations.md#bookbridge-remote-auth).
 The hub checks that the dashboard feed requires authentication before reading
 saved KoSync positions as the Reader. KOReader handles device synchronization.
 
@@ -139,8 +127,8 @@ can still record its arrival in Grimmory or Audiobookshelf.
   [pending files API](https://github.com/grimmory-tools/grimmory/blob/v3.5.1/backend/src/main/java/org/booklore/controller/BookdropFileController.java).
   Grant the local Grimmory account **Access Bookdrop** and set `GRIMMORY_BOOKDROP=true`.
   The permission also lets that account manage Bookdrop in Grimmory. The hub
-  only reads pending files and matches by ISBN or normalized title and author
-  surname. It uses Grimmory's creation time when available and keeps Journey
+  only reads pending files and uses Hardcover IDs, ISBNs, or normalized title and
+  author names to match them to Journeys. It uses Grimmory's creation time when available and keeps Journey
   timestamps in order. Needs attention uses the age of a currently pending file
   and links to the review page.
 - **Syncing** uses [folder status](https://docs.syncthing.net/rest/db-status-get.html) and
@@ -223,15 +211,13 @@ docker run -d --rm --name library-hub-smoke --read-only --cap-drop=ALL \
   --security-opt=no-new-privileges:true --tmpfs /tmp:rw,noexec,nosuid,nodev \
   -v /data -p 127.0.0.1:8080:8080 library-hub:0.10.0
 curl -fsS -H 'X-authentik-username: test-reader' http://localhost:8080/
-curl -fsS -H 'X-authentik-groups: readers|authentik Admins' http://localhost:8080/api/services
+curl -fsS -H 'X-authentik-username: test-admin' \
+  -H 'X-authentik-groups: readers|authentik Admins' http://localhost:8080/api/services
 docker exec library-hub-smoke /library-hub healthcheck
+docker logs library-hub-smoke
 docker stop library-hub-smoke
 ```
 
 Run `go test -race ./...` and `go vet ./...` from `hub/`. After merging a release,
 an annotated `vX.Y.Z` tag publishes `ghcr.io/<owner>/library-hub:X.Y.Z` (and `X.Y`). Deploy
 by setting the pinned tag in `stack/compose.yaml` and redeploying the `books` stack.
-Back up the SQLite database before upgrading to 0.6.0. The hub migrates the
-reserved Journey table and retains existing snapshots, Followed series, Matches
-and Read records. Rolling back requires restoring the earlier image tag and the
-pre-upgrade database backup.
