@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -180,4 +181,40 @@ func writeConfig(t *testing.T, cfg config) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestTrustedProxiesRefuseOtherPeers(t *testing.T) {
+	h := &Server{trusted: []netip.Prefix{netip.MustParsePrefix("192.0.2.10/32")}}
+	cases := []struct {
+		remote, path string
+		want         bool
+	}{
+		{"192.0.2.10:41000", "/", true},
+		{"192.0.2.11:41000", "/", false},
+		{"192.0.2.11:41000", "/api/services", false},
+		{"127.0.0.1:41000", "/healthz", true},
+		{"127.0.0.1:41000", "/", false},
+		{"[::1]:41000", "/healthz", true},
+		{"[::ffff:192.0.2.10]:41000", "/", true},
+		{"not-an-address", "/", false},
+	}
+	for _, c := range cases {
+		if got := h.trustedPeer(c.remote, c.path); got != c.want {
+			t.Errorf("trustedPeer(%q, %q) = %v, want %v", c.remote, c.path, got, c.want)
+		}
+	}
+	open := &Server{}
+	if !open.trustedPeer("198.51.100.7:1", "/") {
+		t.Error("an empty trusted list should trust every peer")
+	}
+
+	r := httptest.NewRequest(http.MethodGet, "/api/services", nil)
+	r.RemoteAddr = "192.0.2.11:41000"
+	r.Header.Set("X-authentik-username", "spoofed")
+	r.Header.Set("X-authentik-groups", "authentik Admins")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("spoofed identity from an untrusted peer returned %d", w.Code)
+	}
 }

@@ -8,9 +8,11 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -56,11 +58,16 @@ func serve(ctx context.Context, port string) error {
 	if err != nil {
 		return err
 	}
+	trusted, err := parseTrustedProxies(os.Getenv("HUB_TRUSTED_PROXIES"))
+	if err != nil {
+		return err
+	}
 	handler, err := app.Open(ctx, app.Options{
-		ConfigPath: env("HUB_CONFIG", "/config/services.json"),
-		Title:      os.Getenv("HUB_TITLE"),
-		AdminGroup: env("HUB_ADMIN_GROUP", "authentik Admins"),
-		DBPath:     env("HUB_DB", "/data/hub.db"),
+		ConfigPath:     env("HUB_CONFIG", "/config/services.json"),
+		Title:          os.Getenv("HUB_TITLE"),
+		AdminGroup:     env("HUB_ADMIN_GROUP", "authentik Admins"),
+		DBPath:         env("HUB_DB", "/data/hub.db"),
+		TrustedProxies: trusted,
 		Upstreams: app.Upstreams{
 			ABSURL: os.Getenv("ABS_URL"), ABSToken: os.Getenv("ABS_TOKEN"),
 			GrimmoryURL: os.Getenv("GRIMMORY_URL"), GrimmoryUsername: os.Getenv("GRIMMORY_USERNAME"),
@@ -171,4 +178,26 @@ func healthy(port string) bool {
 	}
 	defer resp.Body.Close()
 	return resp.StatusCode == http.StatusOK
+}
+
+// parseTrustedProxies reads a comma-separated list of IP addresses or CIDR
+// prefixes allowed to send requests to the hub.
+func parseTrustedProxies(value string) ([]netip.Prefix, error) {
+	var prefixes []netip.Prefix
+	for item := range strings.SplitSeq(value, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if prefix, err := netip.ParsePrefix(item); err == nil {
+			prefixes = append(prefixes, prefix.Masked())
+			continue
+		}
+		addr, err := netip.ParseAddr(item)
+		if err != nil {
+			return nil, fmt.Errorf("HUB_TRUSTED_PROXIES: invalid address or prefix %q", item)
+		}
+		prefixes = append(prefixes, netip.PrefixFrom(addr.Unmap(), addr.Unmap().BitLen()))
+	}
+	return prefixes, nil
 }

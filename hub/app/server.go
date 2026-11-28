@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"html/template"
 	"log"
+	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,12 +45,17 @@ type Options struct {
 	AdminGroup string
 	DBPath     string
 	Upstreams  Upstreams
+	// TrustedProxies limits which peers may send requests (and so the
+	// X-authentik-* identity headers). Empty trusts every peer, which is only
+	// safe when nothing but the auth proxy can reach the hub.
+	TrustedProxies []netip.Prefix
 }
 
 type Server struct {
 	configPath string
 	title      string
 	adminGroup string
+	trusted    []netip.Prefix
 	cache      statusCache
 	poller     *poller
 	intervals  map[string]time.Duration
@@ -66,7 +73,7 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 		return nil, err
 	}
 	h := &Server{
-		configPath: opts.ConfigPath, title: opts.Title, adminGroup: opts.AdminGroup,
+		configPath: opts.ConfigPath, title: opts.Title, adminGroup: opts.AdminGroup, trusted: opts.TrustedProxies,
 		poller:    &poller{clock: wallClock{}, db: db, data: make(map[string]snapshot)},
 		intervals: make(map[string]time.Duration),
 	}
@@ -126,6 +133,10 @@ func (h *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := r.URL.EscapedPath()
+	if !h.trustedPeer(r.RemoteAddr, path) {
+		send(w, http.StatusForbidden, "text/plain", []byte("forbidden"))
+		return
+	}
 	who := readVisitor(r.Header, h.adminGroup)
 	if r.Method == http.MethodPost && !h.validPost(w, r, who) {
 		return
@@ -252,4 +263,32 @@ func send(w http.ResponseWriter, code int, contentType string, body []byte) {
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(code)
 	_, _ = w.Write(body)
+}
+
+// trustedPeer reports whether a request may be served. Identity comes from
+// headers set by the auth proxy, so when trusted proxies are configured every
+// other peer is refused; the container healthcheck may still reach /healthz
+// over loopback.
+func (h *Server) trustedPeer(remoteAddr, path string) bool {
+	if len(h.trusted) == 0 {
+		return true
+	}
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		return false
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	if path == "/healthz" && addr.IsLoopback() {
+		return true
+	}
+	for _, prefix := range h.trusted {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }

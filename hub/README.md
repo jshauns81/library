@@ -36,6 +36,7 @@ with no progress. Grimmory always shows recently added books.
 | `HUB_CONFIG` | `/config/services.json` | Tiles and identity aliases |
 | `HUB_TITLE` | Config title | Optional browser title suffix for Book Hoard |
 | `HUB_ADMIN_GROUP` | `authentik Admins` | Authentik group with admin visibility |
+| `HUB_TRUSTED_PROXIES` | Empty (trust every peer) | Comma-separated IPs or CIDR prefixes allowed to send requests. Set it to the auth proxy's address; other peers get 403, except loopback `/healthz` |
 | `HUB_DB` | `/data/hub.db` | Persistent SQLite file inside the container |
 | `HUB_LIBRARY_INTERVAL` | `5m` | Audiobookshelf and Grimmory refresh interval |
 | `HUB_DOWNLOAD_INTERVAL` | `30s` | LazyLibrarian and BookBridge refresh interval |

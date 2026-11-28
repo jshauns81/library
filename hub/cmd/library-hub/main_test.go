@@ -33,3 +33,25 @@ func TestBookBridgeAccountsFile(t *testing.T) {
 		t.Error("accepted a non-private accounts file")
 	}
 }
+
+func TestParseTrustedProxies(t *testing.T) {
+	got, err := parseTrustedProxies(" 192.0.2.10, 198.51.100.0/24 ,,2001:db8::1 ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"192.0.2.10/32", "198.51.100.0/24", "2001:db8::1/128"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v", got)
+	}
+	for i := range want {
+		if got[i].String() != want[i] {
+			t.Errorf("prefix %d = %s, want %s", i, got[i], want[i])
+		}
+	}
+	if empty, err := parseTrustedProxies(""); err != nil || len(empty) != 0 {
+		t.Errorf("empty value: %v %v", empty, err)
+	}
+	if _, err := parseTrustedProxies("proxy.example.org"); err == nil {
+		t.Error("a hostname was accepted")
+	}
+}
