@@ -79,7 +79,10 @@ loads the saved snapshot as stale until the next successful refresh.
 
 The stack mounts a named volume at `/data`; Docker seeds it from the image, where
 `/data` is owned by 99:100 with mode 0700, so no host directory is needed. If you
-use a bind mount instead, create it with that owner and mode before deploying. SQLite uses WAL and one writer. The database contains household
+use a bind mount instead, create it with that owner and mode before deploying.
+Switching an existing deployment from a bind mount to the named volume starts with an
+empty database: stop the hub, copy `hub.db` (and any `hub.db-wal`/`hub.db-shm`) into
+the volume keeping owner 99:100, then start it; or keep the bind mount. SQLite uses WAL and one writer. The database contains household
 book metadata, service identities and reading progress, so keep the directory
 private. The journey table is reserved for the next shipping step.
 
