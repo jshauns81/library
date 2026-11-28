@@ -222,6 +222,8 @@ progress { display: block; width: 100%; height: 9px; margin: 8px 0 2px; accent-c
 .tile { min-width: 0; background: var(--surface); padding: 13px; }
 .tile a:focus-visible { outline-offset: 2px; }
 .tile .detail { margin-top: 4px; }
+/* Inline links in running text are exempt from the 44 px target rule; keep the line box tight. */
+.tile .detail a { min-height: 24px; min-width: 24px; }
 .badges { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 8px; }
 .tag, .status {
   display: inline-block; padding: 2px 6px; background: var(--surface-alt); border-radius: 5px;
@@ -259,7 +261,7 @@ footer {
 
 
 .timeline {
-  list-style: none; margin: 18px 0 0; padding-left: 42px; position: relative;
+  list-style: none; margin: 18px 0 0; padding-left: 42px; position: relative; max-width: 48rem;
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px;
 }
 .timeline::before { content: ""; position: absolute; left: 18px; top: 10px; bottom: 12px; width: 2px; background: var(--control); }
@@ -331,7 +333,7 @@ dialog form, .confirmation form { margin-top: 14px; }
 
 
 .journey-grid {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 10px;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr)); gap: 10px;
 }
 .journey-card, .attention-list li { min-width: 0; }
 .journey-card p, .attention-list p { margin-top: 5px; }
@@ -351,11 +353,13 @@ dialog form, .confirmation form { margin-top: 14px; }
 .match { --attention-ink: var(--transit); --attention-bg: var(--transit-bg); }
 .journey-warning { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
 .journey-rail {
-  display: flex; flex-wrap: wrap; gap: 4px; list-style: none; margin: 10px 0 0; padding: 0;
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px;
+  list-style: none; margin: 10px 0 0; padding: 0;
 }
 .journey-rail li {
-  color: var(--muted); font: 600 .69rem/1.35 var(--mono); padding: 4px 5px;
-  border: 1px solid var(--rule); border-radius: 5px; white-space: nowrap;
+  color: var(--muted); font: 600 .62rem/1.35 var(--mono); padding: 4px 2px;
+  border: 1px solid var(--rule); border-radius: 5px; min-width: 0; text-align: center;
+  overflow-wrap: normal; word-break: normal; hyphens: none;
 }
 .journey-rail li span { display: block; font-weight: 400; }
 .journey-rail .done { color: var(--owned); background: var(--owned-bg); }

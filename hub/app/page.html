@@ -141,7 +141,7 @@
 <p class="detail">{{.Read}} of {{.Total}} read</p></div>
 {{with .Book}}
 <div class="next-book{{if .Short}} is-short{{end}}">
-<div class="cover cover-small" aria-hidden="true"><span>{{.Position}}</span><strong>{{.Title}}</strong><span>{{.Author}}</span></div>
+<div class="cover cover-small" aria-hidden="true"><span>{{.Position}}</span><strong>{{.Title}}</strong></div>
 <div><p class="detail">{{if .Position}}Position {{.Position}} · {{end}}{{.Kind}}</p>
 <h4><a href="{{.URL}}">{{.Title}}</a></h4>
 {{if or .Ebook.Label .Audio.Label}}{{template "format-badges" .}}
@@ -177,6 +177,6 @@
 {{end}}
 
 {{define "journey-warning"}}
-{{if .Label}}<div class="journey-warning"><span class="tag attention-badge failed">{{.Label}}</span>
+{{if .Label}}<div class="journey-warning"><span class="tag attention-badge {{.Class}}">{{.Label}}</span>
 {{if .Fix.URL}}<a href="{{.Fix.URL}}">{{.Fix.Name}}</a>{{end}}</div>{{end}}
 {{end}}

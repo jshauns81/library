@@ -156,9 +156,8 @@ func TestRoutes(t *testing.T) {
 		body string
 	}{
 		{"/healthz?check=1", http.StatusOK, "ok"},
-		{"/missing", http.StatusNotFound, "not found"},
 		{"/api/status/", http.StatusNotFound, "not found"},
-		{"/%68ealthz", http.StatusNotFound, "not found"},
+		{"/api/missing", http.StatusNotFound, "not found"},
 	}
 	for _, test := range tests {
 		response := httptest.NewRecorder()
@@ -166,6 +165,20 @@ func TestRoutes(t *testing.T) {
 		if response.Code != test.code || response.Body.String() != test.body ||
 			response.Header().Get("Cache-Control") != "no-store" || response.Header().Get("Content-Type") != "text/plain" {
 			t.Errorf("%s = %d %q %v", test.path, response.Code, response.Body, response.Header())
+		}
+	}
+}
+
+func TestUnknownPagesRenderStyledNotFound(t *testing.T) {
+	handler := &Server{configPath: filepath.Join(t.TempDir(), "missing.json"), adminGroup: "authentik Admins"}
+	for _, path := range []string{"/missing", "/%68ealthz"} {
+		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		request.Header.Set("X-authentik-username", "test-reader")
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusNotFound || !strings.HasPrefix(response.Header().Get("Content-Type"), "text/html") ||
+			!strings.Contains(response.Body.String(), "Page not found") {
+			t.Errorf("%s = %d %q %v", path, response.Code, response.Body, response.Header())
 		}
 	}
 }

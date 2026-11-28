@@ -173,7 +173,11 @@ func (h *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/", "/api/status", "/api/continue", "/api/services":
 	default:
-		send(w, http.StatusNotFound, "text/plain", []byte("not found"))
+		if strings.HasPrefix(path, "/api/") {
+			send(w, http.StatusNotFound, "text/plain", []byte("not found"))
+		} else {
+			renderPageError(w, who, http.StatusNotFound)
+		}
 		return
 	}
 
