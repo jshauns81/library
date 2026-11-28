@@ -146,6 +146,14 @@ func TestLazyLibrarian(t *testing.T) {
 			fixtures(t, w, "lazylibrarian-history.json")
 			return
 		}
+		if q.Get("cmd") == "getBook" {
+			if q.Get("id") == "garden" {
+				fmt.Fprint(w, `{"book":[{"BookID":"garden","hc_id":"41","ASIN":"B0000000SG"}]}`)
+			} else {
+				fmt.Fprint(w, `{"book":[]}`)
+			}
+			return
+		}
 		if q.Get("cmd") != "getAllBooks" {
 			t.Error("unexpected LazyLibrarian command")
 		}
@@ -168,7 +176,7 @@ func TestLazyLibrarian(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, err := l.Fetch(t.Context())
-	if err != nil || !slices.Equal(data.Counts, []Count{{"Wanted", 3}, {"Snatched", 1}}) || calls.Load() != 5 {
+	if err != nil || !slices.Equal(data.Counts, []Count{{"Wanted", 3}, {"Snatched", 1}}) || calls.Load() != 9 {
 		t.Fatalf("unexpected LazyLibrarian data: %+v (%v), %d calls", data, err, calls.Load())
 	}
 	var got []string
@@ -182,7 +190,46 @@ func TestLazyLibrarian(t *testing.T) {
 	if want := []string{"garden/ebook/wanted/failed", "time-machine/ebook/wanted", "garden/audiobook/wanted", "island/audiobook/wanted", "sherlock/ebook/transit"}; !slices.Equal(got, want) {
 		t.Fatalf("per-Format observations = %v, want %v", got, want)
 	}
+	cached, err := l.Fetch(t.Context())
+	if err != nil || calls.Load() != 14 || len(cached.WantedBooks) != len(data.WantedBooks) {
+		t.Fatalf("cached poll issued %d total calls, error %v", calls.Load(), err)
+	}
+	for _, index := range []int{0, 2} {
+		book := cached.WantedBooks[index].Book
+		if book.HardcoverID != 41 || !slices.Equal(book.ASINs, []string{"B0000000SG"}) {
+			t.Fatalf("cached metadata for either Format = %+v", book)
+		}
+	}
+}
 
+func TestLazyLibrarianBoundsDetailsRequestsForNewBooks(t *testing.T) {
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("cmd") != "getBook" {
+			t.Error("unexpected LazyLibrarian command")
+		}
+		calls.Add(1)
+		fmt.Fprint(w, `{"book":[]}`)
+	}))
+	t.Cleanup(upstream.Close)
+	lazy, err := NewLazyLibrarian(upstream.URL, "test-key", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var books []WantedBook
+	for i := range lazyDetailBatch + 1 {
+		books = append(books, WantedBook{Book: CatalogBook{ID: fmt.Sprintf("book-%d", i)}})
+	}
+	lazy.enrichWantedBooks(t.Context(), books)
+	lazy.enrichWantedBooks(t.Context(), books)
+	if got := calls.Load(); got != lazyDetailBatch {
+		t.Fatalf("details request count = %d, want %d in one window", got, lazyDetailBatch)
+	}
+	lazy.nextDetails = time.Time{}
+	lazy.enrichWantedBooks(t.Context(), books)
+	if got := calls.Load(); got != lazyDetailBatch+1 {
+		t.Fatalf("details request count = %d after the next window", got)
+	}
 }
 
 func TestBookBridge(t *testing.T) {

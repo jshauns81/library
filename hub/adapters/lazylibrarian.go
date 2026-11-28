@@ -4,14 +4,27 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
 type LazyLibrarian struct {
 	client
 	key string
+
+	detailsMu   sync.Mutex
+	details     map[string]lazyBookDetails
+	nextDetails time.Time
 }
+
+type lazyBookDetails struct {
+	book    lazyBook
+	retryAt time.Time
+}
+
+const lazyDetailBatch = 8
 
 // WantedBook records the current LazyLibrarian evidence for one Format.
 type WantedBook struct {
@@ -23,7 +36,7 @@ type WantedBook struct {
 
 func NewLazyLibrarian(base, key string, timeout time.Duration) (*LazyLibrarian, error) {
 	c, err := newClient(base, timeout)
-	return &LazyLibrarian{client: c, key: key}, err
+	return &LazyLibrarian{client: c, key: key, details: make(map[string]lazyBookDetails)}, err
 }
 
 func (l *LazyLibrarian) Fetch(ctx context.Context) (Data, error) {
@@ -61,7 +74,61 @@ func (l *LazyLibrarian) Fetch(ctx context.Context) (Data, error) {
 	if len(data.WantedBooks) != 0 {
 		l.addHistory(ctx, data.WantedBooks)
 	}
+	l.enrichWantedBooks(ctx, data.WantedBooks)
 	return data, nil
+}
+
+func (l *LazyLibrarian) enrichWantedBooks(ctx context.Context, books []WantedBook) {
+	l.detailsMu.Lock()
+	defer l.detailsMu.Unlock()
+
+	active := make(map[string]bool)
+	var pending []string
+	now := time.Now()
+	for _, book := range books {
+		id := book.Book.ID
+		if !active[id] && !now.Before(l.details[id].retryAt) {
+			pending = append(pending, id)
+		}
+		active[id] = true
+	}
+	for id := range l.details {
+		if !active[id] {
+			delete(l.details, id)
+		}
+	}
+	if len(pending) > 0 && !now.Before(l.nextDetails) {
+		// Try unlooked-up books first, then refresh the oldest entries.
+		sort.SliceStable(pending, func(i, j int) bool {
+			return l.details[pending[i]].retryAt.Before(l.details[pending[j]].retryAt)
+		})
+		l.nextDetails = now.Add(15 * time.Second)
+		for _, id := range pending[:min(len(pending), lazyDetailBatch)] {
+			if ctx.Err() != nil {
+				break
+			}
+			details := l.details[id]
+			details.retryAt = now.Add(time.Minute)
+			var response struct {
+				Book []lazyBook `json:"book"`
+			}
+			if err := l.json(ctx, http.MethodGet, l.apiPath("getBook", id, ""), "", nil, &response); err == nil &&
+				len(response.Book) == 1 && response.Book[0].ID == id {
+				details = lazyBookDetails{book: response.Book[0], retryAt: now.Add(15 * time.Minute)}
+			}
+			l.details[id] = details
+		}
+	}
+	for i := range books {
+		book := &books[i].Book
+		details := l.details[book.ID].book.catalog("")
+		if details.HardcoverID != 0 {
+			book.HardcoverID = details.HardcoverID
+		}
+		if len(details.ASINs) != 0 {
+			book.ASINs = details.ASINs
+		}
+	}
 }
 
 type downloadAttempt struct {

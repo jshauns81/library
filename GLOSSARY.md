@@ -103,11 +103,11 @@ _Avoid_: Link, mapping, pairing
 ## Journey
 
 **Journey**:
-The path a Format of a Book takes from Wanted to Owned: wanted, downloading, syncing, inbox, in the library.
+A Format of a Book goes from Wanted through Downloading, Syncing and either Bookdrop or Audiobook inbox before it is in the library.
 _Avoid_: Pipeline, workflow
 
 **Bookdrop**:
-The folder Grimmory imports new ebooks from, where a Journey ends for ebooks.
+The staging folder Grimmory imports ebooks from.
 _Avoid_: Inbox (for ebooks), import folder
 
 **Audiobook inbox**:

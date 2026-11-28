@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jshauns81/library/hub/adapters"
@@ -22,10 +23,7 @@ const (
 	stageLibrary     = "in_library"
 )
 
-var journeyStages = []struct{ ID, Label string }{
-	{stageWanted, "Wanted"}, {stageDownloading, "Downloading"},
-	{stageSyncing, "Syncing"}, {stageInbox, "Inbox"}, {stageLibrary, "In the library"},
-}
+var journeyStages = []string{stageWanted, stageDownloading, stageSyncing, stageInbox, stageLibrary}
 
 type journey struct {
 	ID, BookKey, Format, Stage string
@@ -93,9 +91,12 @@ func observeJourneys(ctx context.Context, tx *sql.Tx, source string, now time.Ti
 	for _, j := range existing {
 		old[j.ID] = j
 	}
-	seenBefore := make(map[string]bool, len(previous))
+	seenBefore := make(map[string]string, len(previous))
 	for _, book := range previous {
-		seenBefore[journeyBookKey(source, book.Book.ID)+":"+book.Format] = true
+		id := journeyBookKey(source, book.Book.ID) + ":" + book.Format
+		if seenBefore[id] != stageDownloading {
+			seenBefore[id] = journeyStage(book.State)
+		}
 	}
 
 	want := make(map[string]adapters.WantedBook, len(current))
@@ -105,6 +106,20 @@ func observeJourneys(ctx context.Context, tx *sql.Tx, source string, now time.Ti
 			want[id] = book
 		}
 	}
+	var matched map[int][]bookMatch
+	var lazyIDs map[string]int
+	var linked map[string][]bookMatch
+	if len(want) != 0 {
+		matched, err = readMatches(ctx, tx)
+		if err != nil {
+			return err
+		}
+		lazyIDs = matchedLazyIDs(matched)
+		linked, err = readJourneyLinks(ctx, tx, source, "")
+		if err != nil {
+			return err
+		}
+	}
 	at := now.UTC().Format(time.RFC3339)
 	for id, book := range want {
 		stage := journeyStage(book.State)
@@ -112,12 +127,49 @@ func observeJourneys(ctx context.Context, tx *sql.Tx, source string, now time.Ti
 			continue
 		}
 		last, exists := old[id]
-		if last.Stage == stageLibrary || (!exists && seenBefore[id]) {
+		// Keep identifiers from a successful earlier lookup if the optional
+		// details request was unavailable (including after a Hub restart).
+		if book.Book.HardcoverID == 0 {
+			book.Book.HardcoverID = last.Book.HardcoverID
+		}
+		if len(book.Book.ASINs) == 0 {
+			book.Book.ASINs = last.Book.ASINs
+		}
+		bookID := book.Book.HardcoverID
+		if bookID == 0 {
+			bookID = lazyIDs[book.Book.ID]
+		}
+		bookKey := journeyBookKey(source, book.Book.ID)
+		copies := matched[bookID]
+		owned := availability(copies, book.Format) == "owned" || availability(linked[bookKey], book.Format) == "owned"
+		if !exists && seenBefore[id] == stage && (owned || stage == stageDownloading) {
 			continue
+		}
+		if owned {
+			stage, book.Failed = stageLibrary, false
+		} else if last.Stage == stageLibrary {
+			if stage == stageDownloading && seenBefore[id] == stageDownloading {
+				continue
+			}
+			// The previous acquisition is over. Reuse the Book URL with a
+			// fresh timeline so a repeat request can arrive and expire again.
+			if _, err := tx.ExecContext(ctx, "DELETE FROM book_journey_stages WHERE journey_id = ?", id); err != nil {
+				return err
+			}
 		}
 		if !exists || stage != last.Stage || last.Hidden {
 			if err := insertJourneyStep(ctx, tx, id, stage, at, book, source); err != nil {
 				return err
+			}
+			if owned {
+				for _, copy := range slices.Concat(copies, linked[bookKey]) {
+					ebook, audio := copy.Ebook == "owned", copy.Audiobook == "owned"
+					if ebook || audio {
+						if err := linkJourneyCopy(ctx, tx, id, copy.Source, copy.ItemID, ebook, audio); err != nil {
+							return err
+						}
+					}
+				}
 			}
 		} else {
 			details, err := json.Marshal(book.Book)
@@ -133,9 +185,9 @@ func observeJourneys(ctx context.Context, tx *sql.Tx, source string, now time.Ti
 		}
 	}
 	for id, j := range old {
-		// A download can leave LazyLibrarian's active lists before a Service
-		// imports it. Keep tracking that last observed stage until arrival.
-		if _, present := want[id]; !present && j.Stage == stageWanted && !j.Hidden {
+		// Leaving both active lists ends the observation. A later library Match
+		// can still record arrival during the retention period.
+		if _, present := want[id]; !present && (j.Stage == stageWanted || j.Stage == stageDownloading) && !j.Hidden {
 			if _, err := tx.ExecContext(ctx, "UPDATE book_journeys SET hidden_at = ?, failed = 0 WHERE id = ?", at, id); err != nil {
 				return err
 			}
@@ -149,13 +201,18 @@ func insertJourneyStep(ctx context.Context, tx *sql.Tx, id, stage, at string, wa
 	if err != nil {
 		return err
 	}
+	var arrivedAt any
+	if stage == stageLibrary {
+		arrivedAt = at
+	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO book_journeys (id, kind, title, stage, created_at, updated_at, details, source, book_key, failed)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO book_journeys (id, kind, title, stage, created_at, updated_at, details, source, book_key, failed, arrived_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET stage=excluded.stage, updated_at=excluded.updated_at,
-			title=excluded.title, details=excluded.details, failed=excluded.failed, hidden_at=NULL
+			created_at=CASE WHEN book_journeys.arrived_at IS NOT NULL THEN excluded.created_at ELSE book_journeys.created_at END,
+			title=excluded.title, details=excluded.details, failed=excluded.failed, hidden_at=NULL, arrived_at=excluded.arrived_at
 	`, id, want.Format, want.Book.Title, stage, at, at, string(details), source,
-		journeyBookKey(source, want.Book.ID), want.Failed); err != nil {
+		journeyBookKey(source, want.Book.ID), want.Failed, arrivedAt); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, "INSERT INTO book_journey_stages (journey_id, stage, observed_at) VALUES (?, ?, ?)", id, stage, at)
@@ -237,11 +294,7 @@ func recordArrivals(ctx context.Context, tx *sql.Tx, serviceID string, matches m
 	for id, copies := range matches {
 		ebook, audio := false, false
 		for _, copy := range copies {
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO book_journey_links (journey_id, source, item_id, ebook, audiobook)
-				SELECT id, ?, ?, ?, ? FROM book_journeys WHERE id = ?
-				ON CONFLICT DO NOTHING
-			`, serviceID, copy.ItemID, copy.Ebook, copy.Audiobook, id); err != nil {
+			if err := linkJourneyCopy(ctx, tx, id, serviceID, copy.ItemID, copy.Ebook, copy.Audiobook); err != nil {
 				return err
 			}
 			ebook, audio = ebook || copy.Ebook, audio || copy.Audiobook
@@ -265,20 +318,34 @@ func recordArrivals(ctx context.Context, tx *sql.Tx, serviceID string, matches m
 	return nil
 }
 
-func (s *snapshotDB) journeyLinks(ctx context.Context, bookKey string) ([]bookMatch, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT DISTINCT l.source, l.item_id, l.ebook, l.audiobook FROM book_journey_links l
-		JOIN book_journeys j ON l.journey_id = j.id WHERE j.book_key = ? ORDER BY l.source, l.item_id
-	`, bookKey)
+func linkJourneyCopy(ctx context.Context, tx *sql.Tx, id, source, itemID string, ebook, audio bool) error {
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO book_journey_links (journey_id, source, item_id, ebook, audiobook)
+		SELECT id, ?, ?, ?, ? FROM book_journeys WHERE id = ?
+		ON CONFLICT DO NOTHING
+	`, source, itemID, ebook, audio, id)
+	return err
+}
+
+func readJourneyLinks(ctx context.Context, db journeyQuery, source, bookKey string) (map[string][]bookMatch, error) {
+	query := `SELECT DISTINCT j.book_key, l.source, l.item_id, l.ebook, l.audiobook FROM book_journey_links l
+		JOIN book_journeys j ON l.journey_id = j.id WHERE j.source = ?`
+	args := []any{source}
+	if bookKey != "" {
+		query += " AND j.book_key = ?"
+		args = append(args, bookKey)
+	}
+	rows, err := db.QueryContext(ctx, query+" ORDER BY l.source, l.item_id", args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var result []bookMatch
+	result := make(map[string][]bookMatch)
 	for rows.Next() {
+		var key string
 		var link bookMatch
 		var ebook, audio bool
-		if err := rows.Scan(&link.Source, &link.ItemID, &ebook, &audio); err != nil {
+		if err := rows.Scan(&key, &link.Source, &link.ItemID, &ebook, &audio); err != nil {
 			return nil, err
 		}
 		if ebook {
@@ -287,7 +354,12 @@ func (s *snapshotDB) journeyLinks(ctx context.Context, bookKey string) ([]bookMa
 		if audio {
 			link.Audiobook = "owned"
 		}
-		result = append(result, link)
+		result[key] = append(result[key], link)
 	}
 	return result, rows.Err()
+}
+
+func (s *snapshotDB) journeyLinks(ctx context.Context, source, bookKey string) ([]bookMatch, error) {
+	links, err := readJourneyLinks(ctx, s.db, source, bookKey)
+	return links[bookKey], err
 }

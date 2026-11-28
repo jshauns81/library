@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -65,7 +66,7 @@ func TestJourneyTransitionsRestartAndRetention(t *testing.T) {
 	db = testDB(t, path)
 	saveWantedBooks(t, db, downloading.Add(time.Minute), source, wantedAudio)
 	j, steps := testJourney(t, db, source, "oz", "ebook")
-	if j.Stage != stageDownloading || j.Hidden || !slices.Equal(steps, []journeyStep{
+	if j.Stage != stageDownloading || !j.Hidden || !slices.Equal(steps, []journeyStep{
 		{stageWanted, created}, {stageDownloading, downloading},
 	}) {
 		t.Fatalf("Journey after restart: %+v, steps %+v", j, steps)
@@ -107,7 +108,7 @@ func TestJourneyTransitionsRestartAndRetention(t *testing.T) {
 	if audio, _ := testJourney(t, db, source, "oz", "audiobook"); audio.Stage != stageWanted {
 		t.Fatalf("ebook arrival changed the audiobook: %+v", audio)
 	}
-	links, err := db.journeyLinks(t.Context(), j.BookKey)
+	links, err := db.journeyLinks(t.Context(), source, j.BookKey)
 	if err != nil || len(links) != 1 || links[0].ItemID != "20" {
 		t.Fatalf("Journey links: %+v, %v", links, err)
 	}
@@ -154,6 +155,75 @@ func TestJourneyHiddenWantedCanReturn(t *testing.T) {
 	}
 }
 
+func TestJourneyDownloadThatDisappearsExpiresWithoutArrival(t *testing.T) {
+	_, db := setupSeries(t)
+	const source = "synthetic-source"
+	book := adapters.WantedBook{Book: adapters.CatalogBook{ID: "garden", Title: "The Secret Garden"},
+		Format: "ebook", State: "transit"}
+	ended := journeyTestTime.Add(time.Hour)
+	saveWantedBooks(t, db, journeyTestTime, source, book)
+	saveWantedBooks(t, db, ended, source)
+	saveWantedBooks(t, db, ended.Add(time.Hour), source)
+	j, _ := testJourney(t, db, source, book.Book.ID, book.Format)
+	if j.Stage != stageDownloading || !j.Hidden {
+		t.Fatalf("disappeared Downloading Journey: %+v", j)
+	}
+	if err := db.expireJourneys(t.Context(), ended.Add(journeyRetention-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	testJourney(t, db, source, book.Book.ID, book.Format)
+	if err := db.expireJourneys(t.Context(), ended.Add(journeyRetention)); err != nil {
+		t.Fatal(err)
+	}
+	if journeys, err := readJourneys(t.Context(), db.db, source, ""); err != nil || len(journeys) != 0 {
+		t.Fatalf("ended Journey survived expiry: %+v, %v", journeys, err)
+	}
+}
+
+func TestOwnedFormatRecordsArrivalAndCanBeRequestedAgain(t *testing.T) {
+	_, db := setupSeries(t)
+	ctx := t.Context()
+	const source = "synthetic-source"
+	book := adapters.CatalogBook{ID: "garden", Title: "The Secret Garden"}
+	request := adapters.WantedBook{Book: book, Format: "ebook", State: "wanted"}
+	snatched := request
+	snatched.State = "transit"
+	at := journeyTestTime
+	if err := db.replaceMatchResults(ctx, lazyLibrarianID, []bookMatch{
+		{BookID: 41, ItemID: book.ID, Provenance: "title_author"},
+	}, nil, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	copy := bookMatch{BookID: 41, ItemID: "12", Ebook: "owned", Provenance: "hardcover_id"}
+	if err := db.replaceMatchResults(ctx, grimmoryID, []bookMatch{copy}, nil, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	saveWantedBooks(t, db, at, source, request)
+	saveWantedBooks(t, db, at.Add(time.Hour), source, snatched)
+	j, steps := testJourney(t, db, source, book.ID, request.Format)
+	if j.Stage != stageLibrary || !slices.Equal(steps, []journeyStep{{stageLibrary, at}}) {
+		t.Fatalf("already Owned Journey recorded active stages: %+v, steps %+v", j, steps)
+	}
+	retry := at.Add(2 * time.Hour)
+	if err := db.replaceMatchResults(ctx, grimmoryID, nil, nil, map[string][]journeyLibraryMatch{}, retry); err != nil {
+		t.Fatal(err)
+	}
+	saveWantedBooks(t, db, retry, source, request)
+	j, steps = testJourney(t, db, source, book.ID, request.Format)
+	if j.Stage != stageWanted || !slices.Equal(steps, []journeyStep{{stageWanted, retry}}) {
+		t.Fatalf("new request did not start a fresh Journey: %+v, steps %+v", j, steps)
+	}
+	arrivedAgain := retry.Add(time.Hour)
+	arrivals := map[string][]journeyLibraryMatch{j.ID: {{ItemID: copy.ItemID, Ebook: true}}}
+	if err := db.replaceMatchResults(ctx, grimmoryID, []bookMatch{copy}, nil, arrivals, arrivedAgain); err != nil {
+		t.Fatal(err)
+	}
+	j, steps = testJourney(t, db, source, book.ID, request.Format)
+	if j.Stage != stageLibrary || !slices.Equal(steps, []journeyStep{{stageWanted, retry}, {stageLibrary, arrivedAgain}}) {
+		t.Fatalf("new request did not record a second arrival: %+v, steps %+v", j, steps)
+	}
+}
+
 func TestJourneyPagesAndNeedsAttention(t *testing.T) {
 	h, db := setupSeries(t)
 	h.series.journeySource = "synthetic-source"
@@ -195,7 +265,8 @@ func TestJourneyPagesAndNeedsAttention(t *testing.T) {
 	}
 	catalog := seriesCatalog{id: absID, fetch: func(_ context.Context, _ matchIndex, emit func(adapters.CatalogBook)) error {
 		emit(adapters.CatalogBook{ID: "audio-104", HardcoverID: 104, Audiobook: "owned"})
-		emit(adapters.CatalogBook{ID: "no-identity", Title: "The Cowardly Lion and the Hungry Tiger", Audiobook: "owned"})
+		emit(adapters.CatalogBook{ID: "conflict", HardcoverID: 9001, Title: "The Cowardly Lion and the Hungry Tiger",
+			Authors: []string{"L. Frank Baum"}, Audiobook: "owned"})
 		return nil
 	}}
 	if err := h.series.refreshMatches(t.Context(), catalog, index, targets, func() time.Time { return now }); err != nil {
@@ -241,7 +312,7 @@ func TestJourneyPagesAndNeedsAttention(t *testing.T) {
 			"https://staff.example.org/seedbox/history"},
 		[]string{"<img src=x>", "<script>external</script>", fail.Book.ID})
 	assertBody(get(path, "test-admin", true),
-		[]string{"Journey timeline", "Ebook: Wanted", "Audiobook: Owned", "2026-01-01T04:00:00Z", "Syncing", "Inbox",
+		[]string{"Journey timeline", "Ebook: Wanted", "Audiobook: Owned", "2026-01-01T04:00:00Z", "Syncing", "Bookdrop",
 			"Not observed", "https://audio.example.org/item/audio-104"},
 		[]string{"<img src=x>", "In progress · 45%"})
 	assertBody(get(path, "test-reader", false),
@@ -282,6 +353,145 @@ func TestJourneyWaitLimits(t *testing.T) {
 	}
 }
 
+func TestActiveJourneysOnSeriesAndNextCards(t *testing.T) {
+	h, db := setupSeries(t)
+	h.series.journeySource = "synthetic-source"
+	series := testSeries(t, 17, "Oz")
+	preview := testSeries(t, 18, "Oz Preview")
+	for _, result := range []adapters.Series{series, preview} {
+		if err := db.saveSeries(t.Context(), result, journeyTestTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.setFollowed(t.Context(), series.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	book := adapters.CatalogBook{ID: "oz", HardcoverID: 101, Title: "The Wonderful Wizard of Oz"}
+	saveWantedBooks(t, db, journeyTestTime, h.series.journeySource,
+		adapters.WantedBook{Book: book, Format: "ebook", State: "wanted"},
+		adapters.WantedBook{Book: book, Format: "audiobook", State: "transit"})
+	if err := db.replaceMatchResults(t.Context(), lazyLibrarianID, []bookMatch{
+		{BookID: book.HardcoverID, ItemID: book.ID, Provenance: "hardcover_id"},
+	}, nil, nil, journeyTestTime); err != nil {
+		t.Fatal(err)
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("an active Journey should block stale request forms")
+		http.Error(w, "unexpected request", http.StatusConflict)
+	}))
+	t.Cleanup(upstream.Close)
+	lazy, err := adapters.NewLazyLibrarian(upstream.URL, "test-key", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.series.lazy = lazy
+	if code, err := h.series.want(t.Context(), series.ID, book.HardcoverID, "audiobook"); err != nil || code != http.StatusSeeOther {
+		t.Fatalf("repeat request for On the way Format = %d, %v", code, err)
+	}
+	get := func(path string) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "https://hub.example.org"+path, nil)
+		req.Header.Set("X-authentik-username", "test-reader")
+		req.Header.Set("X-authentik-groups", "test-admins")
+		out := httptest.NewRecorder()
+		h.ServeHTTP(out, req)
+		if out.Code != http.StatusOK {
+			t.Fatalf("%s returned %d: %s", path, out.Code, out.Body)
+		}
+		return out.Body.String()
+	}
+	for _, path := range []string{"/", "/series/17", "/series/17/books/101"} {
+		body := get(path)
+		for _, want := range []string{"Ebook: Wanted", "Audiobook: On the way"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s missing %q", path, want)
+			}
+		}
+	}
+	activePreview := get("/series/18/books/101")
+	if !strings.Contains(activePreview, "Journey timeline") || !strings.Contains(activePreview, "Audiobook inbox") ||
+		!strings.Contains(activePreview, "Bookdrop") || strings.Contains(activePreview, "No Journey recorded.") {
+		t.Fatal("unfollowed Book page missed its Journey history")
+	}
+	if strings.Contains(get("/series/18/books/102"), "Journey timeline") {
+		t.Fatal("unfollowed Book page showed an empty Journey timeline")
+	}
+}
+
+func TestAcquisitionBookUsesEnrichedHardcoverIDForProgress(t *testing.T) {
+	h, db := setupSeries(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/status/progress" {
+			if r.Header.Get("X-Test-Reader") != "test-reader" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			fmt.Fprint(w, `{"mappings":[{"abs_id":"booklore:27","states":{"kosync":{"percentage":42}}}]}`)
+			return
+		}
+		q := r.URL.Query()
+		switch q.Get("cmd") {
+		case "getAllBooks":
+			if q.Get("status") == "Snatched" {
+				fmt.Fprint(w, `[{"BookID":"garden","BookName":"The Secret Garden","AuthorName":"Frances Hodgson Burnett"}]`)
+			} else {
+				fmt.Fprint(w, `[]`)
+			}
+		case "getHistory":
+			fmt.Fprint(w, `[]`)
+		case "getBook":
+			if q.Get("id") != "garden" {
+				t.Error("wrong LazyLibrarian Book requested")
+			}
+			fmt.Fprint(w, `{"book":[{"BookID":"garden","hc_id":702}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	lazy, err := adapters.NewLazyLibrarian(upstream.URL, "test-token", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.series.bridge, err = adapters.NewBookBridgeProgress(upstream.URL, "test-reader", "X-Test-Reader", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.series.positions = make(map[string]map[int]adapters.ReadPosition)
+	data, err := lazy.Fetch(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := sourceFingerprint(upstream.URL)
+	h.series.journeySource = source
+	saveWantedBooks(t, db, journeyTestTime, source, data.WantedBooks...)
+	index := indexSeries(nil)
+	targets, err := h.series.journeyTargets(t.Context(), index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := seriesCatalog{id: grimmoryID, fetch: func(_ context.Context, _ matchIndex, emit func(adapters.CatalogBook)) error {
+		emit(adapters.CatalogBook{ID: "27", HardcoverID: 702, Ebook: "owned"})
+		return nil
+	}}
+	if err := h.series.refreshMatches(t.Context(), catalog, index, targets, func() time.Time { return journeyTestTime }); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.series.refreshBridge(t.Context(), index); err != nil {
+		t.Fatal(err)
+	}
+	path := acquisitionBookPath(journeyBookKey(source, "garden"))
+	req := httptest.NewRequest(http.MethodGet, "https://hub.example.org"+path, nil)
+	req.Header.Set("X-authentik-username", "test-reader")
+	req.Header.Set("X-authentik-groups", "test-admins")
+	out := httptest.NewRecorder()
+	h.ServeHTTP(out, req)
+	if out.Code != http.StatusOK || !strings.Contains(out.Body.String(), "In progress · 42%") ||
+		!strings.Contains(out.Body.String(), "Ebook: Owned") || !strings.Contains(out.Body.String(), "Frances Hodgson Burnett") {
+		t.Fatalf("acquisition Book page missed reading state or ownership: %d %s", out.Code, out.Body)
+	}
+}
+
 func TestJourneyOutsideFollowedSeriesRetainsAllOwningServiceLinks(t *testing.T) {
 	h, db := setupSeries(t)
 	h.series.journeySource = "synthetic-source"
@@ -313,10 +523,15 @@ func TestJourneyOutsideFollowedSeriesRetainsAllOwningServiceLinks(t *testing.T) 
 		}
 	}
 	j, _ := testJourney(t, db, h.series.journeySource, want.Book.ID, want.Format)
-	links, err := db.journeyLinks(t.Context(), j.BookKey)
+	links, err := db.journeyLinks(t.Context(), h.series.journeySource, j.BookKey)
 	if err != nil || len(links) != 2 || j.Stage != stageLibrary ||
 		availability(links, "ebook") != "owned" || availability(links, "audiobook") != "owned" {
 		t.Fatalf("Journey = %+v, links = %+v, error = %v", j, links, err)
+	}
+	audio := adapters.WantedBook{Book: book, Format: "audiobook", State: "wanted"}
+	saveWantedBooks(t, db, at.Add(2*time.Hour), h.series.journeySource, want, audio)
+	if j, steps := testJourney(t, db, h.series.journeySource, book.ID, audio.Format); j.Stage != stageLibrary || len(steps) != 1 {
+		t.Fatalf("arrival link should complete already-Owned audio: %+v, steps %+v", j, steps)
 	}
 }
 
@@ -346,5 +561,24 @@ func TestJourneyMatchIssueResolution(t *testing.T) {
 	}
 	if issues, err := db.matchIssues(t.Context()); err != nil || len(issues) != 0 {
 		t.Fatalf("resolved Match issues = %+v, error %v", issues, err)
+	}
+}
+
+func TestCommonTitleAcrossLargeCatalogDoesNotCreateMatchIssues(t *testing.T) {
+	h, db := setupSeries(t)
+	index := indexSeries([]cachedSeries{{Series: testSeries(t, 17, "Oz")}})
+	catalog := seriesCatalog{id: absID, fetch: func(_ context.Context, _ matchIndex, emit func(adapters.CatalogBook)) error {
+		for n := range 5000 {
+			id := fmt.Sprintf("copy-%d", n)
+			emit(adapters.CatalogBook{ID: id, Title: "The Wonderful Wizard of Oz", HardcoverID: 1000 + n,
+				Authors: []string{fmt.Sprintf("Writer Synthetic%d", n)}, Audiobook: "owned"})
+		}
+		return nil
+	}}
+	if err := h.series.refreshMatches(t.Context(), catalog, index, journeyTargets{}, func() time.Time { return journeyTestTime }); err != nil {
+		t.Fatal(err)
+	}
+	if issues, err := db.matchIssues(t.Context()); err != nil || len(issues) != 0 {
+		t.Fatalf("unrelated authors should leave no Match issues: %+v, %v", issues, err)
 	}
 }

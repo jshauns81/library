@@ -96,7 +96,7 @@
 {{if $.Followed}}{{template "book-actions" (bookActions . $.CSRF false)}}{{end}}
 </div></article>
 {{end}}
-{{if .Admin}}{{template "journey-timeline" .Journeys}}{{end}}
+{{if and .Admin (or .Followed .Journeys)}}{{template "journey-timeline" .Journeys}}{{end}}
 </main>
 {{template "foot" .}}
 {{end}}
@@ -105,10 +105,11 @@
 <section class="journey-history" aria-labelledby="timeline-title">
 <h2 id="timeline-title" class="section-title">Journey timeline</h2>
 {{range .}}
+{{$format := .Format}}
 <div class="panel">
 <h3>{{.Format}} · {{.Current}}</h3>
 <ol>
-{{range .Steps}}<li><span>{{stageLabel .Stage}}</span> {{template "journey-time" .At}}</li>{{end}}
+{{range .Steps}}<li><span>{{stageLabel .Stage $format}}</span> {{template "journey-time" .At}}</li>{{end}}
 </ol>
 {{if .Unobserved}}<p class="detail">Not observed{{range $index, $stage := .Unobserved}}{{if $index}},{{else}} ·{{end}} {{$stage}}{{end}}</p>{{end}}
 </div>

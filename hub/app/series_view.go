@@ -54,10 +54,26 @@ type nextSeries struct {
 }
 
 type seriesReader struct {
-	matches map[int][]bookMatch
-	manual  map[int]bool
-	abs     map[string]adapters.ReadPosition
-	bridge  map[int]adapters.ReadPosition
+	matches  map[int][]bookMatch
+	journeys map[int][]journey
+	manual   map[int]bool
+	abs      map[string]adapters.ReadPosition
+	bridge   map[int]adapters.ReadPosition
+}
+
+func (v *seriesReader) loadJourneys(ctx context.Context, h *seriesHub, series []cachedSeries) error {
+	journeys, err := readJourneys(ctx, h.db.db, h.journeySource, "")
+	if err != nil || len(journeys) == 0 {
+		return err
+	}
+	canonical := canonicalJourneys(journeys, indexSeries(series), v.matches)
+	v.journeys = make(map[int][]journey)
+	for _, j := range journeys {
+		if id := canonical[j.ID]; id != 0 {
+			v.journeys[id] = append(v.journeys[id], j)
+		}
+	}
+	return nil
 }
 
 func (h *Server) newSeriesReader(ctx context.Context, cfg config, who visitor) (seriesReader, error) {
@@ -128,7 +144,8 @@ func (v seriesReader) book(series adapters.SeriesInfo, member adapters.SeriesBoo
 		return result
 	}
 	result.State, result.StateClass, result.Percent = v.reading(id)
-	ebook, audio := availability(v.matches[id], "ebook"), availability(v.matches[id], "audiobook")
+	ebook := journeyAvailability(v.matches[id], v.journeys[id], "ebook")
+	audio := journeyAvailability(v.matches[id], v.journeys[id], "audiobook")
 	result.Ebook = visibleFormatBadge("Ebook", ebook, admin)
 	result.Audio = visibleFormatBadge("Audiobook", audio, admin)
 	if canQueue && queueItem(v.matches[id]) != "" {
@@ -215,6 +232,11 @@ func (h *Server) homeSeries(r *http.Request, cfg config, who visitor, sections [
 	reader, err := h.newSeriesReader(ctx, cfg, who)
 	if err != nil {
 		return nil, err
+	}
+	if who.Admin {
+		if err := reader.loadJourneys(ctx, h.series, followed); err != nil {
+			return nil, err
+		}
 	}
 	result := make([]nextSeries, 0, len(followed))
 	links := make(map[string]string)

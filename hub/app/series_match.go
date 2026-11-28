@@ -21,14 +21,13 @@ type matchIndex struct {
 	byHardcover map[int]map[int]bool
 	byEdition   map[string]map[int]bool
 	byTitle     map[string]map[int]bool
-	titles      map[string]map[int]bool
 	surnames    map[string]bool
 }
 
 func newMatchIndex() matchIndex {
 	return matchIndex{
 		byID: make(map[int]bool), hardcover: make(map[int]int), byHardcover: make(map[int]map[int]bool), byEdition: make(map[string]map[int]bool),
-		byTitle: make(map[string]map[int]bool), titles: make(map[string]map[int]bool),
+		byTitle:  make(map[string]map[int]bool),
 		surnames: make(map[string]bool),
 	}
 }
@@ -57,7 +56,6 @@ func (x matchIndex) add(id int, book adapters.CatalogBook) {
 	for _, raw := range book.ASINs {
 		add(x.byEdition, asinKey(raw))
 	}
-	add(x.titles, strings.Join(normalizedWords(book.Title), " "))
 	for _, author := range book.Authors {
 		if last := surname(author); last != "" {
 			x.surnames[last] = true
@@ -144,9 +142,7 @@ func (x matchIndex) resolve(candidate adapters.CatalogBook) matchDecision {
 		}
 		return matchDecision{id: id, provenance: provenance}
 	}
-	// A same-name copy is evidence of a possible failed Match. A missing Book
-	// without any candidate is ordinary library state.
-	return matchDecision{candidates: x.titles[strings.Join(normalizedWords(candidate.Title), " ")], issue: "failed"}
+	return matchDecision{}
 }
 
 func normalizedWords(value string) []string {

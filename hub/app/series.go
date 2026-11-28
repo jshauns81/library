@@ -305,11 +305,34 @@ func (h *seriesHub) refreshBridge(ctx context.Context, index matchIndex) error {
 			continue
 		}
 		for _, item := range items {
-			switch item.Source {
-			case absID:
-				ids[item.ItemID] = bookID
-			case grimmoryID:
-				ids["booklore:"+item.ItemID] = bookID
+			if key := bridgeItemID(item); key != "" {
+				ids[key] = bookID
+			}
+		}
+	}
+	journeys, err := readJourneys(ctx, h.db.db, h.journeySource, "")
+	if err != nil {
+		return err
+	}
+	if len(journeys) > 0 {
+		links, err := readJourneyLinks(ctx, h.db.db, h.journeySource, "")
+		if err != nil {
+			return err
+		}
+		byKey := make(map[string][]journey)
+		for _, j := range journeys {
+			byKey[j.BookKey] = append(byKey[j.BookKey], j)
+		}
+		lazyIDs := matchedLazyIDs(matches)
+		for key, copies := range links {
+			id := journeyHardcoverID(byKey[key], lazyIDs)
+			if id == 0 {
+				continue
+			}
+			for _, copy := range copies {
+				if item := bridgeItemID(copy); item != "" && ids[item] == 0 {
+					ids[item] = id
+				}
 			}
 		}
 	}
@@ -326,6 +349,17 @@ func (h *seriesHub) refreshBridge(ctx context.Context, index matchIndex) error {
 		h.bridgeMutex.Unlock()
 	}
 	return nil
+}
+
+func bridgeItemID(match bookMatch) string {
+	switch match.Source {
+	case absID:
+		return match.ItemID
+	case grimmoryID:
+		return "booklore:" + match.ItemID
+	default:
+		return ""
+	}
 }
 
 func (h *seriesHub) acquireLazy(ctx context.Context) error {
@@ -375,6 +409,15 @@ func (h *seriesHub) want(ctx context.Context, seriesID, bookID int, format strin
 	itemID := queueItem(matches[bookID])
 	if itemID == "" {
 		return http.StatusConflict, errors.New("no unambiguous LazyLibrarian match for this book")
+	}
+	if h.journeySource != "" {
+		journeys, err := readJourneys(ctx, h.db.db, h.journeySource, journeyBookKey(h.journeySource, itemID))
+		if err != nil {
+			return http.StatusInternalServerError, errors.New("could not load Journeys")
+		}
+		if journeyAvailability(nil, journeys, format) != "missing" {
+			return http.StatusSeeOther, nil
+		}
 	}
 	if err := h.lazy.Queue(ctx, itemID, format); err != nil {
 		return http.StatusBadGateway, errors.New("LazyLibrarian did not confirm the request")

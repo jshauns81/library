@@ -204,7 +204,11 @@ func (s *snapshotDB) matchIssues(ctx context.Context) ([]matchIssue, error) {
 }
 
 func (s *snapshotDB) matches(ctx context.Context) (map[int][]bookMatch, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	return readMatches(ctx, s.db)
+}
+
+func readMatches(ctx context.Context, db journeyQuery) (map[int][]bookMatch, error) {
+	rows, err := db.QueryContext(ctx, `
 		SELECT book_id, source, item_id, ebook, audiobook, provenance FROM series_matches
 		ORDER BY book_id, source, item_id
 	`)

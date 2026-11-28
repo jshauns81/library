@@ -18,8 +18,8 @@ counts underneath.
   filtered by the viewer's groups.
 - Matching the same book across services: ISBN or Hardcover ID first, then normalised title plus author surname,
   plus a manual link/unlink correction stored in SQLite.
-- SQLite in the hub's appdata folder holds journey history (kept 90 days after a book reaches the library) and
-  manual links (kept forever).
+- SQLite in the hub's appdata folder holds Journey history for 90 days after arrival or after a Format leaves
+  LazyLibrarian's active lists. Manual links are kept indefinitely.
 - When a service is down, the hub shows its last known data with a "stale since" marker and a red badge.
 
 ## Page
@@ -35,10 +35,11 @@ reconciles the whole library; Grimmory and Audiobookshelf stay the places to bro
 2. **Next in your series** (everyone): for each followed series, the next unread book and whether it is owned.
 3. **On the way** (Admins) shows each Format while it is Wanted or Downloading. In 0.6.0 the hub records Wanted,
    Downloading and In the library from LazyLibrarian's per-Format state and fresh Matches in Grimmory or
-   Audiobookshelf. The Journey timeline shows when the hub observed each stage. Syncing and Inbox are unobserved.
+   Audiobookshelf. The Journey timeline shows when the hub observed each stage. Syncing, Bookdrop and Audiobook
+   inbox are unobserved.
 4. **Needs attention** (Admins) lists Journeys past the wait limit (72 hours Wanted or 24 hours Downloading by
    default), failed or rejected LazyLibrarian attempts for Wanted Formats when history is accessible, possible
-   copies that could not be matched to Books in Followed series, and Stale or Unavailable Services.
+   copies with conflicting or ambiguous identity evidence for Books in Followed series, and Stale or Unavailable Services.
    Mover failures can appear here once mover events are available. Existing notifications continue through ntfy.
 5. **Services**: the existing tiles with health and count badges.
 
@@ -89,5 +90,5 @@ through Audiobook inbox before they reach Audiobookshelf.
 3. Shipped in 0.5.x. Hardcover series data, matching for Followed series, Series pages, Next in your series,
    Follow, Mark as read and Want this.
 4. Shipped in 0.6.0. On the way, Book pages and 90 days of finished Journey history. The external `ebook-mover`
-   Bookdrop change and direct observation of Syncing and Inbox remain.
+   Bookdrop change and direct observation of Syncing, Bookdrop and Audiobook inbox remain.
 5. Needs attention shipped in 0.6.0. Manual Match linking and mover failures remain.

@@ -1,30 +1,11 @@
 package app
 
 import (
-	"context"
 	"encoding/hex"
 	"net/http"
 	"net/url"
 	"strings"
 )
-
-func (h *Server) followedBookJourneys(ctx context.Context, bookID int) ([]journey, error) {
-	followed, err := h.series.db.followed(ctx)
-	if err != nil {
-		return nil, err
-	}
-	journeys, canonical, err := h.series.bookJourneys(ctx, followed)
-	if err != nil {
-		return nil, err
-	}
-	var selected []journey
-	for _, j := range journeys {
-		if canonical[j.ID] == bookID {
-			selected = append(selected, j)
-		}
-	}
-	return selected, nil
-}
 
 func (h *Server) serveAcquisitionBook(w http.ResponseWriter, r *http.Request, who visitor) {
 	if h.series == nil || !who.Admin || strings.TrimSpace(who.Username) == "" || r.Method != http.MethodGet {
@@ -57,7 +38,7 @@ func (h *Server) serveAcquisitionBook(w http.ResponseWriter, r *http.Request, wh
 		http.Error(w, "could not load reading state", http.StatusInternalServerError)
 		return
 	}
-	links, err := h.series.db.journeyLinks(ctx, key)
+	links, err := h.series.db.journeyLinks(ctx, h.series.journeySource, key)
 	if err != nil {
 		http.Error(w, "could not load Matches", http.StatusInternalServerError)
 		return
@@ -69,7 +50,8 @@ func (h *Server) serveAcquisitionBook(w http.ResponseWriter, r *http.Request, wh
 	}
 
 	catalog := journeys[0].Book
-	id := catalog.HardcoverID
+	id := journeyHardcoverID(journeys, matchedLazyIDs(reader.matches))
+	links = append(links, reader.matches[id]...)
 	reader.matches[id] = links
 	book := seriesBookView{ID: id, Title: catalog.Title, Author: strings.Join(catalog.Authors, ", "),
 		Kind: "Book", Links: owningLinks(links, visibleServices(cfg.Services, who))}
@@ -88,6 +70,7 @@ func journeyAvailability(matches []bookMatch, journeys []journey, format string)
 	if value == "owned" {
 		return value
 	}
+	wanted := false
 	for _, j := range journeys {
 		if j.Format != format || j.Hidden {
 			continue
@@ -96,8 +79,11 @@ func journeyAvailability(matches []bookMatch, journeys []journey, format string)
 		case stageDownloading:
 			return "transit"
 		case stageWanted:
-			value = "wanted"
+			wanted = true
 		}
+	}
+	if wanted {
+		return "wanted"
 	}
 	return value
 }

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
@@ -8,6 +9,49 @@ import (
 
 	"github.com/jshauns81/library/hub/adapters"
 )
+
+func TestSnapshotDatabaseUpgradesVersionTwoWithData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub-v2.db")
+	old, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = old.Close() })
+	if _, err := old.Exec(migrations[0] + migrations[1] + `
+		PRAGMA user_version = 2;
+		INSERT INTO adapter_snapshots VALUES ('abs', 'fixture', '2026-01-04T12:00:00Z', '{"Counts":[{"Label":"Books","Value":7}]}');
+		INSERT INTO book_journeys (id, kind, title, stage, created_at, updated_at)
+			VALUES ('legacy', 'ebook', 'The Secret Garden', 'wanted', '2026-01-04T12:00:00Z', '2026-01-04T12:00:00Z');
+		INSERT INTO series_cache VALUES (17, 1767528000, '{"id":17,"name":"Oz"}');
+		INSERT INTO followed_series VALUES (17);
+		INSERT INTO series_matches VALUES (101, 'abs', 'oz-audio', '', 'owned', 'isbn_asin');
+		INSERT INTO series_match_sources VALUES ('abs', 'fixture');
+		INSERT INTO series_read VALUES ('test-reader', 101);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store := testDB(t, path)
+	var version int
+	if err := store.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != len(migrations) || version <= 2 {
+		t.Fatalf("upgraded schema = %d, %v", version, err)
+	}
+	for _, query := range []string{
+		`SELECT count(*) FROM adapter_snapshots WHERE adapter = 'abs' AND source = 'fixture'`,
+		`SELECT count(*) FROM book_journeys WHERE id = 'legacy' AND title = 'The Secret Garden' AND source = '' AND book_key = '' AND failed = 0 AND hidden_at IS NULL`,
+		`SELECT count(*) FROM followed_series JOIN series_cache USING (id) WHERE id = 17 AND json_extract(payload, '$.name') = 'Oz'`,
+		`SELECT count(*) FROM series_matches WHERE book_id = 101 AND item_id = 'oz-audio' AND audiobook = 'owned'`,
+		`SELECT count(*) FROM series_match_sources WHERE source = 'abs' AND fingerprint = 'fixture'`,
+		`SELECT count(*) FROM series_read WHERE reader = 'test-reader' AND book_id = 101`,
+	} {
+		var count int
+		if err := store.db.QueryRow(query).Scan(&count); err != nil || count != 1 {
+			t.Errorf("migration did not preserve sample data for %s: count %d, error %v", query, count, err)
+		}
+	}
+}
 
 func testDB(t *testing.T, path string) *snapshotDB {
 	t.Helper()

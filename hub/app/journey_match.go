@@ -33,12 +33,9 @@ func makeJourneyTargets(journeys []journey, index matchIndex, matches map[int][]
 	return targets
 }
 
-func canonicalJourneys(journeys []journey, index matchIndex, matches map[int][]bookMatch) map[string]int {
+func matchedLazyIDs(matches map[int][]bookMatch) map[string]int {
 	byLazyID := make(map[string]int)
 	for id, items := range matches {
-		if !index.byID[id] {
-			continue
-		}
 		for _, item := range items {
 			if item.Source != lazyLibrarianID {
 				continue
@@ -50,10 +47,27 @@ func canonicalJourneys(journeys []journey, index matchIndex, matches map[int][]b
 			}
 		}
 	}
+	return byLazyID
+}
+
+func journeyHardcoverID(journeys []journey, lazyIDs map[string]int) int {
+	for _, j := range journeys {
+		if j.Book.HardcoverID != 0 {
+			return j.Book.HardcoverID
+		}
+	}
+	if len(journeys) == 0 {
+		return 0
+	}
+	return lazyIDs[journeys[0].Book.ID]
+}
+
+func canonicalJourneys(journeys []journey, index matchIndex, matches map[int][]bookMatch) map[string]int {
+	byLazyID := matchedLazyIDs(matches)
 	result := make(map[string]int, len(journeys))
 	for _, j := range journeys {
 		id := byLazyID[j.Book.ID]
-		if id == 0 {
+		if !index.byID[id] || (j.Book.HardcoverID != 0 && j.Book.HardcoverID != id) {
 			id, _ = index.find(j.Book)
 		}
 		result[j.ID] = id

@@ -49,11 +49,21 @@ type journeyTimeline struct {
 	Unobserved []string
 }
 
-func stageLabel(stage string) string {
-	for _, step := range journeyStages {
-		if step.ID == stage {
-			return step.Label
+func stageLabel(stage, format string) string {
+	switch stage {
+	case stageWanted:
+		return "Wanted"
+	case stageDownloading:
+		return "Downloading"
+	case stageSyncing:
+		return "Syncing"
+	case stageInbox:
+		if strings.EqualFold(format, "ebook") {
+			return "Bookdrop"
 		}
+		return "Audiobook inbox"
+	case stageLibrary:
+		return "In the library"
 	}
 	return ""
 }
@@ -121,7 +131,7 @@ func (h *Server) journeyOverview(ctx context.Context, services []dashboardTile) 
 		if strings.TrimSpace(title) == "" {
 			title = "Untitled Book"
 		}
-		format, stage := formatName(j.Format), stageLabel(j.Stage)
+		format, stage := formatName(j.Format), stageLabel(j.Stage, j.Format)
 		cards = append(cards, journeyCard{title, format, stage, path, j.Since})
 		problem := ""
 		switch {
@@ -190,20 +200,20 @@ func (s *snapshotDB) journeyTimelines(ctx context.Context, journeys []journey) (
 		if err != nil {
 			return nil, err
 		}
-		timeline := journeyTimeline{Format: formatName(j.Format), Current: stageLabel(j.Stage), Steps: steps}
+		timeline := journeyTimeline{Format: formatName(j.Format), Current: stageLabel(j.Stage, j.Format), Steps: steps}
 		if j.Hidden {
-			timeline.Current = "No longer listed as Wanted"
+			timeline.Current = "No longer Wanted or Downloading"
 		}
 		for _, stage := range journeyStages {
 			observed := false
 			for _, step := range steps {
-				if step.Stage == stage.ID {
+				if step.Stage == stage {
 					observed = true
 					break
 				}
 			}
 			if !observed {
-				timeline.Unobserved = append(timeline.Unobserved, stage.Label)
+				timeline.Unobserved = append(timeline.Unobserved, stageLabel(stage, j.Format))
 			}
 		}
 		timelines = append(timelines, timeline)

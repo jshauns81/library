@@ -137,7 +137,8 @@ type lazyBook struct {
 	Title      string          `json:"BookName"`
 	Author     string          `json:"AuthorName"`
 	ISBN       string          `json:"BookIsbn"`
-	ASIN       string          `json:"BookAsin"`
+	ASIN       string          `json:"ASIN"`
+	BookASIN   string          `json:"BookAsin"`
 	Hardcover  json.RawMessage `json:"hc_id"`
 	Status     string          `json:"Status"`
 	AudioState string          `json:"AudioStatus"`
@@ -147,14 +148,21 @@ func (b lazyBook) catalog(author string) CatalogBook {
 	if b.Author != "" {
 		author = b.Author
 	}
+	if b.ASIN == "" {
+		b.ASIN = b.BookASIN
+	}
 	isin := strings.FieldsFunc(b.ISBN, func(r rune) bool { return strings.ContainsRune(",;|/", r) })
 	for _, id := range isin {
-		if len(strings.TrimSpace(id)) == 10 && strings.HasPrefix(strings.ToUpper(strings.TrimSpace(id)), "B") {
+		if len(strings.TrimSpace(id)) == 10 && strings.HasPrefix(strings.ToUpper(strings.TrimSpace(id)), "B") && b.ASIN == "" {
 			b.ASIN = id
 		}
 	}
+	var asins []string
+	if b.ASIN != "" {
+		asins = []string{b.ASIN}
+	}
 	return CatalogBook{ID: b.ID, Title: b.Title, Authors: []string{author},
-		HardcoverID: positiveID(string(b.Hardcover)), ISBNs: isin, ASINs: []string{b.ASIN},
+		HardcoverID: positiveID(string(b.Hardcover)), ISBNs: isin, ASINs: asins,
 		Ebook: lazyStage(b.Status), Audiobook: lazyStage(b.AudioState)}
 }
 

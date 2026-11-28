@@ -187,6 +187,20 @@ func (h *Server) renderSeries(w http.ResponseWriter, r *http.Request, who visito
 		http.Error(w, "could not load reading state", http.StatusInternalServerError)
 		return
 	}
+	if who.Admin && (followed || member != nil) && h.series.journeySource != "" {
+		entries, err := h.series.db.followed(r.Context())
+		if err != nil {
+			http.Error(w, "could not load Journeys", http.StatusInternalServerError)
+			return
+		}
+		if !followed {
+			entries = append(entries, result)
+		}
+		if err := reader.loadJourneys(r.Context(), h.series, entries); err != nil {
+			http.Error(w, "could not load Journeys", http.StatusInternalServerError)
+			return
+		}
+	}
 	view := seriesPage{pageIdentity: pageIdentity{Title: result.Name, Name: who.Name},
 		ID: result.ID, Admin: who.Admin, Author: result.Author.Name, Description: result.Description, Followed: followed, CanFollow: who.Admin,
 		CSRF: h.csrfToken(who)}
@@ -196,20 +210,12 @@ func (h *Server) renderSeries(w http.ResponseWriter, r *http.Request, who visito
 		book := reader.book(result.SeriesInfo, *member, followed, who.Admin, canQueue, services)
 		view.Book = &book
 		view.Title = book.Title
-		if who.Admin && followed {
-			ctx := r.Context()
-			journeys, err := h.followedBookJourneys(ctx, member.Book.ID)
-			if err == nil {
-				view.Journeys, err = h.series.db.journeyTimelines(ctx, journeys)
-			}
+		if who.Admin {
+			view.Journeys, err = h.series.db.journeyTimelines(r.Context(), reader.journeys[book.ID])
 			if err != nil {
 				http.Error(w, "could not load Journey history", http.StatusInternalServerError)
 				return
 			}
-			book.Ebook = badge("Ebook", journeyAvailability(reader.matches[book.ID], journeys, "ebook"))
-			book.Audio = badge("Audiobook", journeyAvailability(reader.matches[book.ID], journeys, "audiobook"))
-			book.QueueEbook = book.QueueEbook && book.Ebook.Value == "missing"
-			book.QueueAudio = book.QueueAudio && book.Audio.Value == "missing"
 		}
 		renderTemplate(w, http.StatusOK, "book", view)
 		return

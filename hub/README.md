@@ -88,7 +88,7 @@ Switching an existing deployment from a bind mount to the named volume starts wi
 empty database: stop the hub, copy `hub.db` (and any `hub.db-wal`/`hub.db-shm`) into
 the volume keeping owner 99:100, then start it; or keep the bind mount. SQLite uses WAL and one writer. The database contains household
 book metadata, service identities and reading progress, so keep the directory
-private. The journey table is reserved for the next shipping step.
+private.
 
 ## Followed series
 
@@ -123,23 +123,23 @@ that it forwards over HTTP so the hub can verify the form origin.
 ## Journeys and Needs attention
 
 On the way shows one card per tracked Format while it is Wanted or Downloading.
-LazyLibrarian reports ebook and audiobook states through `getAllBooks`. A Snatched
-Format is Downloading in its Journey until a successful library refresh matches it
-to a copy in Grimmory or Audiobookshelf. A Format can disappear from LazyLibrarian's
-active lists while its copy is being moved. Book Hoard keeps tracking the most recent
-Downloading stage in that case. A Wanted Format that disappears leaves On the way.
+LazyLibrarian reports ebook and audiobook states through `getAllBooks`. Book Hoard
+uses cached `getBook` lookups for identifiers. A Snatched Format appears as
+Downloading. When a Format leaves LazyLibrarian's active lists, it leaves On the
+way. A successful library refresh can still record its arrival in Grimmory or
+Audiobookshelf.
 
 Book pages give Readers their read state and links into Services that hold their
 Books. Admins can also see acquisition states and the Journey timeline. The
-timeline records when the hub observed each stage in UTC. Syncing and Inbox
-stay unobserved until Book Hoard can read Syncthing and mover signals. The SQLite
-database keeps the stage history across restarts and expires finished Journeys
-90 days after their arrival. A completed Journey stays off On the way.
+timeline records when the hub observed each stage in UTC. Syncing, Bookdrop and
+Audiobook inbox stay unobserved until Book Hoard can read Syncthing and mover
+signals. SQLite keeps Journey history across restarts and expires it 90 days
+after arrival or after the Format leaves LazyLibrarian's active lists.
 
 Needs attention lists stages past their wait limits, failures from the latest
 LazyLibrarian attempt for a Wanted Format when `getHistory` is accessible, and
 ambiguous or failed Matches for Books in Followed series. A failed Match requires
-evidence of a possible copy, such as the same Book name with conflicting identity
+evidence of a possible copy, such as the same Book name and author with conflicting identity
 details. Stale or Unavailable Services also appear here. The page links to Books
 and the Services where Admins can investigate.
 
