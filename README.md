@@ -14,7 +14,7 @@ and a relay for hosted seedbox apps, all behind one Authentik sign-in.
 | Path | What |
 |---|---|
 | `stack/` | `books` stack compose |
-| `hub/` | hub page source (stdlib Python) |
+| `hub/` | hub page source (stdlib Go) |
 | `relay/` | seedbox relay (nginx template) |
 | `authentik/` | idempotent Authentik setup |
 | `docs/` | design, architecture, operations, gotchas |

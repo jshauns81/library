@@ -1,0 +1,152 @@
+package app
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+func TestLoadConfig(t *testing.T) {
+	cfg, err := loadConfig(filepath.Join(t.TempDir(), "missing.json"))
+	if err != nil || cfg.Title != "Library" || len(cfg.Services) == 0 || cfg.Services[0].ID != "abs" {
+		t.Fatalf("unexpected embedded config: %+v, %v", cfg, err)
+	}
+
+	path := writeConfig(t, config{Title: "Test Library", Services: []service{{ID: "public"}}})
+	cfg, err = loadConfig(path)
+	if err != nil || cfg.Title != "Test Library" || len(cfg.Services) != 1 || cfg.Services[0].ID != "public" {
+		t.Fatalf("unexpected mounted config: %+v, %v", cfg, err)
+	}
+	if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadConfig(path); err == nil {
+		t.Error("malformed config was accepted")
+	}
+}
+
+func TestStatusFiltersSharedCache(t *testing.T) {
+	var calls atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer target.Close()
+
+	path := writeConfig(t, config{Services: []service{
+		{ID: "public", Health: target.URL},
+		{ID: "hidden", Health: target.URL, Admin: true},
+		{ID: "no-health"},
+	}})
+	handler := New(path, "", "authentik Admins")
+	for _, admin := range []bool{false, true, false} {
+		request := httptest.NewRequest(http.MethodGet, "/api/status?refresh=1", nil)
+		request.Header.Set("X-authentik-username", "test-reader")
+		if admin {
+			request.Header.Set("X-authentik-groups", "readers|authentik Admins")
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "application/json" ||
+			response.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("unexpected response: %d %v %s", response.Code, response.Header(), response.Body)
+		}
+		var body struct {
+			User   visitor           `json:"user"`
+			Status map[string]status `json:"status"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		wantUser := visitor{Username: "test-reader", Name: "test-reader", Admin: admin}
+		if body.User != wantUser {
+			t.Errorf("user = %+v, want %+v", body.User, wantUser)
+		}
+		_, hidden := body.Status["hidden"]
+		_, noHealth := body.Status["no-health"]
+		public := body.Status["public"]
+		if hidden != admin || noHealth || !public.Up || public.Code == nil || *public.Code != http.StatusUnauthorized {
+			t.Errorf("unexpected status for admin=%t: %+v", admin, body.Status)
+		}
+	}
+	if got := calls.Load(); got != 2 {
+		t.Errorf("ran %d probes, want one per health URL entry across all requests", got)
+	}
+}
+
+func TestPageEscapesFieldsAndFiltersTiles(t *testing.T) {
+	path := writeConfig(t, config{Title: "Configured Title", Services: []service{
+		{
+			ID: `tile" onclick="alert(1)`, Name: "<Public>", Blurb: "<script>alert(1)</script>",
+			URL: "javascript:alert(1)", LAN: "https://example.org/?a=1&b=2",
+		},
+		{ID: "hidden", Name: "Admin Only", Admin: true},
+	}})
+	handler := New(path, "<Override>", "authentik Admins")
+	for _, admin := range []bool{false, true} {
+		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request.Header.Set("X-authentik-name", "<Reader>")
+		if admin {
+			request.Header.Set("X-authentik-groups", "authentik Admins")
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("unexpected page response: %d %s", response.Code, response.Body)
+		}
+		body := response.Body.String()
+		for _, want := range []string{
+			"<title>&lt;Override&gt;</title>", "Hi &lt;Reader&gt;", "&lt;Public&gt;",
+			`data-id="tile&#34; onclick=&#34;alert(1)"`, "&lt;script&gt;alert(1)&lt;/script&gt;",
+			`href="#ZgotmplZ"`, `href="https://example.org/?a=1&amp;b=2"`,
+			`href="/outpost.goauthentik.io/sign_out"`, "Status refreshes every 20s",
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("page missing %q", want)
+			}
+		}
+		if strings.Contains(body, "Admin Only") != admin || strings.Contains(body, `class="tag">admin`) != admin {
+			t.Errorf("incorrect admin tile visibility for admin=%t", admin)
+		}
+	}
+}
+
+func TestRoutes(t *testing.T) {
+	handler := New(filepath.Join(t.TempDir(), "missing.json"), "", "authentik Admins")
+	tests := []struct {
+		path string
+		code int
+		body string
+	}{
+		{"/healthz?check=1", http.StatusOK, "ok"},
+		{"/missing", http.StatusNotFound, "not found"},
+		{"/api/status/", http.StatusNotFound, "not found"},
+		{"/%68ealthz", http.StatusNotFound, "not found"},
+	}
+	for _, test := range tests {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, test.path, nil))
+		if response.Code != test.code || response.Body.String() != test.body ||
+			response.Header().Get("Cache-Control") != "no-store" || response.Header().Get("Content-Type") != "text/plain" {
+			t.Errorf("%s = %d %q %v", test.path, response.Code, response.Body, response.Header())
+		}
+	}
+}
+
+func writeConfig(t *testing.T, cfg config) string {
+	t.Helper()
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "services.json")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
