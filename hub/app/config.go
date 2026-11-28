@@ -1,0 +1,40 @@
+package app
+
+import (
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+)
+
+//go:embed services.example.json
+var exampleConfig []byte
+
+type service struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Blurb  string `json:"blurb"`
+	URL    string `json:"url"`
+	LAN    string `json:"lan"`
+	Health string `json:"health"`
+	Admin  bool   `json:"admin"`
+}
+
+type config struct {
+	Title    string    `json:"title"`
+	Services []service `json:"services"`
+}
+
+func loadConfig(path string) (config, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		data = exampleConfig
+	} else if err != nil {
+		return config{}, err
+	}
+
+	cfg := config{Title: "Library"}
+	err = json.Unmarshal(data, &cfg)
+	return cfg, err
+}

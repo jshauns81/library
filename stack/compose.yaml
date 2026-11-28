@@ -85,7 +85,7 @@ services:
     restart: unless-stopped
 
   library-hub:
-    image: library-hub:0.1.0             # build from ../hub
+    image: library-hub:0.2.0             # build from ../hub
     container_name: library-hub
     environment:
       - TZ=${TZ}
