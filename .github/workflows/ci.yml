@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# GitHub-hosted runners only. This repository is public and runs code from pull
+# requests, so a self-hosted runner must never be attached to it. No repository
+# secrets are used by any job.
+jobs:
+  go:
+    name: Go (fmt, vet, staticcheck, test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: hub
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # hashFiles() is not available in job-level conditions, so each Go step
+      # is gated. Until the Go module lands the job is a green no-op.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: ${{ hashFiles('hub/go.mod') != '' }}
+        with:
+          go-version-file: hub/go.mod
+          cache-dependency-path: hub/go.sum
+      - name: gofmt
+        if: ${{ hashFiles('hub/go.mod') != '' }}
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: go vet
+        if: ${{ hashFiles('hub/go.mod') != '' }}
+        run: go vet ./...
+      - name: staticcheck
+        if: ${{ hashFiles('hub/go.mod') != '' }}
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./... # staticcheck 2026.2.2
+      - name: go test
+        if: ${{ hashFiles('hub/go.mod') != '' }}
+        run: go test -race ./...
+
+  compose:
+    name: Compose config
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Non-secret stand-ins for the variables .env.example leaves empty; the
+    # compose files refuse to render without them.
+    env:
+      DB_PASSWORD: ci-placeholder
+      MYSQL_ROOT_PASSWORD: ci-placeholder
+      GRIMMORY_OIDC_CLIENT_ID: ci-placeholder
+      GRIMMORY_OIDC_CLIENT_SECRET: ci-placeholder
+      LAZYLIBRARIAN_USER: ci-placeholder
+      LAZYLIBRARIAN_PASSWORD: ci-placeholder
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: books stack
+        run: docker compose --env-file .env.example -f stack/compose.yaml config -q
+      # The relay joins the external SSO network created by the books stack, so
+      # only the configuration is validated; nothing is started.
+      - name: seedbox relay
+        run: docker compose --env-file .env.example -f relay/compose.yaml config -q
+
+  image:
+    name: Hub image build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build (no push)
+        run: docker build hub/
+
+  leak-scan:
+    name: Leak scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan tracked files
+        run: scripts/leak-scan.sh

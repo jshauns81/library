@@ -19,3 +19,26 @@ and a relay for hosted seedbox apps, all behind one Authentik sign-in.
 | `authentik/` | idempotent Authentik setup |
 | `docs/` | design, architecture, operations, gotchas |
 
+
+## CI
+
+Workflows live in `.github/workflows/` and run on GitHub-hosted runners only, with read-only default permissions and
+no repository secrets. This repository is public, so never attach a self-hosted runner to it.
+
+- `ci.yml` (pull requests and pushes to `main`): `gofmt`, `go vet`, `staticcheck` and `go test -race` for the hub
+  (skipped until `hub/go.mod` exists), `docker compose config` for `stack/` and `relay/` using `.env.example`,
+  a hub image build (no push), and `scripts/leak-scan.sh`.
+- `release.yml`: pushing a tag `vX.Y.Z` builds `hub/` and publishes `ghcr.io/<owner>/library-hub` with tags `X.Y.Z`
+  and `X.Y`, authenticating with the workflow token. After the **first** push, set the GHCR package visibility to
+  public once (package settings, "Change visibility") so deployments can pull it without credentials.
+- `dependabot.yml`: weekly updates for GitHub Actions and the Go module in `hub/`.
+
+Run the same checks locally:
+
+```sh
+scripts/leak-scan.sh
+docker compose --env-file .env.example -f stack/compose.yaml config -q   # needs the secret vars set to any value
+docker compose --env-file .env.example -f relay/compose.yaml config -q
+```
+
+Workflow actions are pinned to full commit SHAs with a version comment; Dependabot proposes the bumps.
