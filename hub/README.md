@@ -1,6 +1,6 @@
 # library hub
 
-Entry page for the book stack, built with the Go standard library. Go 1.24 or newer is required for local development.
+Entry page for the book stack, built with the Go standard library. Go 1.26 or newer is required for local development.
 
 - Sits behind an Authentik **proxy** provider. It publishes no host port; only the auth proxy reaches it over the private SSO network, so the `X-authentik-*` headers it reads can be trusted.
 - Reads `X-authentik-username`, `X-authentik-name`, `X-authentik-groups` (pipe-separated). Tiles marked `"admin": true` show only to `HUB_ADMIN_GROUP` (default `authentik Admins`). Hiding is cosmetic; Authentik app bindings are the real access control.

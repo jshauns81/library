@@ -28,6 +28,14 @@ func TestLoadConfig(t *testing.T) {
 	if _, err := loadConfig(path); err == nil {
 		t.Error("malformed config was accepted")
 	}
+	for _, body := range []string{"{}", "null", `{"title":"x"}`} {
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadConfig(path); err == nil {
+			t.Errorf("config without services list was accepted: %s", body)
+		}
+	}
 }
 
 func TestStatusFiltersSharedCache(t *testing.T) {
