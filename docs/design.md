@@ -4,6 +4,40 @@ Agreed 2026-11-28. The hub is the single signed-in entry page for the book stack
 followed through every service, from wanted to downloaded to synced to shelved to read, with per-service health and
 counts underneath.
 
+## Just works (agreed 2026-11-29)
+
+The hub is for reading, not for managing Services. For every Book a Reader is reading or listening to, it is never
+silently wrong: it knows the answer, or it asks once and remembers the reply.
+
+- **Continue** shows one card per Book across both Formats. The headline is the Format updated most recently ("Kindle ·
+  43% · about 10 min ago"), with the other Format beneath. The main button opens the Audiobookshelf player when an
+  audiobook is Owned, otherwise Grimmory. The newest card is large; other Books in progress are compact. Activity time
+  comes from Audiobookshelf's `lastUpdate`, or from when the hub first observed a BookBridge position change.
+- **Up next** replaces a card when its Book becomes Read in any Format ([ADR 0009](adr/0009-read-state-sources.md)),
+  showing the next Book in the same Series. Readers never see a prompt to find a Missing Format; Admins get one Want
+  this for the Up next Book only.
+- **Arrived** tells a Reader once when a Format of a Book they are reading or have Up next becomes Owned. **Coming**
+  shows a new or upcoming Book in a Followed series near its release. Nothing else appears for Readers. Needs
+  attention stays Admin-only and lists only broken things.
+- **Matching** strips series prefixes and numbering ("The Horus Heresy 01 –", "Book One", "#3"), "(Unabridged)" and
+  similar tags, subtitles after a colon and narrator credits before comparing titles, and uses the Hardcover Series as
+  the candidate set. What the rules cannot settle becomes a Proposal for the local model
+  ([ADR 0013](adr/0013-local-model-proposes.md)). What neither settles becomes one question on the Continue card;
+  the card keeps showing the Format the hub is sure of. Answers become Confirmed Matches or Rejected pairings
+  ([ADR 0012](adr/0012-confirmed-match-outranks-evidence.md)). Book pages show Admins how each Match was made, with
+  Undo.
+- **Following** happens when a Reader starts a Book, for its most specific Series
+  ([ADR 0014](adr/0014-auto-follow-most-specific-series.md)).
+- **Kindle** progress comes from KOReader through BookBridge. The supported route onto the e-reader is BookBridge's
+  sync plugin from Grimmory, because BookBridge pairs KOReader documents automatically only by exact file hash.
+  Showing e-reader Books BookBridge has not paired waits until BookBridge exposes them.
+- **Weave**: Book and Series pages draw each Series through the Book as a line and each Book as a stop, with crossing
+  Series one step out drawn faintly. Tapping a stop opens that Book's page. It is server-rendered SVG built from
+  Hardcover membership and Positions ([ADR 0003](adr/0003-go-stdlib-no-frontend-build.md)).
+- The model host may be switched off. The hub queues model work and retries; Readers see no error, and the Services
+  tile shows its health. The model receives only Book data. Proposals, evidence, model reasons and answers are logged
+  and exportable by Admins for rule reviews in development sessions.
+
 ## Backend
 
 - Go, standard-library `net/http`, pure-Go SQLite (`modernc.org/sqlite`, no cgo). Distroless static image running
@@ -113,8 +147,11 @@ before they reach Audiobookshelf.
 
 ## What's next
 
-- Observe Audiobook inbox via a status file written by the inbox process. Use it to show the stage and add a Needs
-  attention hint when the process reports a failure.
-- Where the receiving Syncthing instance is configured, verify Syncing observations with the
-  [operations recipe](operations.md#syncthing). Support for those observations is already available.
-- Consider manual resolution for ambiguous Matches and alternate Reading orders.
+1. **0.12.0**: title normalisation, Confirmed Matches and Rejected pairings, auto-follow, merged Continue cards with
+   Up next, Arrived and Coming, on-card questions, and Admin-only Missing prompts.
+2. **0.13.0**: local-model Proposals with embedding shortlists, automatic acceptance when hard evidence agrees, the
+   Proposal log and its Admin export.
+3. **0.14.0**: the Weave on Book and Series pages.
+4. Later: observe Audiobook inbox through a status file, verify Syncing observations with the
+   [operations recipe](operations.md#syncthing), show e-reader Books BookBridge has not paired once it exposes them,
+   and alternate Reading orders.

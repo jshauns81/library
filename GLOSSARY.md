@@ -54,7 +54,9 @@ An ordered set of Books that Hardcover groups together.
 _Avoid_: Saga, collection, cycle
 
 **Followed series**:
-A Series an Admin has chosen to track in Book Hoard. Only Books in Followed series are matched and shown.
+A Series tracked in Book Hoard, either Followed by an Admin or followed automatically when a Reader starts one of its
+Books (the most specific Series the Book belongs to). Only Books in Followed series, in progress or On the way are
+matched and shown.
 _Avoid_: Active series, watched series, subscribed series
 
 **Reading order**:
@@ -100,6 +102,17 @@ _Avoid_: Finished, completed, done
 The link between a Book and a copy held by a Service. Each Match records how it was made.
 _Avoid_: Link, mapping, pairing
 
+**Confirmed Match**:
+A Match a Reader settled by answering a question. It outranks all other evidence and stays until an Admin undoes it.
+
+**Rejected pairing**:
+A Reader's answer that a copy is not a Book. The hub never proposes that pairing again.
+
+**Proposal**:
+A candidate Match from the matching rules or the local model, waiting for an answer. A Proposal is applied without
+asking only when the model's choice and the hard evidence (author, Series Position, plausible length) agree.
+_Avoid_: Suggestion, guess
+
 ## Journey
 
 **Journey**:
@@ -136,8 +149,26 @@ _Avoid_: Bookdrop (for audiobooks)
 ## Page
 
 **Continue**:
-The home section showing a Reader's own in-progress Books.
+The home section showing a Reader's own in-progress Books, one card per Book across both Formats, most recently
+active first.
 _Avoid_: Currently reading, in progress
+
+**Up next**:
+The Continue card that replaces a Book once the Reader has Read it, showing the next Book in the same Series.
+_Avoid_: Queue, next up
+
+**Arrived**:
+A one-time Home notice that a Format of a Book the Reader is reading, or has Up next, is now Owned.
+_Avoid_: New, added
+
+**Coming**:
+A Home notice, shown near release, that Hardcover lists a new or upcoming Book in a Followed series.
+_Avoid_: Upcoming, preorder
+
+**Weave**:
+The map on Book and Series pages that draws each Series as a line and each Book as a stop, so Books shared by
+several Series show where the lines cross.
+_Avoid_: Graph, timeline, universe map
 
 **Next in your series**:
 The home section showing, for each Followed series, the first Book the Reader hasn't Read.
