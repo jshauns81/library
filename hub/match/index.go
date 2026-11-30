@@ -2,16 +2,18 @@
 package match
 
 type Identity struct {
-	Title        string
-	Authors      []string
-	HardcoverID  int
-	ISBNs, ASINs []string
+	Title, Series string
+	Authors       []string
+	HardcoverID   int
+	ISBNs, ASINs  []string
 }
 
 const (
-	Hardcover   = "hardcover_id"
-	Edition     = "isbn_asin"
-	TitleAuthor = "title_author"
+	Hardcover             = "hardcover_id"
+	Edition               = "isbn_asin"
+	TitleAuthor           = "title_author"
+	NormalizedTitleAuthor = "normalized_title_author"
+	Confirmed             = "confirmed"
 
 	Ambiguous = "ambiguous"
 	Conflict  = "failed"
@@ -20,7 +22,8 @@ const (
 type strength int
 
 const (
-	surnameScore strength = iota + 1
+	normalizedScore strength = iota + 1
+	surnameScore
 	fullNameScore
 	editionScore
 	hardcoverScore
@@ -30,14 +33,23 @@ const (
 // for full-name and surname Matches.
 func ProvenanceRank(provenance string) int {
 	switch provenance {
+	case Confirmed:
+		return 5
+	case NormalizedTitleAuthor:
+		return 1
 	case Hardcover:
-		return int(hardcoverScore)
+		return 4
 	case Edition:
-		return int(editionScore)
+		return 3
 	case TitleAuthor:
-		return int(fullNameScore)
+		return 2
 	}
 	return 0
+}
+
+type seriesTitleAuthor struct {
+	series string
+	titleAuthor
 }
 
 type titleAuthor struct {
@@ -45,20 +57,24 @@ type titleAuthor struct {
 }
 
 type Index[K comparable] struct {
-	books       map[K]int
-	hardcover   map[int]map[K]bool
-	editions    map[string]map[K]bool
-	fullNames   map[titleAuthor]map[K]bool
-	shortNames  map[titleAuthor]map[K]bool
-	surnames    map[titleAuthor]map[K]bool
-	authorLasts map[string]bool
+	books            map[K]int
+	hardcover        map[int]map[K]bool
+	editions         map[string]map[K]bool
+	fullNames        map[titleAuthor]map[K]bool
+	shortNames       map[titleAuthor]map[K]bool
+	surnames         map[titleAuthor]map[K]bool
+	authorLasts      map[string]bool
+	normalized       map[titleAuthor]map[K]bool
+	seriesNames      map[string]bool
+	seriesNormalized map[seriesTitleAuthor]map[K]bool
 }
 
 func NewIndex[K comparable]() *Index[K] {
 	return &Index[K]{
 		books: make(map[K]int), hardcover: make(map[int]map[K]bool), editions: make(map[string]map[K]bool),
 		fullNames: make(map[titleAuthor]map[K]bool), shortNames: make(map[titleAuthor]map[K]bool),
-		surnames: make(map[titleAuthor]map[K]bool), authorLasts: make(map[string]bool),
+		surnames: make(map[titleAuthor]map[K]bool), normalized: make(map[titleAuthor]map[K]bool), authorLasts: make(map[string]bool),
+		seriesNames: make(map[string]bool), seriesNormalized: make(map[seriesTitleAuthor]map[K]bool),
 	}
 }
 
@@ -96,6 +112,14 @@ func (x *Index[K]) Add(id K, book Identity) {
 			add(x.shortNames, key, id)
 		} else {
 			add(x.fullNames, titleAuthor{title, name.full}, id)
+			if series := titleKey(book.Series); series != "" {
+				if normalized := NormalizedTitle(book.Title, book.Series); normalized != "" {
+					author := titleAuthor{normalized, name.full}
+					x.seriesNames[series] = true
+					add(x.normalized, author, id)
+					add(x.seriesNormalized, seriesTitleAuthor{series, author}, id)
+				}
+			}
 		}
 	}
 }
@@ -107,13 +131,35 @@ func (x *Index[K]) Contains(id K) bool {
 
 func (x *Index[K]) Len() int { return len(x.books) }
 
+func (x *Index[K]) IDs() []K {
+	ids := make([]K, 0, len(x.books))
+	for id := range x.books {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
 func (x *Index[K]) IncludesAuthor(author string) bool { return x.authorLasts[authorKey(author).last] }
+
+func provenance(score strength) string {
+	switch score {
+	case hardcoverScore:
+		return Hardcover
+	case editionScore:
+		return Edition
+	case normalizedScore:
+		return NormalizedTitleAuthor
+	default:
+		return TitleAuthor
+	}
+}
 
 type Decision[K comparable] struct {
 	ID         K
 	Provenance string
 	Candidates map[K]bool
 	Issue      string
+	Evidence   string
 }
 
 type evidence[K comparable] struct {
@@ -154,11 +200,11 @@ func (x *Index[K]) Resolve(alternatives ...Identity) Decision[K] {
 		editionFound := false
 		book.editionKeys(func(key string) {
 			ids := x.editions[key]
-			editionFound = editionFound || len(ids) > 0
+			editionFound = editionFound || len(ids) != 0
 			consider(ids, editionScore)
 		})
 		title := titleKey(book.Title)
-		if title == "" || len(hardcover) > 0 || editionFound {
+		if title == "" || len(hardcover) != 0 || editionFound {
 			continue
 		}
 		for _, author := range book.Authors {
@@ -169,6 +215,17 @@ func (x *Index[K]) Resolve(alternatives ...Identity) Decision[K] {
 			} else {
 				consider(x.fullNames[titleAuthor{title, name.full}], fullNameScore)
 				consider(x.shortNames[key], surnameScore)
+				prefix := TitleSeriesPrefix(book.Title)
+				series := titleKey(prefix)
+				if !x.seriesNames[series] {
+					series = titleKey(seriesNumber.ReplaceAllString(prefix, ""))
+				}
+				if x.seriesNames[series] {
+					key := titleAuthor{NormalizedTitle(book.Title, prefix), name.full}
+					consider(x.seriesNormalized[seriesTitleAuthor{series, key}], normalizedScore)
+				} else {
+					consider(x.normalized[titleAuthor{NormalizedTitle(book.Title, book.Series), name.full}], normalizedScore)
+				}
 			}
 		}
 	}
@@ -184,21 +241,14 @@ func (x *Index[K]) Resolve(alternatives ...Identity) Decision[K] {
 	switch len(matched.ids) {
 	case 0:
 		if len(conflicts.ids) > 0 {
-			return Decision[K]{Candidates: conflicts.ids, Issue: Conflict}
+			return Decision[K]{Candidates: conflicts.ids, Issue: Conflict, Evidence: provenance(conflicts.score)}
 		}
 	case 1:
 		for id := range matched.ids {
-			provenance := TitleAuthor
-			switch matched.score {
-			case hardcoverScore:
-				provenance = Hardcover
-			case editionScore:
-				provenance = Edition
-			}
-			return Decision[K]{ID: id, Provenance: provenance}
+			return Decision[K]{ID: id, Provenance: provenance(matched.score)}
 		}
 	default:
-		return Decision[K]{Candidates: matched.ids, Issue: Ambiguous}
+		return Decision[K]{Candidates: matched.ids, Issue: Ambiguous, Evidence: provenance(matched.score)}
 	}
 	return Decision[K]{}
 }

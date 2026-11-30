@@ -209,6 +209,11 @@ func (h *Server) renderSeries(w http.ResponseWriter, r *http.Request, who reader
 			return
 		}
 		if who.Admin {
+			view.Evidence, err = h.bookEvidence(r.Context(), book.ID, reader.matches[book.ID])
+			if err != nil {
+				h.renderPageError(w, who, http.StatusServiceUnavailable)
+				return
+			}
 			view.Journeys, err = h.journeyTimelines(r.Context(), reader.journeys[book.ID], services)
 			if err != nil {
 				http.Error(w, "could not load Journey history", http.StatusInternalServerError)
@@ -272,11 +277,13 @@ func (h *Server) seriesAction(w http.ResponseWriter, r *http.Request, who reader
 		}
 		switch action {
 		case "read", "unread":
-			write := h.series.db.MarkRead
+			var err error
 			if action == "unread" {
-				write = h.series.db.MarkUnread
+				err = h.series.db.MarkUnread(ctx, who.Username, seriesID, bookID)
+			} else {
+				err = h.series.db.MarkRead(ctx, who.Username, seriesID, bookID, h.pageNow())
 			}
-			if err := write(ctx, strings.TrimSpace(who.Username), seriesID, bookID); err != nil {
+			if err != nil {
 				http.Error(w, "could not update reading state", http.StatusInternalServerError)
 				return
 			}

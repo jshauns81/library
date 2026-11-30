@@ -171,7 +171,7 @@ several Series show where the lines cross.
 _Avoid_: Graph, timeline, universe map
 
 **Next in your series**:
-The home section showing, for each Followed series, the first Book the Reader hasn't Read.
+The Admin Home section showing the first Book they have yet to Read in each Followed series.
 _Avoid_: Up next, queue
 
 **Needs attention**:

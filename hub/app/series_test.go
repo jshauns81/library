@@ -462,8 +462,8 @@ func TestSeriesReadingAndActions(t *testing.T) {
 	readerToken := h.csrfToken(reader{Username: username})
 	adminToken := h.csrfToken(reader{Username: "test-admin"})
 	assertPage(get("/", username, false),
-		[]string{"Next in your series", "2 of 4 read", "/series/18/books/102"},
-		[]string{"Synthetic Admin Tile", "Find a series", "Oz Preview"})
+		[]string{"Continue"},
+		[]string{"Next in your series", "Synthetic Admin Tile", "Find a series", "Oz Preview"})
 	assertPage(get("/series/17", username, false),
 		[]string{"Novels only", "Short story", "Novella", "1–3", "is-omnibus", "Audiobook: Owned", "In progress · 70%", "&lt;script&gt;", "&lt;img src=x&gt;"},
 		[]string{"<script>title</script>", "<img src=x>", "Want this", "Unfollow series", "test-private-catalog-id"})

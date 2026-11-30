@@ -32,8 +32,9 @@ type Reader struct {
 }
 
 type ReadPosition struct {
-	Fraction float64
-	Finished bool
+	Fraction  float64
+	Finished  bool
+	At, Since time.Time `json:",omitzero"`
 }
 
 type Count struct {

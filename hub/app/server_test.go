@@ -134,17 +134,20 @@ func TestPageEscapesFieldsAndFiltersTiles(t *testing.T) {
 			t.Fatalf("unexpected page response: %d %s", response.Code, response.Body)
 		}
 		body := response.Body.String()
-		for _, want := range []string{
-			"<title>Book Hoard · &lt;Override&gt;</title>", "Hi &lt;Reader&gt;", "&lt;Public&gt;",
-			`data-id="tile&#34; onclick=&#34;alert(1)"`, "&lt;script&gt;alert(1)&lt;/script&gt;",
-			`href="#ZgotmplZ"`, `href="https://example.org/?a=1&amp;b=2"`,
+		wants := []string{
+			"<title>Book Hoard · &lt;Override&gt;</title>", "Hi &lt;Reader&gt;",
 			`href="/outpost.goauthentik.io/sign_out"`, "Status refreshes every 20s",
-		} {
+		}
+		if admin {
+			wants = append(wants, "&lt;Public&gt;", `data-id="tile&#34; onclick=&#34;alert(1)"`,
+				"&lt;script&gt;alert(1)&lt;/script&gt;", `href="#ZgotmplZ"`, `href="https://example.org/?a=1&amp;b=2"`)
+		}
+		for _, want := range wants {
 			if !strings.Contains(body, want) {
 				t.Errorf("page missing %q", want)
 			}
 		}
-		if strings.Contains(body, "Admin Only") != admin || strings.Contains(body, `class="tag">Admin`) != admin {
+		if strings.Contains(body, `id="services"`) != admin || strings.Contains(body, "Admin Only") != admin || strings.Contains(body, `class="tag">Admin`) != admin {
 			t.Errorf("incorrect admin tile visibility for admin=%t", admin)
 		}
 	}

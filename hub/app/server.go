@@ -30,8 +30,14 @@ var assets embed.FS
 const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 var page = template.Must(template.Must(template.New("hub").Funcs(template.FuncMap{
-	"stageLabel":        stageLabel,
-	"pageTime":          formatPageTime,
+	"stageLabel": stageLabel,
+	"pageTime":   formatPageTime,
+	"cardAt": func(card continueCard, now time.Time) any {
+		return struct {
+			continueCard
+			Now time.Time
+		}{card, now}
+	},
 	"novelsURL":         novelsURL,
 	"actionLinks":       actionLinks,
 	"dialogFormats":     func() formatChoices { return formatChoices{QueueEbook: true, QueueAudio: true, Dialog: true} },
@@ -81,6 +87,14 @@ func (h *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodPost && !publicPath && !h.validPost(w, r, who) {
+		return
+	}
+	if strings.HasPrefix(path, "/matches/") {
+		h.serveMatchAction(w, r, who)
+		return
+	}
+	if strings.HasPrefix(path, "/books/catalog/") {
+		h.serveCatalogBook(w, r, who)
 		return
 	}
 	if strings.HasPrefix(path, "/books/reading/") {
@@ -164,9 +178,21 @@ func (h *Server) render(w http.ResponseWriter, r *http.Request, cfg config, who 
 		title = ""
 	}
 	continueReading := h.continueSections(cfg, who, services)
-	next, links, err := h.homeSeries(r, cfg, who)
-	if err != nil {
-		poll.LogFailure("load followed series", err)
+	var next []nextSeries
+	var links map[string]string
+	var seriesErr error
+	if who.Admin {
+		next, links, seriesErr = h.homeSeries(r, cfg, who)
+		if seriesErr != nil {
+			poll.LogFailure("load followed series", seriesErr)
+		}
+	}
+	cards, arrived, coming, readingErr := h.continueCards(r, cfg, who, services)
+	if readingErr != nil {
+		poll.LogFailure("load Continue", readingErr)
+		if cards == nil {
+			cards = buildContinue(h.personalCopies(cfg, who, services), seriesReader{}, nil, nil, services)
+		}
 	}
 	tiles := h.dashboardTiles(who, services)
 	var journeys []journeyCard
@@ -190,6 +216,10 @@ func (h *Server) render(w http.ResponseWriter, r *http.Request, cfg config, who 
 		Attention        []attentionItem
 		AcquisitionError bool
 		Continue         continueShelf
+		Cards            []continueCard
+		Arrived, Coming  []readingNotice
+		CSRF             string
+		ShowAdmin        bool
 		Services         []dashboardTile
 		Next             []nextSeries
 		SeriesSearch     bool
@@ -198,10 +228,11 @@ func (h *Server) render(w http.ResponseWriter, r *http.Request, cfg config, who 
 	}{
 		pageIdentity: pageIdentity{Title: title, Name: who.Name, CacheSeconds: int(poll.ProbeInterval / time.Second), Version: h.version},
 		Now:          h.pageNow(),
-		Admin:        admin, Continue: homeContinue(continueWithSeriesLinks(continueReading, links)), Services: tiles, Next: next,
+		Admin:        admin, ShowAdmin: who.Admin, Continue: h.homeRecents(continueReading, who, services, links), Services: tiles, Next: next,
+		Cards: cards, Arrived: arrived, Coming: coming, CSRF: h.csrfToken(who),
 		Journeys: journeys, SyncingFolders: syncingFolders, Attention: attention, AcquisitionError: acquisitionErr != nil,
 		SeriesSearch: who.Admin && strings.TrimSpace(who.Username) != "" && h.series != nil && h.series.source != nil,
-		SeriesError:  err != nil, RefreshMillis: poll.ProbeInterval.Milliseconds(),
+		SeriesError:  seriesErr != nil, RefreshMillis: poll.ProbeInterval.Milliseconds(),
 	}
 	renderTemplate(w, http.StatusOK, "hub", pageData)
 }

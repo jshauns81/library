@@ -322,7 +322,7 @@ func TestAdapterDoesNotFollowRedirect(t *testing.T) {
 	}
 }
 
-func TestAudiobookshelfCapsContinueItems(t *testing.T) {
+func TestAudiobookshelfKeepsAllContinueItemsInActivityOrder(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/libraries":
@@ -349,7 +349,7 @@ func TestAudiobookshelfCapsContinueItems(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(data.Readers) != 1 || len(data.Readers[0].Items) != recentLimit || data.Readers[0].Items[0].ID != "book-8" {
-		t.Fatalf("continue items were not capped to the newest %d: %+v", recentLimit, data.Readers)
+	if len(data.Readers) != 1 || len(data.Readers[0].Items) != 9 || data.Readers[0].Items[0].ID != "book-8" {
+		t.Fatalf("continue items were not retained in activity order: %+v", data.Readers)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jshauns81/library/hub/adapters"
+	"github.com/jshauns81/library/hub/match"
 	"github.com/jshauns81/library/hub/poll"
 	"github.com/jshauns81/library/hub/store"
 )
@@ -34,6 +35,7 @@ type seriesDirectory interface {
 
 type seriesCatalog struct {
 	id    string
+	scan  bool
 	fetch func(context.Context, matchIndex, func(adapters.CatalogBook)) error
 }
 
@@ -55,15 +57,20 @@ type seriesHub struct {
 	loadMutex sync.Mutex
 	loading   map[int]seriesLoad
 
-	bridgeMutex sync.RWMutex
-	positions   map[string]map[int]adapters.ReadPosition
+	matchMutex       sync.Mutex
+	readingSnapshots func() map[string]adapters.Data
+	bridgeSource     string
+	readingCopies    map[copyKey]adapters.CatalogBook
+	bridgeMutex      sync.RWMutex
+	bridgeCopies     map[string]map[string]adapters.ReadPosition
+	positions        map[string]map[int]adapters.ReadPosition
 }
 
 func newSeriesHub(ctx context.Context, db *store.Store, clients upstreamClients, clock poll.Clock) (*seriesHub, error) {
 	h := &seriesHub{clock: clock, db: db, wake: make(chan struct{}, 1), lazySlot: make(chan struct{}, 1),
 		lazyWake: make(chan struct{}, 1),
 		loads:    make(chan int, 8), loading: make(map[int]seriesLoad),
-		positions: make(map[string]map[int]adapters.ReadPosition)}
+		positions: make(map[string]map[int]adapters.ReadPosition), bridgeCopies: make(map[string]map[string]adapters.ReadPosition)}
 	u := clients.upstreams
 	if strings.TrimSpace(u.HardcoverToken) != "" {
 		source, err := adapters.NewHardcover(adapters.HardcoverEndpoint, u.HardcoverToken, u.Timeout)
@@ -79,7 +86,7 @@ func newSeriesHub(ctx context.Context, db *store.Store, clients upstreamClients,
 		keys[job.id] = job.sourceKey
 	}
 	register := func(id string, fetch func(context.Context, matchIndex, func(adapters.CatalogBook)) error) {
-		h.catalogs = append(h.catalogs, seriesCatalog{id, fetch})
+		h.catalogs = append(h.catalogs, seriesCatalog{id: id, fetch: fetch})
 	}
 	if a := clients.abs; a != nil {
 		register(absID, func(ctx context.Context, _ matchIndex, emit func(adapters.CatalogBook)) error {
@@ -128,6 +135,7 @@ func newSeriesHub(ctx context.Context, db *store.Store, clients upstreamClients,
 			err = adapters.Failure{Code: "invalid_base_url"}
 		default:
 			h.bridge, err = clients.bridge.Progress(u.BookBridgeProgressReaders, u.BookBridgeRemoteAuthHeader, u.Timeout)
+			h.bridgeSource = hashSource(strings.TrimRight(u.BookBridgeURL, "/"), u.BookBridgeRemoteAuthHeader)
 		}
 		if err != nil {
 			h.observerHealth.Record(poll.BridgeObserver, err)
@@ -257,6 +265,17 @@ func (h *seriesHub) refresh(ctx context.Context, observedAt func() time.Time, at
 	if err != nil {
 		return err
 	}
+	var bridgeErr error
+	if h.bridge != nil {
+		bridgeErr = h.pollBridge(ctx, observedAt)
+	}
+	prepared, discovered, discoveryErr := h.discoverReading(ctx, followed, now)
+	if len(discovered) != 0 {
+		followed, err = h.db.Followed(ctx)
+		if err != nil {
+			return err
+		}
+	}
 	for i := range followed {
 		entry := &followed[i]
 		if h.source == nil || now.Sub(entry.FetchedAt) < seriesRefresh || now.Sub(attempts[entry.ID]) < time.Hour {
@@ -278,6 +297,9 @@ func (h *seriesHub) refresh(ctx context.Context, observedAt func() time.Time, at
 		entry.Series = value
 	}
 	index := indexSeries(followed)
+	for _, book := range discovered {
+		indexReadingBook(index, book)
+	}
 	targets, err := h.journeyTargets(ctx, index)
 	if err != nil {
 		return err
@@ -285,6 +307,9 @@ func (h *seriesHub) refresh(ctx context.Context, observedAt func() time.Time, at
 	var workers sync.WaitGroup
 	var failed atomic.Bool
 	for _, catalog := range h.catalogs {
+		if cached, ok := prepared[catalog.id]; ok {
+			catalog = cached
+		}
 		workers.Go(func() {
 			if err := h.refreshMatches(ctx, catalog, index, targets, observedAt); err != nil && ctx.Err() == nil {
 				poll.LogFailure("match followed series "+catalog.id, err)
@@ -298,13 +323,10 @@ func (h *seriesHub) refresh(ctx context.Context, observedAt func() time.Time, at
 		matchErr = errors.New("could not refresh Matches")
 	}
 	if h.bridge != nil && ctx.Err() == nil {
-		err := h.refreshBridge(ctx, index)
-		if ctx.Err() == nil {
-			h.observerHealth.Record(poll.BridgeObserver, err)
-		}
-		return errors.Join(matchErr, err)
+		bridgeErr = errors.Join(bridgeErr, h.matchBridge(ctx))
+		h.observerHealth.Record(poll.BridgeObserver, bridgeErr)
 	}
-	return errors.Join(matchErr, ctx.Err())
+	return errors.Join(matchErr, bridgeErr, discoveryErr, ctx.Err())
 }
 
 func (h *seriesHub) refreshMatches(ctx context.Context, catalog seriesCatalog, index matchIndex, targets journeyTargets, observedAt func() time.Time) error {
@@ -315,56 +337,82 @@ func (h *seriesHub) refreshMatches(ctx context.Context, catalog seriesCatalog, i
 		}
 		defer h.releaseLazy()
 	}
-	var matches []store.BookMatch
-	seen := make(map[string]bool)
-	issues := make(map[store.MatchIssue]bool)
-	var arrivals map[string][]store.Arrival
-	if index.Len() != 0 || (library && len(targets.byAlias)+len(targets.byBook) != 0) {
-		var arrived map[string][]string
-		if library {
-			var err error
-			arrived, err = h.db.ArrivedCopies(ctx, h.journeySource, catalog.id)
-			if err != nil {
-				return err
-			}
-			arrivals = make(map[string][]store.Arrival)
-		}
-		err := catalog.fetch(ctx, index, func(entry adapters.CatalogBook) {
-			decision := index.Resolve(entry.Identity())
-			if decision.ID != 0 && !seen[entry.ID] {
-				matches = append(matches, store.BookMatch{
-					BookID: decision.ID, Source: catalog.id, ItemID: entry.ID,
-					Ebook: entry.Ebook, Audiobook: entry.Audiobook, Provenance: decision.Provenance,
-				})
-				seen[entry.ID] = true
-			}
-			for candidate := range decision.Candidates {
-				issues[store.MatchIssue{BookID: candidate, Source: catalog.id, Reason: decision.Issue}] = true
-			}
-			for _, id := range arrived[entry.ID] {
-				arrivals[id] = append(arrivals[id], store.Arrival{ItemID: entry.ID, Ebook: entry.Ebook == "owned", Audiobook: entry.Audiobook == "owned"})
-			}
-			if library && decision.Issue != "ambiguous" {
-				targets.match(entry, decision.ID, arrivals)
-			}
-		})
-		if err != nil {
+	var entries []adapters.CatalogBook
+	answers, err := h.db.MatchAnswers(ctx, catalog.id, 0)
+	if err != nil {
+		return err
+	}
+	scanned := catalog.scan || index.Len() != 0 || len(answers) != 0 || (library && len(targets.byAlias)+len(targets.byBook) != 0)
+	if scanned {
+		if err := catalog.fetch(ctx, index, func(book adapters.CatalogBook) { entries = append(entries, book) }); err != nil {
 			return err
 		}
 	}
-	return h.db.ReplaceMatchResults(ctx, catalog.id, matches, issues, arrivals, observedAt())
+
+	// An answer may have been submitted while the Service catalogue was loading.
+	h.matchMutex.Lock()
+	defer h.matchMutex.Unlock()
+	answers, err = h.db.MatchAnswers(ctx, catalog.id, 0)
+	if err != nil {
+		return err
+	}
+	rules := rulesByCopy(answers)
+	var matches []store.BookMatch
+	var proposals []store.MatchProposal
+	seen := make(map[string]bool)
+	issues := make(map[store.MatchIssue]bool)
+	var arrived map[string][]string
+	var arrivals map[string][]store.Arrival
+	if library && scanned {
+		arrived, err = h.db.ArrivedCopies(ctx, h.journeySource, catalog.id)
+		if err != nil {
+			return err
+		}
+		arrivals = make(map[string][]store.Arrival)
+	}
+	for _, entry := range entries {
+		if seen[entry.ID] {
+			continue
+		}
+		seen[entry.ID] = true
+		rule := rules[copyKey{catalog.id, entry.ID}]
+		decision := rule.resolve(index, entry.Identity())
+		copy := store.BookMatch{BookID: decision.ID, Source: catalog.id, ItemID: entry.ID,
+			Ebook: entry.Ebook, Audiobook: entry.Audiobook, Provenance: decision.Provenance}
+		if decision.ID != 0 {
+			matches = append(matches, copy)
+		}
+		for candidate := range decision.Candidates {
+			issues[store.MatchIssue{BookID: candidate, Source: catalog.id, Reason: decision.Issue}] = true
+			if library {
+				proposal := copy
+				proposal.BookID, proposal.Provenance = candidate, decision.Evidence
+				proposals = append(proposals, store.MatchProposal{BookMatch: proposal, Title: entry.Title, Author: strings.Join(entry.Authors, ", ")})
+			}
+		}
+		for _, id := range arrived[entry.ID] {
+			arrivals[id] = append(arrivals[id], store.Arrival{ItemID: entry.ID, Ebook: entry.Ebook == "owned", Audiobook: entry.Audiobook == "owned"})
+		}
+		if library && decision.Issue != match.Ambiguous && (decision.ID != 0 || len(rule.rejected) == 0) {
+			targets.match(entry, decision.ID, arrivals)
+		}
+	}
+	return h.db.SaveMatchResults(ctx, catalog.id, store.MatchResults{
+		Items: matches, Issues: issues, Journeys: arrivals, Proposals: proposals, Evaluated: index.IDs(),
+	}, observedAt())
 }
 
-func (h *seriesHub) refreshBridge(ctx context.Context, index matchIndex) error {
+func (h *seriesHub) refreshBridge(ctx context.Context, _ matchIndex) error {
+	return errors.Join(h.pollBridge(ctx, func() time.Time { return poll.NowUTC(h.clock) }), h.matchBridge(ctx))
+}
+
+func (h *seriesHub) matchBridge(ctx context.Context) error {
 	matches, err := h.db.Matches(ctx)
 	if err != nil {
 		return err
 	}
 	ids := make(map[string]int)
 	for bookID, items := range matches {
-		if !index.Contains(bookID) {
-			continue
-		}
 		for _, item := range items {
 			if key := bridgeItemID(item); key != "" {
 				ids[key] = bookID
@@ -397,15 +445,55 @@ func (h *seriesHub) refreshBridge(ctx context.Context, index matchIndex) error {
 			}
 		}
 	}
+	h.bridgeMutex.Lock()
+	defer h.bridgeMutex.Unlock()
+	if h.positions == nil {
+		h.positions = make(map[string]map[int]adapters.ReadPosition)
+	}
+	for reader, copies := range h.bridgeCopies {
+		positions := make(map[int]adapters.ReadPosition)
+		for copy, position := range copies {
+			id := ids[copy]
+			if id != 0 {
+				positions[id] = combinedPosition(positions[id], position)
+			}
+		}
+		h.positions[reader] = positions
+	}
+	return nil
+}
+
+func combinedPosition(a, b adapters.ReadPosition) adapters.ReadPosition {
+	a.Fraction = max(a.Fraction, b.Fraction)
+	a.Finished = a.Finished || b.Finished
+	if b.At.After(a.At) {
+		a.At = b.At
+	}
+	if !b.Since.IsZero() && (a.Since.IsZero() || b.Since.Before(a.Since)) {
+		a.Since = b.Since
+	}
+	return a
+}
+
+func (h *seriesHub) pollBridge(ctx context.Context, now func() time.Time) error {
 	var failures []error
 	for _, reader := range h.bridge.Readers() {
-		positions, err := h.bridge.Positions(ctx, reader, ids)
+		positions, err := h.bridge.CopyPositions(ctx, reader)
+		if err == nil {
+			err = h.db.SaveBridgePositions(ctx, h.bridgeSource, reader, positions, now())
+		}
+		if err == nil {
+			positions, err = h.db.BridgePositions(ctx, h.bridgeSource, reader)
+		}
 		if err != nil {
 			failures = append(failures, err)
 			continue
 		}
 		h.bridgeMutex.Lock()
-		h.positions[reader] = positions
+		if h.bridgeCopies == nil {
+			h.bridgeCopies = make(map[string]map[string]adapters.ReadPosition)
+		}
+		h.bridgeCopies[reader] = positions
 		h.bridgeMutex.Unlock()
 	}
 	return errors.Join(failures...)

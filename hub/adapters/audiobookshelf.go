@@ -2,6 +2,7 @@ package adapters
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"slices"
 	"strconv"
@@ -28,10 +29,11 @@ type absItem struct {
 		NumTracks   int    `json:"numTracks"`
 		EbookFormat string `json:"ebookFormat"`
 		Metadata    struct {
-			Title      string `json:"title"`
-			AuthorName string `json:"authorName"`
-			ISBN       string `json:"isbn"`
-			ASIN       string `json:"asin"`
+			Title      string          `json:"title"`
+			AuthorName string          `json:"authorName"`
+			ISBN       string          `json:"isbn"`
+			ASIN       string          `json:"asin"`
+			Hardcover  json.RawMessage `json:"hardcoverId"`
 		} `json:"metadata"`
 	} `json:"media"`
 }
@@ -139,6 +141,7 @@ type absProgress struct {
 	EbookProgress float64 `json:"ebookProgress"`
 	Finished      bool    `json:"isFinished"`
 	Hidden        bool    `json:"hideFromContinueListening"`
+	StartedAt     int64   `json:"startedAt"`
 	LastUpdate    int64   `json:"lastUpdate"`
 }
 
@@ -186,10 +189,22 @@ func (a *Audiobookshelf) readers(ctx context.Context) ([]Reader, error) {
 			}
 			fraction := max(progress.Progress, progress.EbookProgress)
 			if progress.Finished || fraction > 0 {
-				previous := reader.SeriesProgress[progress.LibraryItemID]
-				reader.SeriesProgress[progress.LibraryItemID] = ReadPosition{
-					Fraction: max(previous.Fraction, fraction), Finished: previous.Finished || progress.Finished,
+				position := reader.SeriesProgress[progress.LibraryItemID]
+				position.Fraction = max(position.Fraction, fraction)
+				position.Finished = position.Finished || progress.Finished
+				if progress.LastUpdate > 0 {
+					at := time.UnixMilli(progress.LastUpdate).UTC()
+					if at.After(position.At) {
+						position.At = at
+					}
 				}
+				if progress.StartedAt > 0 {
+					since := time.UnixMilli(progress.StartedAt).UTC()
+					if position.Since.IsZero() || since.Before(position.Since) {
+						position.Since = since
+					}
+				}
+				reader.SeriesProgress[progress.LibraryItemID] = position
 			}
 			if progress.Finished || progress.Hidden || progress.DisplayTitle == "" {
 				continue
@@ -198,7 +213,7 @@ func (a *Audiobookshelf) readers(ctx context.Context) ([]Reader, error) {
 				if fraction > 0 && fraction < 1 {
 					reader.Items = append(reader.Items, Item{
 						ID: progress.LibraryItemID, Title: progress.DisplayTitle, Kind: kind,
-						Time: time.UnixMilli(progress.LastUpdate).UTC(), Progress: &fraction,
+						Time: reader.SeriesProgress[progress.LibraryItemID].At, Progress: &fraction,
 					})
 				}
 			}
@@ -206,7 +221,6 @@ func (a *Audiobookshelf) readers(ctx context.Context) ([]Reader, error) {
 			appendProgress("Ebook", progress.EbookProgress)
 		}
 		sortItems(reader.Items)
-		reader.Items = reader.Items[:min(len(reader.Items), recentLimit)]
 		readers = append(readers, reader)
 	}
 	return readers, nil

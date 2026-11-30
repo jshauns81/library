@@ -13,7 +13,9 @@ func indexSeries(series []store.CachedSeries) matchIndex {
 	for _, entry := range series {
 		for _, member := range entry.Books {
 			book := seriesCatalogBook(member, entry.SeriesInfo)
-			index.Add(book.HardcoverID, book.Identity())
+			identity := book.Identity()
+			identity.Series = entry.Name
+			index.Add(book.HardcoverID, identity)
 		}
 	}
 	return index

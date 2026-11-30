@@ -300,6 +300,9 @@ func (h *Server) journeyOverview(ctx context.Context, services []dashboardTile) 
 		return cards, attention, err
 	}
 	for _, issue := range issues {
+		if issue.Reason == "ambiguous" && issue.Source != lazyLibrarianID {
+			continue
+		}
 		book, ok := books[issue.BookID]
 		tile := tiles[issue.Source]
 		if !ok || tile.Name == "" {

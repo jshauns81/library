@@ -35,19 +35,35 @@
 {{template "head" .}}
 <main aria-labelledby="home-title">
 <h1 id="home-title" class="visually-hidden">Home</h1>
-{{if and .Admin .Attention}}{{template "attention" .}}{{end}}
+{{if .Admin}}{{template "attention" .}}{{end}}
 
 <section id="continue" aria-labelledby="continue-title" data-refresh="{{.RefreshMillis}}">
 <h2 id="continue-title" class="section-title">Continue</h2>
-{{range .Continue.Freshness}}<p class="detail stale">{{.Name}} · {{if .UpdatedAt}}Stale since {{template "time" (pageTime .StaleSince $.Now)}}{{else}}Library unavailable{{end}}</p>{{end}}
-{{if .Continue.Personal}}
-<div class="shelf">{{template "continue-books" .Continue.Personal}}</div>
-{{if .Continue.Recent}}<details class="panel supplemental"><summary>Recently added</summary>{{template "continue-books" .Continue.Recent}}</details>{{end}}
-{{else if .Continue.Recent}}
-<div class="shelf"><h3>Recently added</h3>{{template "continue-books" .Continue.Recent}}</div>
+{{if .ShowAdmin}}{{range .Continue.Freshness}}<p class="detail stale">{{.Name}} · {{if .UpdatedAt}}Stale since {{template "time" (pageTime .StaleSince $.Now)}}{{else}}Library unavailable{{end}}</p>{{end}}{{end}}
+{{if .Cards}}
+<ul class="continue-grid reading-cards" role="list">
+{{range .Cards}}{{template "reading-card" (cardAt . $.Now)}}{{end}}
+</ul>
 {{else}}<p class="detail">Your Books will appear here when you start reading or listening.</p>{{end}}
+{{if .Continue.Recent}}<details class="panel supplemental" data-recent><summary>Recently added</summary>{{template "continue-books" .Continue.Recent}}</details>{{end}}
 </section>
 
+{{if .Arrived}}
+<section aria-labelledby="arrived-title">
+<h2 id="arrived-title" class="section-title">Arrived</h2>
+<ul class="reading-notices" role="list">
+{{range .Arrived}}<li><a href="{{.URL}}">{{.Title}}</a><span class="detail">{{.Format}} is now Owned</span></li>{{end}}
+</ul>
+</section>
+{{end}}
+<section id="coming" aria-labelledby="coming-title"{{if not .Coming}} hidden{{end}}>
+<h2 id="coming-title" class="section-title">Coming</h2>
+<ul class="reading-notices" role="list">
+{{range .Coming}}<li><a href="{{.URL}}">{{.Title}}</a><time class="detail" datetime="{{.At.Format "2006-01-02"}}">{{.At.Format "2 January 2006"}}</time></li>{{end}}
+</ul>
+</section>
+
+{{if .ShowAdmin}}
 <section id="next-series" aria-labelledby="next-title">
 <div class="section-bar"><h2 id="next-title" class="section-title">Next in your series</h2>
 {{if and .Next .SeriesSearch}}<a href="/series/search">Find a series</a>{{end}}</div>
@@ -93,7 +109,6 @@
 <p class="detail">{{if .AcquisitionError}}Journeys are unavailable.{{else}}No Books on the way.{{end}}</p>
 {{end}}
 </section>
-{{if not .Attention}}{{template "attention" .}}{{end}}
 {{end}}
 
 <section id="services" aria-labelledby="services-title">
@@ -113,8 +128,57 @@
 {{end}}
 </ul>
 </section>
+{{end}}
+{{template "shared-dialog" .CSRF}}
 </main>
 {{template "foot" .}}
+
+{{define "reading-card"}}
+<li class="book reading-card{{if .Next}} up-next{{end}}">
+<div class="cover" aria-hidden="true"><strong>{{.Title}}</strong>{{if .Author}}<span>{{.Author}}</span>{{end}}</div>
+<div class="book-main">
+{{if .Next}}<p class="detail kind">Up next</p>{{end}}
+<h3>{{if .BookURL}}<a href="{{.BookURL}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</h3>
+{{if .Author}}<p class="detail">{{.Author}}</p>{{end}}
+{{with .Main}}
+<p class="reading-position">{{.Kind}}{{if .Percent}} · {{.Percent}}%{{end}}{{with pageTime .Time $.Now}}{{if .ISO}} · <time datetime="{{.ISO}}" data-time-title="{{.Local}}" title="{{.Local}}">{{.Age}}</time>{{end}}{{end}}</p>
+{{if .Percent}}<progress aria-label="{{$.Title}} {{.Kind}} progress" value="{{.Percent}}" max="100"></progress>{{end}}
+{{end}}
+{{with .Other}}
+<p class="detail">{{.Kind}}{{if .Percent}} · {{.Percent}}%{{else}} · Owned{{end}}{{with pageTime .Time $.Now}}{{if .ISO}} · <time datetime="{{.ISO}}" data-time-title="{{.Local}}" title="{{.Local}}">{{.Age}}</time>{{end}}{{end}}</p>
+{{end}}
+{{with .Next}}{{template "format-badges" .}}{{end}}
+{{if or .URL .TimelineURL .Want.WantURL}}<div class="book-links">
+{{if .URL}}<a class="button primary" href="{{.URL}}">Open in {{.Service}}</a>{{end}}
+{{if .TimelineURL}}<a href="{{.TimelineURL}}">Reading order →</a>{{end}}
+{{with .Want}}{{if .WantURL}}<span class="book-actions" data-book-title="{{.Title}}">
+<a class="button" href="{{.WantURL}}" data-dialog="want"{{if .QueueEbook}} data-ebook{{end}}{{if .QueueAudio}} data-audiobook{{end}}>Want this</a>
+</span>{{end}}{{end}}
+</div>{{end}}
+{{with .Question}}{{template "match-question" .}}{{end}}
+</div>
+</li>
+{{end}}
+
+{{define "match-question"}}
+<div class="match-question">
+{{$copy := .Copy}}
+{{$proposal := index .Candidates 0}}
+<p>Is this {{$copy}} the {{.Format}} of {{$proposal.Title}}?</p>
+<div class="confirm-actions book-actions" data-book-title="{{$proposal.Title}}" data-copy-title="{{$copy}}">
+<a class="button" href="{{$proposal.Yes}}" data-dialog="match-yes" aria-haspopup="dialog">Yes</a>
+<a class="button" href="{{$proposal.No}}" data-dialog="match-no" aria-haspopup="dialog">No</a>
+</div>
+{{if gt (len .Candidates) 1}}<details data-match-picks>
+<summary>Pick another</summary>
+<ul role="list" class="match-candidates">
+{{range slice .Candidates 1}}<li class="book-actions" data-book-title="{{.Title}}" data-copy-title="{{$copy}}">
+<a href="{{.Yes}}" data-dialog="match-yes" aria-haspopup="dialog">{{.Title}}{{if .Author}} · {{.Author}}{{end}}</a>
+</li>{{end}}
+</ul>
+</details>{{end}}
+</div>
+{{end}}
 
 {{define "continue-books"}}
 <ul class="continue-grid" role="list">
@@ -146,8 +210,7 @@
 <div class="cover cover-small" aria-hidden="true"><span>{{.Position}}</span><strong>{{.Title}}</strong></div>
 <div><p class="detail">{{if .Position}}Position {{.Position}} · {{end}}{{.Kind}}</p>
 <h4><a href="{{.URL}}">{{.Title}}</a></h4>
-{{if or .Ebook.Label .Audio.Label}}{{template "format-badges" .}}
-{{else}}<span class="format-badge">Not owned yet</span>{{end}}
+{{template "format-badges" .}}
 </div></div>
 {{else}}<p class="detail">{{if .Total}}Series complete{{else}}No Books are listed yet.{{end}}</p>{{end}}
 <a class="button next-open" href="/series/{{.ID}}">Open {{.Name}} <span aria-hidden="true">→</span></a>
@@ -155,7 +218,7 @@
 {{end}}
 
 {{define "attention"}}
-<section id="needs-attention" aria-labelledby="attention-title"{{if .Attention}} data-has-items{{end}}>
+<section id="needs-attention" aria-labelledby="attention-title"{{if .Attention}} data-has-items{{else}} hidden{{end}}>
 <h2 id="attention-title" class="section-title">Needs attention <span class="tag">Admin</span></h2>
 {{if .Attention}}
 <details class="attention-disclosure"{{if eq (len .Attention) 1}} open{{end}}>

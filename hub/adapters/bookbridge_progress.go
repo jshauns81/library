@@ -57,8 +57,25 @@ func (b *BookBridgeProgress) Readers() []string {
 // without invoking device-sync bookkeeping or hash discovery.
 func (b *BookBridgeProgress) Positions(ctx context.Context, reader string, ids map[string]int) (map[int]ReadPosition, error) {
 	positions := make(map[int]ReadPosition)
+	if len(ids) == 0 {
+		return positions, nil
+	}
+	copies, err := b.CopyPositions(ctx, reader)
+	if err != nil {
+		return nil, err
+	}
+	for copyID, position := range copies {
+		if id, exists := ids[copyID]; exists && position.Fraction > positions[id].Fraction {
+			positions[id] = position
+		}
+	}
+	return positions, nil
+}
+
+func (b *BookBridgeProgress) CopyPositions(ctx context.Context, reader string) (map[string]ReadPosition, error) {
+	positions := make(map[string]ReadPosition)
 	reader = strings.ToLower(strings.TrimSpace(reader))
-	if _, ok := b.readers[reader]; !ok || len(ids) == 0 {
+	if _, ok := b.readers[reader]; !ok {
 		return positions, nil
 	}
 
@@ -99,14 +116,13 @@ func (b *BookBridgeProgress) Positions(ctx context.Context, reader string, ids m
 		return nil, invalidResponse()
 	}
 	for _, book := range status.Mappings {
-		id, wanted := ids[book.ID]
-		if !wanted {
+		if book.ID == "" {
 			continue
 		}
 		for client, state := range book.States {
 			if strings.EqualFold(client, "kosync") && state.Percent > 0 && state.Percent <= 100 {
-				fraction := max(positions[id].Fraction, state.Percent/100)
-				positions[id] = ReadPosition{Fraction: fraction, Finished: fraction == 1}
+				fraction := max(positions[book.ID].Fraction, state.Percent/100)
+				positions[book.ID] = ReadPosition{Fraction: fraction, Finished: fraction == 1}
 			}
 		}
 	}

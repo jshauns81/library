@@ -1,6 +1,6 @@
 # Book Hoard
 
-Book Hoard is a series-first family library hub for a self-hosted book stack. Readers pick up their own books in **Continue**, see the first unread Book in each Followed series under **Next in your series**, and open a Series to browse its **Reading order** and Owned Formats. Admins use **On the way** to see where each active Format is in its Journey and **Needs attention** to find stalled Journeys, Match conflicts, and Services that need a look.
+Book Hoard is a series-first family library hub for a self-hosted book stack. Readers pick up their own Books in **Continue**, see **Up next** after finishing a Book, and open a Series to browse its **Reading order** and Owned Formats. Admins use **Next in your series** to browse Followed series, **On the way** to see where each active Format is in its Journey and **Needs attention** to find stalled Journeys, Match conflicts, and Services that need a look.
 
 | Connection | What it supplies |
 |---|---|
@@ -83,4 +83,4 @@ Defaults below are for the hub process. The supplied Compose stack defaults `HUB
 - [Architecture](docs/architecture.md) and [operations](docs/operations.md)
 - [Hub development, API connections, and smoke test](hub/README.md)
 
-GitHub-hosted CI runs Go formatting, vet, staticcheck, race tests, both Compose config checks, a hub image build, and the leak scan. Annotated `vX.Y.Z` tags publish hub images to GHCR. The supplied Compose stack uses hub `0.11.0`.
+GitHub-hosted CI runs Go formatting, vet, staticcheck, race tests, both Compose config checks, a hub image build, and the leak scan. Annotated `vX.Y.Z` tags publish hub images to GHCR. The supplied Compose stack uses hub `0.12.0`.

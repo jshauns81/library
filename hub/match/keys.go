@@ -1,6 +1,7 @@
 package match
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -143,4 +144,75 @@ func stripSuffix(words []string) []string {
 
 func titleKey(title string) string {
 	return strings.Join(normalizedWords(title), " ")
+}
+
+const sequenceNumber = "(?:[0-9]+(?:\\.[0-9]+)?|one|two|three|four|five|six|seven|eight|nine|ten|[ivxlcdm]{1,6})"
+const sequenceLabel = "(?:book|vol(?:ume)?\\.?|part)[[:space:]]*#?[[:space:]]*"
+
+var (
+	seriesNumber        = regexp.MustCompile(`(?i)[[:space:]]+(?:(?:` + sequenceLabel + `|#[[:space:]]*)` + sequenceNumber + `|[0-9]+(?:\.[0-9]+)?)$`)
+	formatTag           = regexp.MustCompile(`(?i)[(\[][[:space:]]*(?:unabridged|abridged|dramatized|dramatised|full cast|audiobook|audio edition|graphic audio)(?:[[:space:]]+(?:edition|adaptation|audiobook))?[[:space:]]*[)\]]`)
+	narratorCredit      = regexp.MustCompile(`(?i)[[:space:][:punct:]–—]+(?:narrated by|read by|performed by|narrator[[:space:]]*:)[[:space:]]*.*$`)
+	leadingNumber       = regexp.MustCompile(`(?i)^(?:[^:–—]+?[[:space:]]+)?(?:` + sequenceLabel + `|#[[:space:]]*)` + sequenceNumber + `[[:space:]]*[-:–—.][[:space:]]*`)
+	leadingSeriesNumber = regexp.MustCompile(`(?i)^.+?[[:space:]]+[0-9]+(?:\.[0-9]+)?[[:space:]]+[-–—][[:space:]]*`)
+	standaloneNumber    = regexp.MustCompile(`(?i)^(?:` + sequenceLabel + `|#[[:space:]]*)` + sequenceNumber + `[[:space:]]+`)
+	trailingNumber      = regexp.MustCompile(`(?i)[[:space:],;–—-]+(?:[(\[][[:space:]]*)?(?:` + sequenceLabel + `|#[[:space:]]*)` + sequenceNumber + `[[:space:]]*[)\]]?[[:space:]]*$`)
+)
+
+// NormalizedTitle is a secondary key, used only with a full author match.
+func NormalizedTitle(value, series string) string {
+	return titleKey(CleanTitle(value, series))
+}
+
+// TitleSeriesPrefix returns a possible Series name for a decorated title.
+// The Match index verifies it against known Hardcover Series.
+func TitleSeriesPrefix(title string) string {
+	prefix, _ := splitSeriesTitle(title)
+	return prefix
+}
+
+func splitSeriesTitle(title string) (string, string) {
+	prefix, rest := "", title
+	for _, separator := range []string{":", " – ", " — ", " - "} {
+		if first, remaining, found := strings.Cut(title, separator); found && (prefix == "" || len(first) < len(prefix)) {
+			prefix, rest = first, remaining
+		}
+	}
+	return strings.TrimSpace(prefix), strings.TrimSpace(rest)
+}
+
+// CleanTitle removes common catalogue decorations while retaining the title's spelling.
+func CleanTitle(value, series string) string {
+	title := strings.TrimSpace(formatTag.ReplaceAllString(narratorCredit.ReplaceAllString(value, ""), " "))
+	prefix, rest := splitSeriesTitle(title)
+	if series != "" && titleKey(prefix) == titleKey(series) {
+		title = strings.TrimSpace(rest)
+	}
+	title = leadingNumber.ReplaceAllString(title, "")
+	title = leadingSeriesNumber.ReplaceAllString(title, "")
+	title = standaloneNumber.ReplaceAllString(title, "")
+	title, _, _ = strings.Cut(title, ":")
+	title = trailingNumber.ReplaceAllString(strings.TrimSpace(title), "")
+	return strings.TrimSpace(title)
+}
+
+// EditionIdentifiers returns both ISBN spellings where possible for catalogue queries.
+func EditionIdentifiers(book Identity) (isbn10, isbn13, asins []string) {
+	book.editionKeys(func(key string) {
+		kind, value, _ := strings.Cut(key, ":")
+		if kind == "asin" {
+			asins = append(asins, value)
+			return
+		}
+		isbn13 = append(isbn13, value)
+		if strings.HasPrefix(value, "978") {
+			digits := value[3:12]
+			sum := 0
+			for i := range len(digits) {
+				sum += int(digits[i]-'0') * (10 - i)
+			}
+			isbn10 = append(isbn10, digits+string("0123456789X"[(11-sum%11)%11]))
+		}
+	})
+	return
 }

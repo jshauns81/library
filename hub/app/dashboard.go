@@ -161,8 +161,8 @@ func (h *Server) dashboardTiles(who reader, services []service) []dashboardTile 
 }
 
 type continueShelf struct {
-	Personal, Recent []dashboardItem
-	Freshness        []continueSection
+	Recent    []dashboardItem
+	Freshness []continueSection
 }
 
 func homeContinue(sections []continueSection) continueShelf {
@@ -171,11 +171,8 @@ func homeContinue(sections []continueSection) continueShelf {
 		if section.StaleSince != nil {
 			shelf.Freshness = append(shelf.Freshness, section)
 		}
-		if section.Mode == "continue" {
-			shelf.Personal = append(shelf.Personal, section.Items...)
-		} else {
-			shelf.Recent = append(shelf.Recent, section.Items...)
-		}
+		shelf.Recent = append(shelf.Recent, section.Items...)
 	}
+	slices.SortStableFunc(shelf.Recent, func(a, b dashboardItem) int { return b.Time.Compare(a.Time) })
 	return shelf
 }

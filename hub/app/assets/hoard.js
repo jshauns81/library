@@ -37,41 +37,45 @@ function prepareDialog() {
   const radios = [...formats.querySelectorAll('input')];
   const submit = form.querySelector('button[type="submit"]');
   const cancel = form.querySelector('[data-close]');
-  const descriptions = {
-    read: (book) => `Save “${book}” as Read for you in Book Hoard.`,
-    unread: (book) => `Remove your Book Hoard Read record for “${book}”. Progress from your Services still counts.`,
-    want: (book) => `Add “${book}” to LazyLibrarian as Wanted.`
+  const actions = {
+    read: (book) => ['Mark as read?', `Save “${book}” as Read for you in Book Hoard.`],
+    unread: (book) => ['Mark as unread?', `Remove your Book Hoard Read record for “${book}”. Progress from your Services still counts.`],
+    want: (book) => ['Want this Book?', `Add “${book}” to LazyLibrarian as Wanted.`],
+    'match-yes': (book, copy) => ['Confirm this Match?', `Match “${copy}” to “${book}” in Book Hoard.`, 'Yes'],
+    'match-no': (book, copy) => ['Reject this pairing?', `Stop proposing “${copy}” for “${book}”.`],
+    'undo-confirmation': (book) => ['Undo this Confirmed Match?', `Re-evaluate the Match for “${book}”.`],
+    'undo-rejection': (book) => ['Undo this Rejected pairing?', `Re-evaluate the Match for “${book}”.`]
   };
 
   cancel.addEventListener('click', () => dialog.close());
-  for (const link of document.querySelectorAll('[data-dialog]')) {
-    link.setAttribute('aria-haspopup', 'dialog');
-    link.addEventListener('click', (event) => {
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const target = new URL(link.href);
-      const action = link.dataset.dialog;
-      const want = action === 'want';
-      form.elements.namedItem('return').disabled = target.searchParams.get('return') !== 'timeline';
-      target.searchParams.delete('confirm');
-      target.searchParams.delete('return');
-      form.action = target.href;
-      formats.hidden = formats.disabled = !want;
-      const choices = radios.filter((radio) => want && link.hasAttribute("data-" + radio.value));
-      for (const radio of radios) {
-        const available = choices.includes(radio);
-        radio.disabled = radio.closest('label').hidden = !available;
-        radio.checked = available && choices.length === 1;
-      }
-      const label = link.textContent.trim();
-      dialog.querySelector('h2').textContent = want ? 'Want this Book?' : label + '?';
-      dialog.querySelector('p').textContent = descriptions[action](link.closest('.book-actions').dataset.bookTitle);
-      submit.value = action;
-      submit.textContent = label;
-      dialog.showModal();
-      cancel.focus();
-      event.preventDefault();
-    });
-  }
+  for (const link of document.querySelectorAll('[data-dialog]')) link.setAttribute('aria-haspopup', 'dialog');
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest('a[data-dialog]');
+    if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const target = new URL(link.href);
+    const action = link.dataset.dialog;
+    const want = action === 'want';
+    form.elements.namedItem('return').disabled = target.searchParams.get('return') !== 'timeline';
+    target.searchParams.delete('confirm');
+    target.searchParams.delete('return');
+    form.action = target.href;
+    formats.hidden = formats.disabled = !want;
+    const choices = radios.filter((radio) => want && link.hasAttribute("data-" + radio.value));
+    for (const radio of radios) {
+      const available = choices.includes(radio);
+      radio.disabled = radio.closest('label').hidden = !available;
+      radio.checked = available && choices.length === 1;
+    }
+    const {bookTitle, copyTitle} = link.closest('.book-actions').dataset;
+    const [heading, description, label = link.textContent.trim()] = actions[action](bookTitle, copyTitle);
+    dialog.querySelector('h2').textContent = heading;
+    dialog.querySelector('p').textContent = description;
+    submit.value = action;
+    submit.textContent = label;
+    dialog.showModal();
+    cancel.focus();
+    event.preventDefault();
+  });
 }
 
 function rememberNovelsFilter() {
@@ -97,6 +101,10 @@ const localTime = new Intl.DateTimeFormat('en-GB', {
 });
 
 function localizeTimes(scope) {
+  for (const time of scope.querySelectorAll('time[data-time-title]')) {
+    const date = new Date(time.dateTime);
+    if (Number.isFinite(date.getTime())) time.title = localTime.format(date);
+  }
   for (const label of scope.querySelectorAll('time [data-local-time]')) {
     const date = new Date(label.closest('time').dateTime);
     if (Number.isFinite(date.getTime())) label.textContent = localTime.format(date);
@@ -120,21 +128,20 @@ document.addEventListener('DOMContentLoaded', () => {
     if (refreshing || document.hidden) return;
     refreshing = true;
     try {
-      const response = await fetch(location.pathname, {redirect: 'error'});
+      const response = await fetch(location.pathname + '?refresh=1', {redirect: 'error'});
       if (!response.ok) return;
       const updated = new DOMParser().parseFromString(await response.text(), 'text/html');
       localizeTimes(updated);
-      for (const id of ['continue', 'next-series', 'on-the-way', 'needs-attention', 'services']) {
+      for (const id of ['continue', 'coming', 'next-series', 'on-the-way', 'needs-attention', 'services']) {
         const current = document.getElementById(id);
         const next = updated.getElementById(id);
         if (!current || !next || current.contains(document.activeElement)) continue;
-        const details = next.querySelector('details');
-        if (details) details.open = current.querySelector('details')?.open ?? details.open;
+        const disclosure = id === 'continue' ? '[data-recent]' : 'details';
+        const details = next.querySelector(disclosure);
+        if (details) details.open = current.querySelector(disclosure)?.open ?? details.open;
+        if (id === 'continue' && current.querySelector('[data-match-picks][open]')) continue;
         if (!current.isEqualNode(next)) current.replaceWith(next);
-        if (id === 'needs-attention' && current.hasAttribute('data-has-items') !== next.hasAttribute('data-has-items')) {
-          const anchor = document.getElementById(next.hasAttribute('data-has-items') ? 'continue' : 'services');
-          anchor.before(next);
-        }
+
       }
     } catch {
       // Keep the current dashboard until the hub is reachable again.

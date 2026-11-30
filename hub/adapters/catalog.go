@@ -59,7 +59,7 @@ func (a *Audiobookshelf) Catalog(ctx context.Context, emit func(CatalogBook)) er
 				}
 				meta := value.Media.Metadata
 				entry := CatalogBook{ID: value.ID, Title: meta.Title, Authors: match.CatalogueAuthors(meta.AuthorName),
-					ISBNs: []string{meta.ISBN}, ASINs: []string{meta.ASIN}}
+					ISBNs: []string{meta.ISBN}, ASINs: []string{meta.ASIN}, HardcoverID: match.HardcoverID(string(meta.Hardcover))}
 				if value.Media.NumTracks > 0 {
 					entry.Audiobook = "owned"
 				}

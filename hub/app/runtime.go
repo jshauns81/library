@@ -61,6 +61,26 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 		h.intervals[job.id] = job.interval
 	}
 
+	h.series.readingSnapshots = func() map[string]adapters.Data {
+		result := make(map[string]adapters.Data)
+		for _, id := range []string{absID, grimmoryID} {
+			if interval, enabled := h.intervals[id]; enabled {
+				result[id] = h.poller.Get(id, interval).Data
+			}
+		}
+		return result
+	}
+	if h.series.bridge != nil {
+		for _, username := range h.series.bridge.Readers() {
+			positions, err := db.BridgePositions(startup, h.series.bridgeSource, username)
+			if err != nil {
+				poll.LogFailure("load BookBridge positions", err)
+				continue
+			}
+			h.series.bridgeCopies[username] = positions
+		}
+	}
+
 	runCtx, stop := context.WithCancel(ctx)
 	h.stop = stop
 	h.workers.Go(func() { h.series.run(runCtx, clock, opts.Upstreams.LibraryInterval) })

@@ -34,6 +34,7 @@ type seriesPage struct {
 	NextUnread          *seriesBookView
 	Switcher            []adapters.SeriesInfo
 	Confirm             *bookConfirmation
+	Evidence            []matchEvidence
 	Book                *seriesBookView
 }
 
@@ -67,7 +68,7 @@ type nextSeries struct {
 type seriesReader struct {
 	matches  map[int][]store.BookMatch
 	journeys map[int][]store.Journey
-	manual   map[int]bool
+	manual   map[int]time.Time
 	abs      map[string]adapters.ReadPosition
 	bridge   map[int]adapters.ReadPosition
 }
@@ -109,21 +110,25 @@ func (h *Server) newSeriesReader(ctx context.Context, cfg config, who reader) (s
 	return value, nil
 }
 
-func (v seriesReader) reading(bookID int) (string, string, int) {
-	bridge := v.bridge[bookID]
-	if v.manual[bookID] || bridge.Finished {
-		return "Read", "read", 0
-	}
-	fraction := bridge.Fraction
+func (v seriesReader) position(bookID int) adapters.ReadPosition {
+	position := v.bridge[bookID]
 	for _, item := range v.matches[bookID] {
 		if item.Source == absID {
-			position := v.abs[item.ItemID]
-			if position.Finished {
-				return "Read", "read", 0
-			}
-			fraction = max(fraction, position.Fraction)
+			position = combinedPosition(position, v.abs[item.ItemID])
 		}
 	}
+	if at, manual := v.manual[bookID]; manual {
+		position = combinedPosition(position, adapters.ReadPosition{Finished: true, At: at})
+	}
+	return position
+}
+
+func (v seriesReader) reading(bookID int) (string, string, int) {
+	position := v.position(bookID)
+	if position.Finished {
+		return "Read", "read", 0
+	}
+	fraction := position.Fraction
 	if fraction > 0 {
 		return "In progress", "progress", min(99, max(1, int(fraction*100+0.5)))
 	}
@@ -155,7 +160,7 @@ func (v seriesReader) book(series adapters.SeriesInfo, member adapters.SeriesBoo
 		return result
 	}
 	result.State, result.StateClass, result.Percent = v.reading(id)
-	result.ManualRead = v.manual[id]
+	_, result.ManualRead = v.manual[id]
 	ebook := journeyAvailability(v.matches[id], v.journeys[id], "ebook")
 	audio := journeyAvailability(v.matches[id], v.journeys[id], "audiobook")
 	result.Ebook = visibleFormatBadge("Ebook", ebook, admin)
@@ -210,11 +215,6 @@ func (h *Server) homeSeries(r *http.Request, cfg config, who reader) ([]nextSeri
 	if err != nil {
 		return nil, nil, err
 	}
-	if who.Admin {
-		if err := reader.loadJourneys(ctx, h.series, followed); err != nil {
-			return nil, nil, err
-		}
-	}
 	result := make([]nextSeries, 0, len(followed))
 	links := make(map[string]string)
 	for _, entry := range followed {
@@ -236,7 +236,7 @@ func (h *Server) homeSeries(r *http.Request, cfg config, who reader) ([]nextSeri
 			if state == "Read" {
 				card.Read++
 			} else if card.Book == nil {
-				book := reader.book(entry.SeriesInfo, member, true, who.Admin, false, nil)
+				book := reader.book(entry.SeriesInfo, member, true, false, false, nil)
 				card.Book = &book
 			}
 		}

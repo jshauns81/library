@@ -64,8 +64,13 @@ func (h *Server) serveAcquisitionBook(w http.ResponseWriter, r *http.Request, wh
 	book.State, book.StateClass, book.Percent = reader.reading(id)
 	book.Ebook = badge("Ebook", journeyAvailability(links, journeys, "ebook"))
 	book.Audio = badge("Audiobook", journeyAvailability(links, journeys, "audiobook"))
+	evidence, err := h.bookEvidence(ctx, id, reader.matches[id])
+	if err != nil {
+		h.renderPageError(w, who, http.StatusServiceUnavailable)
+		return
+	}
 	renderTemplate(w, http.StatusOK, "book", seriesPage{Now: h.pageNow(), pageIdentity: pageIdentity{Title: book.Title, Name: who.Name, Version: h.version},
-		Book: &book, Admin: true, Journeys: timelines})
+		Book: &book, Admin: true, Journeys: timelines, Evidence: evidence, CSRF: h.csrfToken(who)})
 }
 
 func journeyAvailability(matches []store.BookMatch, journeys []store.Journey, format string) string {
@@ -112,20 +117,28 @@ func (h *Server) serveReadingBook(w http.ResponseWriter, r *http.Request, who re
 		http.Error(w, "could not load Services", http.StatusInternalServerError)
 		return
 	}
-	for _, section := range h.continueSections(cfg, who, visibleServices(cfg.Services, who)) {
-		if section.ID != source {
+	for _, item := range h.personalCopies(cfg, who, visibleServices(cfg.Services, who)) {
+		if item.Key != (copyKey{source, id}) || item.Title == "" {
 			continue
 		}
-		for _, item := range section.Items {
-			if item.ID != id {
-				continue
-			}
-			book := seriesBookView{Title: item.Title, Author: item.Author, Kind: "Book"}
-			if item.URL != "" {
-				book.Links = []bookLink{{Name: section.Name, URL: item.URL}}
-			}
-			if item.Percent > 0 {
-				book.State, book.StateClass, book.Percent = "In progress", "progress", item.Percent
+		book := seriesBookView{Title: item.Title, Author: item.Author, Kind: "Book"}
+		if item.URL != "" {
+			book.Links = []bookLink{{Name: item.Service, URL: item.URL}}
+		}
+		if item.Percent > 0 {
+			book.State, book.StateClass, book.Percent = "In progress", "progress", item.Percent
+		}
+		renderTemplate(w, http.StatusOK, "book", seriesPage{
+			Now: h.pageNow(), pageIdentity: pageIdentity{Title: book.Title, Name: who.Name, Version: h.version}, Book: &book,
+		})
+		return
+	}
+	services := visibleServices(cfg.Services, who)
+	for _, section := range h.homeRecents(h.continueSections(cfg, who, services), who, services, nil).Recent {
+		if section.BookURL == readingBookPath(source, id) {
+			book := seriesBookView{Title: section.Title, Author: section.Author, Kind: "Book"}
+			if section.URL != "" {
+				book.Links = []bookLink{{Name: section.Service, URL: section.URL}}
 			}
 			renderTemplate(w, http.StatusOK, "book", seriesPage{
 				Now: h.pageNow(), pageIdentity: pageIdentity{Title: book.Title, Name: who.Name, Version: h.version}, Book: &book,

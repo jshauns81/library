@@ -53,7 +53,7 @@ silently wrong: it knows the answer, or it asks once and remembers the reply.
   The page refreshes from that cache. API keys stay in the stack env and never reach the browser. Responses are
   filtered by the viewer's groups.
 - Matching the same Book across Services uses Hardcover ID first, then ISBN or ASIN, then normalized title and full
-  author name. A surname can be used when one name is incomplete.
+  author name. A surname can be used when one name is incomplete. Normalised titles require full author agreement and rank below exact titles. Confirmed Matches outrank metadata evidence.
 - The SQLite database on the hub's `/data` volume holds Journey history for 90 days after arrival or after
   the Format leaves the observed acquisition stages. Manual Read records have no expiry.
 - When a service is down, the hub shows its last known data with a "Stale since" marker and a red badge.
@@ -67,11 +67,11 @@ indicator.
 Series first (decided 2026-11-28): the hub is built around the series the household follows. It never lists or
 reconciles the whole library; Grimmory and Audiobookshelf stay the places to browse thousands of books.
 
-1. **Continue** (everyone): the viewer's own reading and listening progress, matched from their Authentik
-   identity, where each API allows it. Personal progress shares one shelf. Household-wide recents move into a
-   disclosure when personal progress is available.
-2. **Next in your series** (everyone): the next unread Book and Owned Formats for each Followed series, with first-run
-   guidance for Readers and Admins. Series search lists Followed series when the query is empty.
+1. **Continue** shows the Reader's own progress, Up next, Arrived and Coming. Household-wide recents are in the
+   Recently added disclosure. Arrived is shown once per Reader on a Home visit. Coming uses Hardcover release dates
+   from 14 days before today through 60 days after today.
+2. **Next in your series** (Admins) links to each Followed series and its first unread Book. Series search lists
+   Followed series when the query is empty.
 3. **On the way** (Admins) shows the latest observed stage for each active Format. LazyLibrarian supplies Wanted
    and Downloading. A fresh Match in Grimmory or Audiobookshelf records In the library. In 0.8.0, a receiving
    Syncthing folder can show Syncing for a Book whose active transfer uses a recognizable `Author/Title/` path
@@ -80,12 +80,12 @@ reconciles the whole library; Grimmory and Audiobookshelf stay the places to bro
 4. **Needs attention** (Admins) moves above Continue when it has items. A compact disclosure groups multiple items.
    Category badges distinguish Journeys past the wait limit (72 hours Wanted, 24 hours Downloading or 1 hour in
    Bookdrop by default),
-   failed or rejected LazyLibrarian attempts for Wanted Formats, possible copies with conflicting or ambiguous
-   identity evidence for Books in Followed series, and Stale or Unavailable Services.
+   failed or rejected LazyLibrarian attempts for Wanted Formats, conflicting identity evidence, ambiguous acquisition
+   Matches, and Stale or Unavailable Services.
    One Bookdrop queue item links to Grimmory when the oldest pending file exceeds the Bookdrop wait limit.
    The count covers the entire queue, including files without a Journey.
    Service and observer refresh failures include recovery hints. Existing notifications continue through ntfy.
-5. **Services**: tiles with health and count badges. The Grimmory tile shows the Bookdrop queue count to Admins.
+5. **Services** (Admins) shows health and counts, including Grimmory’s Bookdrop queue.
 
 **Series and Book pages.** Readers see Reading order, Owned Formats, links to Services that hold the Book and their
 own read state. Admins also see acquisition states and Journey history. The same Hardcover Book ID is used from
@@ -99,7 +99,7 @@ their visible Home card. Book pages are reached through those cards or a Series.
   own Active setting for downloading.
 - Only books in followed series (plus anything in progress or on the way) are matched across services: Hardcover
   ID first (LazyLibrarian `hc_id`, Grimmory `hardcover_book_id`), then ISBN/ASIN, then title and full author name.
-  A surname can be used when one name is incomplete.
+  A surname can be used when one name is incomplete. Normalised titles require full author agreement and rank below exact titles. Confirmed Matches outrank metadata evidence.
 - Novellas and short stories sit in order as smaller cards, with a "novels only" toggle. A book in several series
   appears in each and shares its state. Omnibuses are their own card at their position, labelled with their range,
   and ownership is tracked independently for the Books inside. An Omnibus without an explicit Position sorts after
@@ -109,9 +109,9 @@ their visible Home card. Book pages are reached through those cards or a Series.
   and a per-user **mark as read** stored only in the hub's database. Grimmory exposes read status only to the
   signed-in reader.
 
-**Actions.** Two confirmed actions share one dialog per page with a server-rendered confirmation as the fallback: **mark as read** (any viewer, own records, hub database only) and **want
-this** (Admins: one Missing Format sent to LazyLibrarian as Wanted via `queueBook`). A Reader can undo their
-own Mark as read without changing Service records.
+**Actions.** Read and unread, Match answers, Undo and Want this share a confirmation dialog with a server-rendered
+fallback. Match answers and Undo change the hub's own records. Only Want this sends a write to a Service.
+See [ADR 0015](adr/0015-match-answers-write-to-the-hub.md).
 
 **Look.** The design pass shipped with generated typographic covers, a shelf-like Reading order, and light
 and dark palettes. The public [screenshots](../README.md#screenshots) show the phone Home, Series and Book pages.
@@ -144,14 +144,15 @@ before they reach Audiobookshelf.
   UTC storage and polling clocks.
 - **0.10.0** consolidated Match rules and separated polling and SQLite storage into their own packages.
 - **0.11.0** added the Bookdrop queue count and review link for Admins and improved contrast on generated covers.
+- **0.12.0** adds title normalisation, on-card Match questions with durable answers and Admin Undo, and automatic
+  following of the most specific Series. Continue merges Formats and adds Up next, Arrived and Coming. Admins can
+  use Want this on Up next. Series and Book pages retain their acquisition details.
 
 ## What's next
 
-1. **0.12.0**: title normalisation, Confirmed Matches and Rejected pairings, auto-follow, merged Continue cards with
-   Up next, Arrived and Coming, on-card questions, and Admin-only Missing prompts.
-2. **0.13.0**: local-model Proposals with embedding shortlists, automatic acceptance when hard evidence agrees, the
+1. **0.13.0**: local-model Proposals with embedding shortlists, automatic acceptance when hard evidence agrees, the
    Proposal log and its Admin export.
-3. **0.14.0**: the Weave on Book and Series pages.
-4. Later: observe Audiobook inbox through a status file, verify Syncing observations with the
+2. **0.14.0**: the Weave on Book and Series pages.
+3. Later: observe Audiobook inbox through a status file, verify Syncing observations with the
    [operations recipe](operations.md#syncthing), show e-reader Books BookBridge has not paired once it exposes them,
    and alternate Reading orders.

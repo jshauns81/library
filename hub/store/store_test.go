@@ -207,3 +207,69 @@ func TestLegacyBookdropStageAndJourneyLinkRetention(t *testing.T) {
 		t.Fatalf("expired Journey kept %d Service links: %v", orphanLinks, err)
 	}
 }
+
+func TestSnapshotDatabaseUpgradesFromHub0111(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub-v3.db")
+	old, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = old.Close() })
+	if _, err := old.Exec(migrations[0] + migrations[1] + migrations[2] + `
+		PRAGMA user_version = 3;
+		INSERT INTO adapter_snapshots VALUES ('abs', 'fixture', '2026-01-04T12:00:00Z',
+			'{"readers":[{"username":"reader-one","series_progress":{"copy-one":{"Fraction":1,"Finished":true}}}]}');
+		INSERT INTO series_cache VALUES (7, 1767528000, '{"id":7,"name":"Harbor Cycle"}');
+		INSERT INTO followed_series VALUES (7);
+		INSERT INTO series_matches VALUES (31, 'abs', 'copy-one', '', 'owned', 'isbn_asin');
+		INSERT INTO series_match_issues VALUES (31, 'abs', 'ambiguous');
+		INSERT INTO series_read VALUES ('reader-one', 31);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db := testDB(t, path)
+	ctx := t.Context()
+	var version int
+	if err := db.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 4 {
+		t.Fatalf("schema version = %d, error = %v", version, err)
+	}
+	saved, _, err := db.LoadSnapshot(ctx, "abs", "fixture")
+	if err != nil || len(saved.Readers) != 1 || !saved.Readers[0].SeriesProgress["copy-one"].Finished {
+		t.Fatalf("snapshot not preserved: %+v, %v", saved, err)
+	}
+	followed, err := db.Followed(ctx)
+	if err != nil || len(followed) != 1 || followed[0].ID != 7 {
+		t.Fatalf("Followed series not preserved: %+v, %v", followed, err)
+	}
+	matched, err := db.Matches(ctx)
+	if err != nil || len(matched[31]) != 1 || matched[31][0].Provenance != "isbn_asin" {
+		t.Fatalf("Match not preserved: %+v, %v", matched, err)
+	}
+	issues, err := db.MatchIssues(ctx)
+	if err != nil || len(issues) != 1 || issues[0].Reason != "ambiguous" {
+		t.Fatalf("Match issue not preserved: %+v, %v", issues, err)
+	}
+	reads, err := db.ManualReads(ctx, "reader-one")
+	if at, found := reads[31]; err != nil || !found || !at.IsZero() {
+		t.Fatalf("manual Read with no historical timestamp not preserved: %+v, %v", reads, err)
+	}
+
+	now := time.Date(2026, 1, 4, 12, 30, 0, 0, time.UTC)
+	result := MatchResults{Proposals: []MatchProposal{
+		{BookMatch: BookMatch{BookID: 31, Source: "abs", ItemID: "new-copy", Ebook: "owned", Provenance: "title_author"}, Title: "The Moth Gate"},
+	}}
+	if err := db.SaveMatchResults(ctx, "abs", result, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AnswerMatch(ctx, "abs", "new-copy", 31, "reader-one", true, now); err != nil {
+		t.Fatal(err)
+	}
+	answers, err := db.MatchAnswers(ctx, "abs", 31)
+	if err != nil || len(answers) != 1 || !answers[0].Confirmed || !answers[0].At.Equal(now) {
+		t.Fatalf("could not use new Match records: %+v, %v", answers, err)
+	}
+}

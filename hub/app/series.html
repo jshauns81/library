@@ -121,7 +121,22 @@
 </div></article>
 {{end}}
 {{if and .Admin (or .Followed .Journeys)}}{{template "journey-timeline" .}}{{end}}
-{{if .Followed}}{{template "shared-dialog" .CSRF}}{{end}}
+{{if .Evidence}}
+<section aria-labelledby="match-evidence-title">
+<h2 id="match-evidence-title" class="section-title">Match evidence</h2>
+<ul class="reading-notices" role="list">
+{{range .Evidence}}<li><strong>{{.Service}} · {{.Label}}</strong>
+{{if .Answer}}
+<p class="detail">{{.Answer.CopyTitle}} · {{.Provenance}} · {{.Reader}} · {{template "time" (pageTime .Answer.At $.Now)}}</p>
+<div class="book-actions" data-book-title="{{$.Book.Title}}">
+<a class="button" href="{{.UndoURL}}" data-dialog="{{if .Answer.Confirmed}}undo-confirmation{{else}}undo-rejection{{end}}" aria-haspopup="dialog">Undo</a>
+</div>
+{{end}}
+</li>{{end}}
+</ul>
+</section>
+{{end}}
+{{if or .Followed .Evidence}}{{template "shared-dialog" .CSRF}}{{end}}
 </main>
 {{template "foot" .}}
 {{end}}

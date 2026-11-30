@@ -93,6 +93,79 @@ var migrations = []string{`
 		reason TEXT NOT NULL,
 		PRIMARY KEY (book_id, source, reason)
 	);
+`, `
+	ALTER TABLE series_read ADD COLUMN read_at INTEGER;
+	CREATE TABLE confirmed_matches (
+		source TEXT NOT NULL,
+		item_id TEXT NOT NULL,
+		book_id INTEGER NOT NULL,
+		reader TEXT NOT NULL,
+		answered_at INTEGER NOT NULL,
+		copy_title TEXT NOT NULL,
+		provenance TEXT NOT NULL,
+		PRIMARY KEY (source, item_id)
+	);
+	CREATE TABLE rejected_pairings (
+		source TEXT NOT NULL,
+		item_id TEXT NOT NULL,
+		book_id INTEGER NOT NULL,
+		reader TEXT NOT NULL,
+		answered_at INTEGER NOT NULL,
+		copy_title TEXT NOT NULL,
+		provenance TEXT NOT NULL,
+		PRIMARY KEY (source, item_id, book_id)
+	);
+	CREATE TABLE match_proposals (
+		source TEXT NOT NULL,
+		item_id TEXT NOT NULL,
+		book_id INTEGER NOT NULL,
+		title TEXT NOT NULL,
+		author TEXT NOT NULL,
+		ebook TEXT NOT NULL,
+		audiobook TEXT NOT NULL,
+		provenance TEXT NOT NULL,
+		PRIMARY KEY (source, item_id, book_id)
+	);
+	CREATE TABLE reading_lookups (
+		identity TEXT PRIMARY KEY,
+		fetched_at INTEGER NOT NULL,
+		payload TEXT NOT NULL
+	);
+	CREATE TABLE reading_books (
+		id INTEGER PRIMARY KEY,
+		payload TEXT NOT NULL
+	);
+	CREATE TABLE bridge_positions (
+		source TEXT NOT NULL,
+		reader TEXT NOT NULL,
+		item_id TEXT NOT NULL,
+		fraction REAL NOT NULL,
+		changed_at INTEGER NOT NULL,
+		started_at INTEGER NOT NULL,
+		PRIMARY KEY (source, reader, item_id)
+	);
+	CREATE TABLE owned_format_changes (
+		book_id INTEGER NOT NULL,
+		format TEXT NOT NULL,
+		owned_at INTEGER NOT NULL,
+		PRIMARY KEY (book_id, format)
+	);
+	INSERT INTO owned_format_changes
+		SELECT book_id, 'ebook', 0 FROM series_matches WHERE ebook = 'owned'
+		UNION SELECT book_id, 'audiobook', 0 FROM series_matches WHERE audiobook = 'owned';
+	CREATE TABLE ownership_baseline (
+		source TEXT NOT NULL,
+		book_id INTEGER NOT NULL,
+		PRIMARY KEY (source, book_id)
+	);
+	CREATE TABLE auto_followed_books (book_id INTEGER PRIMARY KEY);
+	CREATE TABLE reader_arrivals (
+		reader TEXT NOT NULL,
+		book_id INTEGER NOT NULL,
+		format TEXT NOT NULL,
+		owned_at INTEGER NOT NULL,
+		PRIMARY KEY (reader, book_id, format)
+	);
 `}
 
 const LazyLibrarianID = "lazylibrarian"

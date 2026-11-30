@@ -120,6 +120,11 @@ func (s *Store) CheckMatchSource(ctx context.Context, source, fingerprint string
 		return nil
 	}
 	if !slices.Contains(legacy, previous) {
+		for _, table := range []string{"match_proposals", "confirmed_matches", "rejected_pairings", "ownership_baseline"} {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE source = ?", source); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM series_match_issues WHERE source = ?", source); err != nil {
 			return err
 		}
@@ -146,6 +151,18 @@ type MatchIssue struct {
 
 func (s *Store) ReplaceMatchResults(ctx context.Context, source string, items []BookMatch,
 	issues map[MatchIssue]bool, arrivals map[string][]Arrival, now time.Time) error {
+	return s.SaveMatchResults(ctx, source, MatchResults{Items: items, Issues: issues, Journeys: arrivals}, now)
+}
+
+type MatchResults struct {
+	Items     []BookMatch
+	Issues    map[MatchIssue]bool
+	Journeys  map[string][]Arrival
+	Proposals []MatchProposal
+	Evaluated []int
+}
+
+func (s *Store) SaveMatchResults(ctx context.Context, source string, result MatchResults, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -160,7 +177,7 @@ func (s *Store) ReplaceMatchResults(ctx context.Context, source string, items []
 	}
 	defer stmt.Close()
 	matched := make(map[int][]BookMatch)
-	for _, item := range items {
+	for _, item := range result.Items {
 		matched[item.BookID] = append(matched[item.BookID], item)
 		if _, err := stmt.ExecContext(ctx, item.BookID, source, item.ItemID, item.Ebook, item.Audiobook, item.Provenance); err != nil {
 			return err
@@ -169,7 +186,7 @@ func (s *Store) ReplaceMatchResults(ctx context.Context, source string, items []
 	if _, err := tx.ExecContext(ctx, "DELETE FROM series_match_issues WHERE source = ?", source); err != nil {
 		return err
 	}
-	for issue := range issues {
+	for issue := range result.Issues {
 		if issue.Reason == "failed" && len(matched[issue.BookID]) != 0 {
 			continue
 		}
@@ -180,15 +197,32 @@ func (s *Store) ReplaceMatchResults(ctx context.Context, source string, items []
 	}
 	if source == LazyLibrarianID {
 		for id, books := range matched {
-			if len(books) > 1 && WantedItem(books) == "" && !issues[MatchIssue{id, source, "ambiguous"}] {
+			if len(books) > 1 && WantedItem(books) == "" && !result.Issues[MatchIssue{id, source, "ambiguous"}] {
 				if _, err := tx.ExecContext(ctx, "INSERT INTO series_match_issues VALUES (?, ?, 'ambiguous')", id, source); err != nil {
 					return err
 				}
 			}
 		}
 	}
-	if arrivals != nil {
-		if err := recordArrivals(ctx, tx, source, arrivals, now); err != nil {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM match_proposals WHERE source = ?", source); err != nil {
+		return err
+	}
+	for _, proposal := range result.Proposals {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO match_proposals VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+			source, proposal.ItemID, proposal.BookID, proposal.Title, proposal.Author, proposal.Ebook, proposal.Audiobook, proposal.Provenance); err != nil {
+			return err
+		}
+	}
+	if source != LazyLibrarianID {
+		if err := recordFormatChanges(ctx, tx, source, now); err != nil {
+			return err
+		}
+		if err := saveOwnershipBaseline(ctx, tx, source, result.Evaluated); err != nil {
+			return err
+		}
+	}
+	if result.Journeys != nil {
+		if err := recordArrivals(ctx, tx, source, result.Journeys, now); err != nil {
 			return err
 		}
 	}
@@ -278,32 +312,37 @@ func (s *Store) RecordWanted(ctx context.Context, source string, want adapters.W
 	return tx.Commit()
 }
 
-func (s *Store) ManualReads(ctx context.Context, reader string) (map[int]bool, error) {
+func (s *Store) ManualReads(ctx context.Context, reader string) (map[int]time.Time, error) {
 	if reader == "" {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT book_id FROM series_read WHERE reader = ?", reader)
+	rows, err := s.db.QueryContext(ctx, "SELECT book_id, read_at FROM series_read WHERE reader = ?", reader)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	result := make(map[int]bool)
+	result := make(map[int]time.Time)
 	for rows.Next() {
 		var id int
-		if err := rows.Scan(&id); err != nil {
+		var at sql.NullInt64
+		if err := rows.Scan(&id, &at); err != nil {
 			return nil, err
 		}
-		result[id] = true
+		var readAt time.Time
+		if at.Valid {
+			readAt = time.Unix(0, at.Int64).UTC()
+		}
+		result[id] = readAt
 	}
 	return result, rows.Err()
 }
 
-func (s *Store) MarkRead(ctx context.Context, reader string, seriesID, bookID int) error {
+func (s *Store) MarkRead(ctx context.Context, reader string, seriesID, bookID int, now time.Time) error {
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO series_read
-		SELECT ?, ? FROM followed_series WHERE id = ?
+		INSERT INTO series_read (reader, book_id, read_at)
+		SELECT ?, ?, ? FROM followed_series WHERE id = ?
 		ON CONFLICT DO NOTHING
-	`, reader, bookID, seriesID)
+	`, reader, bookID, now.UnixNano(), seriesID)
 	return err
 }
 

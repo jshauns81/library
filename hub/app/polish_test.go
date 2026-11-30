@@ -19,7 +19,7 @@ func TestOnboarding(t *testing.T) {
 		want, omit string
 	}{
 		{"Admin", true, true, "Find a series</a>", "Configure a Hardcover token"},
-		{"Reader", false, true, "Ask an Admin to follow one.", "Find a series</a>"},
+		{"Reader", false, true, "Your Books will appear here", "Find a series</a>"},
 		{"Admin without Hardcover", true, false, "Configure a Hardcover token", "Find a series</a>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -35,13 +35,13 @@ func TestOnboarding(t *testing.T) {
 			res := httptest.NewRecorder()
 			h.ServeHTTP(res, req)
 			body := res.Body.String()
-			if res.Code != http.StatusOK || !strings.Contains(body, "No series followed yet") ||
+			if res.Code != http.StatusOK || strings.Contains(body, "No series followed yet") != tc.admin ||
 				!strings.Contains(body, tc.want) || strings.Contains(body, tc.omit) {
 				t.Fatalf("unexpected onboarding (%d): %s", res.Code, body)
 			}
 			attention := strings.Index(body, `id="needs-attention"`)
-			if tc.admin && (attention < strings.Index(body, `id="continue"`) || attention < 0) {
-				t.Fatal("empty Needs attention should follow Continue")
+			if tc.admin && !strings.Contains(body, `id="needs-attention" aria-labelledby="attention-title" hidden`) {
+				t.Fatal("empty Needs attention should be hidden")
 			}
 			if !tc.admin && attention >= 0 {
 				t.Fatal("Needs attention was visible to a Reader")
@@ -82,6 +82,7 @@ func TestHomeRendersRelativeTimeFromClock(t *testing.T) {
 	w := httptest.NewRecorder()
 	req := testRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	req.Header.Set("X-authentik-username", "test-reader")
+	req.Header.Set("X-authentik-groups", "test-admins")
 	h.ServeHTTP(w, req)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `datetime="2026-01-02T00:04:05Z" title="2026-01-02T00:04:05Z"><span>2m ago</span>`) {
 		t.Errorf("home page did not use the injected time: %d %s", w.Code, w.Body)

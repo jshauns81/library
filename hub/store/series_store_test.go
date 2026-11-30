@@ -54,11 +54,11 @@ func TestMarkReadAndUnreadAreReaderScopedAndRequireFollowedSeries(t *testing.T) 
 	check := func(reader string, want bool) {
 		t.Helper()
 		got, err := db.ManualReads(ctx, reader)
-		if err != nil || got[bookID] != want {
+		if _, gotRead := got[bookID]; err != nil || gotRead != want {
 			t.Fatalf("ManualReads(%q) = %v, error = %v, want read = %t", reader, got, err, want)
 		}
 	}
-	if err := db.MarkRead(ctx, first, seriesID, bookID); err != nil {
+	if err := db.MarkRead(ctx, first, seriesID, bookID, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	check(first, false)
@@ -70,7 +70,7 @@ func TestMarkReadAndUnreadAreReaderScopedAndRequireFollowedSeries(t *testing.T) 
 		t.Fatal(err)
 	}
 	for _, reader := range []string{first, first, second} {
-		if err := db.MarkRead(ctx, reader, seriesID, bookID); err != nil {
+		if err := db.MarkRead(ctx, reader, seriesID, bookID, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		check(reader, true)

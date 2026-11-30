@@ -125,7 +125,7 @@ func TestDashboardFiltersSectionsAndEscapesProgress(t *testing.T) {
 			t.Errorf("stale service did not retain its count and red badge: %s", services)
 		}
 		html := call("/", "alpha@example.org", group)
-		if !strings.Contains(html, "&lt;img src=x") || !strings.Contains(html, "Stale since") ||
+		if !strings.Contains(html, "&lt;img src=x") || strings.Contains(html, "Stale since") != admin ||
 			!strings.Contains(html, "42%") || strings.Contains(html, "<img src=x") ||
 			strings.Contains(html, "The Time Machine") {
 			t.Errorf("unexpected continue rendering for admin=%t: %s", admin, html)
@@ -201,6 +201,7 @@ func TestNeverFetchedServiceIsUnavailableNotStale(t *testing.T) {
 		r := testRequest(http.MethodGet, path, nil)
 		r.Header.Set("X-authentik-username", "test-alpha")
 		r.Header.Set("X-authentik-email", "alpha@example.org")
+		r.Header.Set("X-authentik-groups", "hub-admins")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		if w.Code != http.StatusOK {

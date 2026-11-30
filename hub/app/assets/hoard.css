@@ -395,3 +395,28 @@ summary { min-width: 44px; min-height: 44px; cursor: pointer; padding-block: 10p
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+
+.reading-card { align-items: start; }
+.reading-card:not(:first-child) { grid-template-columns: minmax(0, 1fr); }
+.reading-card:not(:first-child) .cover { display: none; }
+.reading-card .reading-position { margin: 8px 0 4px; font-weight: 600; }
+.reading-card .book-links { flex-wrap: wrap; }
+.reading-card h3 a, .reading-notices a, .match-candidates a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.match-question { margin-top: 12px; border-top: 1px solid var(--rule); padding-top: 8px; }
+.match-question p { margin: 2px 0 8px; }
+.match-question .confirm-actions { justify-content: start; }
+.match-question .button { min-width: 44px; }
+.match-candidates, .reading-notices { list-style: none; padding: 0; margin: 0; }
+.reading-notices li { padding: 8px 12px; border-bottom: 1px solid var(--rule); }
+.reading-notices .detail { display: block; }
+@media (min-width: 680px) {
+  .reading-card:first-child { grid-column: 1 / -1; }
+}
+
+.reading-card:first-child { grid-template-columns: 78px minmax(0, 1fr); padding: 14px; }

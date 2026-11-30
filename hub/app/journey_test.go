@@ -404,7 +404,13 @@ func TestActiveJourneysOnSeriesAndNextCards(t *testing.T) {
 		}
 		return out.Body.String()
 	}
-	for _, path := range []string{"/", "/series/17", "/series/17/books/101"} {
+	home := get("/")
+	for _, label := range []string{"Ebook: Wanted", "Audiobook: On the way", "Missing"} {
+		if strings.Contains(home, label) {
+			t.Errorf("Home shows acquisition badge %q", label)
+		}
+	}
+	for _, path := range []string{"/series/17", "/series/17/books/101"} {
 		body := get(path)
 		for _, want := range []string{"Ebook: Wanted", "Audiobook: On the way"} {
 			if !strings.Contains(body, want) {

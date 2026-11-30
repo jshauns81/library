@@ -1,7 +1,7 @@
 # Book Hoard hub
 
 The hub serves Book Hoard as a single Go binary with SQLite and embedded pages.
-The Compose stack uses hub **0.11.1**. Local development requires Go 1.26 or newer.
+The Compose stack uses hub **0.12.0**. Local development requires Go 1.26 or newer.
 
 The hub trusts `X-authentik-username`, `X-authentik-email`, `X-authentik-name` and
 pipe-separated `X-authentik-groups` from the Authentik proxy. Pages and APIs require
@@ -88,16 +88,22 @@ private.
 ## Followed series
 
 An administrator can find a series by name on Home and follow it from its reading
-order page. Followed series are shared. Reading progress and manually marked books
-belong to the signed-in Reader, including when a Book appears in several Series. A Reader can confirm
-Mark as unread to remove their own manual record. Service progress still counts. Book actions use a shared
-dialog with a full confirmation page available without JavaScript.
-A new preview loads in the background. Followed Hardcover metadata is refreshed
-daily, and unfollowed previews expire after seven days. Matching compares
-the followed books with audiobook and ebook catalogue pages and with the
-corresponding LazyLibrarian authors. SQLite keeps the matches and their
-provenance. Matching runs when the followed list changes and on the library
-polling interval, at least hourly.
+order page. Followed series are shared. Starting a Book can also follow its most
+specific Hardcover Series. Hardcover lookups are cached and Followed metadata
+refreshes daily. Reading progress and manual Read records belong to the signed-in
+Reader, including when a Book appears in several Series.
+
+Continue merges a Book's Formats and shows the most recently active Format first.
+Audiobookshelf supplies its activity time. For BookBridge, the hub keeps when it
+first observed each position change. After a Book is Read, Up next shows the
+following Book and its Owned Formats. The Reader sees Arrived once for a newly
+Owned Format of a Book in Continue or Up next. Coming uses Hardcover release dates.
+
+Matching considers Books in Followed series, in progress or On the way. It uses
+Hardcover IDs, ISBNs and ASINs, exact title and author, then normalised title and
+full author. Continue asks about an ambiguous copy. The Reader or an Admin can
+answer, and Admins can see the evidence and undo an answer on the Book page.
+All Book actions use the shared dialog and a server-rendered confirmation.
 
 Book Hoard reads Audiobookshelf's per-user finished state using the configured
 admin token. BookBridge positions are enabled when `BOOKBRIDGE_URL` and at least
@@ -171,7 +177,9 @@ and the Services where Admins can investigate. On Home, Needs attention appears 
 | `GET /` | Server-rendered dashboard. The visible sections refresh roughly every 20 seconds |
 | `GET /series/search` | Administrator search for a series to follow |
 | `GET /series/{id}`, `GET /series/{id}/books/{bookId}` | Reading order and book detail |
-| `GET /books/reading/{service}/{itemId}` | Visible Continue Book outside a Followed series |
+| `GET /books/reading/{service}/{itemId}` | Visible library copy |
+| `GET /books/catalog/{bookId}` | Hardcover Book with reading activity outside a Followed series |
+| `GET/POST /matches/{service}/{itemId}/{bookId}` | Match answer or Admin Undo confirmation and submission |
 | `GET /books/acquisition/{key}` | Admin-only Book detail for a tracked Journey outside a Followed series |
 | `POST /series/{id}`, `POST /series/{id}/books/{bookId}` | Follow or unfollow, Mark as read or unread, and Want this for one Format |
 | `GET /api/continue` | Visible library sections with personal progress or household recents |
@@ -214,10 +222,10 @@ Expect a warning at startup and in the Admin’s Needs attention. In a deploymen
 leave `HUB_ALLOW_ANY_PEER` disabled and set the sign-in proxy’s address or CIDR.
 
 ```sh
-docker build --build-arg VERSION=0.11.1 -t library-hub:0.11.1 hub/
+docker build --build-arg VERSION=0.12.0 -t library-hub:0.12.0 hub/
 docker run -d --rm --name library-hub-smoke --read-only --cap-drop=ALL \
   --security-opt=no-new-privileges:true --tmpfs /tmp:rw,noexec,nosuid,nodev \
-  -e HUB_ALLOW_ANY_PEER=true -v /data -p 127.0.0.1:8080:8080 library-hub:0.11.1
+  -e HUB_ALLOW_ANY_PEER=true -v /data -p 127.0.0.1:8080:8080 library-hub:0.12.0
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/ # expect 401
 curl -fsS -H 'X-authentik-username: test-reader' http://127.0.0.1:8080/
 curl -fsS -H 'X-authentik-username: test-admin' \

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jshauns81/library/hub/match"
 )
 
 const HardcoverEndpoint = "https://api.hardcover.app/v1/graphql"
@@ -33,24 +35,61 @@ type SeriesBook struct {
 	Position    *float64 `json:"position"`
 	Details     string   `json:"details"`
 	Compilation bool     `json:"compilation"`
-	Book        struct {
-		ID            int    `json:"id"`
-		Title         string `json:"title"`
-		Category      int    `json:"book_category_id"`
-		Partial       bool   `json:"is_partial_book"`
-		CanonicalID   int    `json:"canonical_id"`
-		ReleaseYear   int    `json:"release_year"`
-		Contributions []struct {
-			Author struct {
-				Name string `json:"name"`
-			} `json:"author"`
-		} `json:"contributions"`
-		Editions []struct {
-			ISBN10 string `json:"isbn_10"`
-			ISBN13 string `json:"isbn_13"`
-			ASIN   string `json:"asin"`
-		} `json:"editions"`
-	} `json:"book"`
+	Book        Book     `json:"book"`
+}
+
+type Book struct {
+	ID            int    `json:"id"`
+	Title         string `json:"title"`
+	Category      int    `json:"book_category_id"`
+	Partial       bool   `json:"is_partial_book"`
+	CanonicalID   int    `json:"canonical_id"`
+	ReleaseYear   int    `json:"release_year"`
+	ReleaseDate   string `json:"release_date,omitempty"`
+	Contributions []struct {
+		Author struct {
+			Name string `json:"name"`
+		} `json:"author"`
+	} `json:"contributions"`
+	Editions []struct {
+		ISBN10 string `json:"isbn_10"`
+		ISBN13 string `json:"isbn_13"`
+		ASIN   string `json:"asin"`
+	} `json:"editions"`
+	Series []struct {
+		Series struct {
+			ID        int    `json:"id"`
+			Name      string `json:"name"`
+			Books     int    `json:"books_count"`
+			Canonical int    `json:"canonical_id"`
+		} `json:"series"`
+	} `json:"book_series,omitempty"`
+}
+
+func (b Book) Identity() match.Identity {
+	identity := match.Identity{HardcoverID: b.ID, Title: b.Title}
+	for _, contribution := range b.Contributions {
+		if contribution.Author.Name != "" {
+			identity.Authors = append(identity.Authors, contribution.Author.Name)
+		}
+	}
+	for _, edition := range b.Editions {
+		identity.ISBNs = append(identity.ISBNs, edition.ISBN10, edition.ISBN13)
+		identity.ASINs = append(identity.ASINs, edition.ASIN)
+	}
+	return identity
+}
+
+func (b Book) MostSpecificSeries() int {
+	id, count := 0, 0
+	for _, member := range b.Series {
+		series := member.Series
+		if series.ID > 0 && series.Canonical == 0 && series.Books > 0 &&
+			(id == 0 || series.Books < count || (series.Books == count && series.ID < id)) {
+			id, count = series.ID, series.Books
+		}
+	}
+	return id
 }
 
 type Series struct {
@@ -83,16 +122,87 @@ func (h *Hardcover) Search(ctx context.Context, name string) ([]SeriesInfo, erro
 	return result.Series, err
 }
 
-const memberFields = `
-  position details compilation
-  book {
-    id title release_year book_category_id is_partial_book canonical_id
+const bookFields = `
+    id title release_year release_date book_category_id is_partial_book canonical_id
     contributions(where: {contributor_role: {slug: {_eq: "author"}}}) { author { name } }
     editions(where: {_or: [{isbn_10: {_is_null: false}}, {isbn_13: {_is_null: false}}, {asin: {_is_null: false}}]}) {
       isbn_10 isbn_13 asin
     }
-  }
 `
+
+const memberFields = `
+  position details compilation
+  book {` + bookFields + `}
+`
+
+const readingBooksQuery = `query ReadingBooks($where: books_bool_exp!) {
+  books(where: $where, order_by: [{users_count: desc}, {id: asc}], limit: 50) {` + bookFields + `
+    book_series { series { id name books_count canonical_id } }
+  }
+}`
+
+// ReadingBooks looks up only Books with active reading positions. The hub's
+// Match rules still weigh all returned candidates before accepting one.
+func (h *Hardcover) ReadingBooks(ctx context.Context, copy match.Identity) ([]Book, error) {
+	var idFilters []map[string]any
+	if copy.HardcoverID > 0 {
+		idFilters = append(idFilters, map[string]any{"id": map[string]int{"_eq": copy.HardcoverID}})
+	}
+	isbn10, isbn13, asins := match.EditionIdentifiers(copy)
+	for field, values := range map[string][]string{"isbn_10": isbn10, "isbn_13": isbn13, "asin": asins} {
+		if len(values) != 0 {
+			idFilters = append(idFilters, map[string]any{"editions": map[string]any{field: map[string]any{"_in": values}}})
+		}
+	}
+	if len(idFilters) != 0 {
+		books, err := h.readingBooks(ctx, idFilters)
+		if err != nil || len(books) != 0 {
+			return books, err
+		}
+	}
+	if len(copy.Authors) == 0 {
+		return nil, nil
+	}
+	literal := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
+	var titleFilters []map[string]any
+	seen := make(map[string]bool)
+	addTitle := func(title string, withSubtitle bool) {
+		if title == "" || seen[title] {
+			return
+		}
+		seen[title] = true
+		pattern := literal.Replace(title)
+		titleFilters = append(titleFilters, map[string]any{"title": map[string]string{"_ilike": pattern}})
+		if withSubtitle {
+			titleFilters = append(titleFilters, map[string]any{"title": map[string]string{"_ilike": pattern + ":%"}})
+		}
+	}
+	addTitle(match.CleanTitle(copy.Title, copy.Series), true)
+	if prefix := match.TitleSeriesPrefix(copy.Title); prefix != "" {
+		addTitle(match.CleanTitle(copy.Title, prefix), true)
+	}
+	addTitle(strings.TrimSpace(copy.Title), false)
+	if len(titleFilters) == 0 {
+		return nil, nil
+	}
+	return h.readingBooks(ctx, titleFilters)
+}
+
+func (h *Hardcover) readingBooks(ctx context.Context, filters []map[string]any) ([]Book, error) {
+	var result struct {
+		Books []Book `json:"books"`
+	}
+	vars := map[string]any{"where": map[string]any{
+		"canonical_id": map[string]bool{"_is_null": true}, "is_partial_book": map[string]bool{"_eq": false}, "_or": filters,
+	}}
+	if err := h.query(ctx, readingBooksQuery, vars, &result); err != nil {
+		return nil, err
+	}
+	if result.Books == nil {
+		return nil, invalidResponse()
+	}
+	return result.Books, nil
+}
 
 const seriesPageSize = 100
 
