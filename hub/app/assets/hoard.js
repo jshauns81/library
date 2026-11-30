@@ -112,11 +112,57 @@ function localizeTimes(scope) {
   }
 }
 
+function prepareWeave() {
+  const centerCurrent = (weave) => {
+    const map = weave.querySelector('.weave-scroll');
+    const current = map?.querySelector('.weave-stop[aria-current="page"] .weave-dot');
+    if (!current) return;
+    const stop = current.getBoundingClientRect();
+    const frame = map.getBoundingClientRect();
+    map.scrollLeft += stop.left + stop.width / 2 - frame.left - map.clientWidth / 2;
+  };
+  const weave = document.getElementById('weave');
+  if (!weave || weave.hidden) return;
+  centerCurrent(weave);
+  const delays = [2000, 4000, 8000, 10000, 15000];
+  const refresh = (current) => {
+    if (!current.querySelector('[data-weave-refresh]') || !delays.length) return;
+    setTimeout(async () => {
+      if (document.hidden || current.contains(document.activeElement) || current.querySelector('details[open]')) {
+        refresh(current);
+        return;
+      }
+      const url = new URL(location.href);
+      url.searchParams.set('weave-fragment', '1');
+      try {
+        const response = await fetch(url, {redirect: 'error'});
+        if (response.ok) {
+          const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+          const next = page.getElementById('weave');
+          if (next && !current.contains(document.activeElement) && !current.querySelector('details[open]')) {
+            const oldMap = current.querySelector('.weave-scroll');
+            current.replaceWith(next);
+            const map = next.querySelector('.weave-scroll');
+            if (oldMap?.scrollLeft && map) map.scrollLeft = oldMap.scrollLeft;
+            else centerCurrent(next);
+            current = next;
+          }
+        }
+      } catch {
+        // The Check again link remains available.
+      }
+      refresh(current);
+    }, delays.shift());
+  };
+  refresh(weave);
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   prepareTheme();
   prepareDialog();
   rememberNovelsFilter();
   localizeTimes(document);
+  prepareWeave();
 
   if (document.getElementById('series-loading')) {
     setTimeout(() => location.reload(), 2000);

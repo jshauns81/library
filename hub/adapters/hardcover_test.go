@@ -124,6 +124,7 @@ func TestHardcoverSeries(t *testing.T) {
 			"distinct_on: position", "compilations: book_series(distinct_on: details", "collections: book_series(distinct_on: book_id",
 			`details: {_is_null: false, _neq: ""}`, `_or: [{details: {_is_null: true}}, {details: {_eq: ""}}]`,
 			`contributor_role: {slug: {_eq: "author"}}`, "canonical_id:", "is_partial_book:", "users_count: desc", "book_category_id",
+			"distinct_on: series_id", "position details compilation series { id name books_count canonical_id }",
 		} {
 			if !strings.Contains(payload.Query, clause) {
 				t.Errorf("missing query clause %q", clause)
@@ -131,7 +132,10 @@ func TestHardcoverSeries(t *testing.T) {
 		}
 		fmt.Fprint(w, `{"data":{"series":[{"id":17,"name":"Oz","author":{"name":"L. Frank Baum"},
 		  "numbered":[
-			{"position":3,"book":{"id":3,"title":"Ozma of Oz","book_category_id":1}},
+			{"position":3,"book":{"id":3,"title":"Ozma of Oz","book_category_id":1,"book_series":[
+			  {"position":3,"series":{"id":17,"name":"Oz","books_count":8}},
+			  {"position":4.5,"series":{"id":18,"name":"Example Collection","books_count":20}}
+			]}},
 			{"position":3.5,"book":{"id":35,"title":"Little Wizard Stories of Oz","book_category_id":2}},
 			{"position":1,"book":{"id":1,"title":"The Wonderful Wizard of Oz","book_category_id":1}},
 			{"position":2.5,"book":{"id":25,"title":"A partial work","is_partial_book":true}},
@@ -163,6 +167,10 @@ func TestHardcoverSeries(t *testing.T) {
 	if !got.Books[3].Compilation || got.Books[3].Details != "1–3" || got.Books[3].Position != nil ||
 		got.Books[1].Book.Category != 3 || got.Books[4].Book.Category != 2 || *got.Books[4].Position != 3.5 {
 		t.Fatalf("incorrect compilation or shorter work: %+v", got.Books)
+	}
+	if memberships := got.Books[2].Book.Series; len(memberships) != 2 || memberships[1].Series.ID != 18 ||
+		memberships[1].Position == nil || *memberships[1].Position != 4.5 {
+		t.Fatalf("incorrect cross memberships: %+v", memberships)
 	}
 }
 

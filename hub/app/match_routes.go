@@ -297,5 +297,6 @@ func (h *Server) serveCatalogBook(w http.ResponseWriter, r *http.Request, who re
 			return
 		}
 	}
-	renderTemplate(w, http.StatusOK, "book", view)
+	view.Weave = h.buildWeave(r, who, reader, store.CachedSeries{}, member)
+	h.renderWeavePage(w, r, "book", view)
 }

@@ -57,7 +57,8 @@ func (h *Server) serveSeries(w http.ResponseWriter, r *http.Request, who reader)
 		http.Error(w, "could not load series", http.StatusInternalServerError)
 		return
 	}
-	if !followed && !who.Admin {
+	preview := !followed && !who.Admin && r.Method == http.MethodGet && r.URL.Query().Get("weave") == "1"
+	if !followed && !who.Admin && !preview {
 		h.renderPageError(w, who, http.StatusNotFound)
 		return
 	}
@@ -192,13 +193,19 @@ func (h *Server) renderSeries(w http.ResponseWriter, r *http.Request, who reader
 	view := seriesPage{Now: h.pageNow(), pageIdentity: pageIdentity{Title: result.Name, Name: who.Name, Version: h.version},
 		ID: result.ID, Admin: who.Admin, Author: result.Author.Name, Description: result.Description, Followed: followed, CanFollow: who.Admin,
 		CSRF: h.csrfToken(who), NovelsOnly: r.URL.Query().Get("novels") == "1"}
+	viaWeave := r.URL.Query().Get("weave") == "1"
+	view.Preview = !followed && viaWeave
 	canQueue := who.Admin && h.series.lazy != nil
 	services := visibleServices(cfg.Services, who)
 	if member != nil {
-		book := reader.book(result.SeriesInfo, *member, followed, who.Admin, canQueue, services)
+		book := reader.book(result.SeriesInfo, *member, followed || viaWeave, who.Admin, followed && canQueue, services)
 		view.Book = &book
 		view.Title = book.Title
 		if action := r.URL.Query().Get("confirm"); action != "" {
+			if !followed {
+				h.renderPageError(w, who, http.StatusNotFound)
+				return
+			}
 			confirmation, ok := confirmBook(book, action, view.NovelsOnly, r.URL.Query().Get("return") == "timeline", result.ID, view.CSRF)
 			if !ok {
 				h.renderPageError(w, who, http.StatusNotFound)
@@ -220,7 +227,8 @@ func (h *Server) renderSeries(w http.ResponseWriter, r *http.Request, who reader
 				return
 			}
 		}
-		renderTemplate(w, http.StatusOK, "book", view)
+		view.Weave = h.buildWeave(r, who, reader, result, member.Book)
+		h.renderWeavePage(w, r, "book", view)
 		return
 	}
 	for _, entry := range entries {
@@ -229,7 +237,7 @@ func (h *Server) renderSeries(w http.ResponseWriter, r *http.Request, who reader
 		}
 	}
 	for _, item := range result.Books {
-		book := reader.book(result.SeriesInfo, item, followed, who.Admin, canQueue, services)
+		book := reader.book(result.SeriesInfo, item, followed || viaWeave, who.Admin, followed && canQueue, services)
 		if view.NovelsOnly && book.Short {
 			continue
 		}
@@ -244,7 +252,8 @@ func (h *Server) renderSeries(w http.ResponseWriter, r *http.Request, who reader
 			}
 		}
 	}
-	renderTemplate(w, http.StatusOK, "series", view)
+	view.Weave = h.buildWeave(r, who, reader, result, adapters.Book{})
+	h.renderWeavePage(w, r, "series", view)
 }
 
 func (h *Server) seriesAction(w http.ResponseWriter, r *http.Request, who reader, seriesID int, book adapters.CatalogBook, followed bool) {

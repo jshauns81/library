@@ -15,11 +15,11 @@ Book Hoard is a series-first family library hub for a self-hosted book stack. Re
 
 These screenshots use a synthetic household and book catalogue.
 
-| Home on a phone | Series Reading order |
+| Home on a phone | Series Weave and Reading order |
 |:---:|:---:|
-| ![Phone Home with Continue and Next in your series](docs/images/home.png) | ![Series page with numbered Books, Format states, and the Novels only filter](docs/images/series.png) |
+| ![Phone Home with Continue and Next in your series](docs/images/home.png) | ![Series page with crossing Series in the Weave and the Novels only filter](docs/images/series.png) |
 
-![Admin Book page with ebook and audiobook states and a Journey timeline](docs/images/book.png)
+![Book page with the current Novella highlighted where two Series meet, with faint lines for nearby crossings](docs/images/book.png)
 
 ## Quick start
 
@@ -83,4 +83,4 @@ Defaults below are for the hub process. The supplied Compose stack defaults `HUB
 - [Architecture](docs/architecture.md) and [operations](docs/operations.md)
 - [Hub development, API connections, and smoke test](hub/README.md)
 
-GitHub-hosted CI runs Go formatting, vet, staticcheck, race tests, both Compose config checks, a hub image build, and the leak scan. Annotated `vX.Y.Z` tags publish hub images to GHCR. The supplied Compose stack uses hub `0.13.1`.
+GitHub-hosted CI runs Go formatting, vet, staticcheck, race tests, both Compose config checks, a hub image build, and the leak scan. Annotated `vX.Y.Z` tags publish hub images to GHCR. The supplied Compose stack uses hub `0.14.0`.

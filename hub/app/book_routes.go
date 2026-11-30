@@ -69,8 +69,21 @@ func (h *Server) serveAcquisitionBook(w http.ResponseWriter, r *http.Request, wh
 		h.renderPageError(w, who, http.StatusServiceUnavailable)
 		return
 	}
-	renderTemplate(w, http.StatusOK, "book", seriesPage{Now: h.pageNow(), pageIdentity: pageIdentity{Title: book.Title, Name: who.Name, Version: h.version},
-		Book: &book, Admin: true, Journeys: timelines, Evidence: evidence, CSRF: h.csrfToken(who)})
+	view := seriesPage{Now: h.pageNow(), pageIdentity: pageIdentity{Title: book.Title, Name: who.Name, Version: h.version},
+		Book: &book, Admin: true, Journeys: timelines, Evidence: evidence, CSRF: h.csrfToken(who)}
+	if id > 0 {
+		if member, err := h.series.db.ReadingBook(ctx, id); err == nil {
+			view.Weave = h.buildWeave(r, who, reader, store.CachedSeries{}, member)
+		} else if entries, err := h.series.db.Followed(ctx); err == nil {
+			for _, entry := range entries {
+				if members := weaveWindow(entry.Books, id, 1); len(members) > 0 {
+					view.Weave = h.buildWeave(r, who, reader, entry, members[0].Book)
+					break
+				}
+			}
+		}
+	}
+	h.renderWeavePage(w, r, "book", view)
 }
 
 func journeyAvailability(matches []store.BookMatch, journeys []store.Journey, format string) string {

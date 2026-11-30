@@ -36,6 +36,8 @@ type seriesPage struct {
 	Confirm             *bookConfirmation
 	Evidence            []matchEvidence
 	Book                *seriesBookView
+	Weave               *weaveMap
+	Preview             bool
 }
 
 type seriesBookView struct {

@@ -39,6 +39,7 @@ var page = template.Must(template.Must(template.New("hub").Funcs(template.FuncMa
 		}{card, now}
 	},
 	"novelsURL":         novelsURL,
+	"weaveURL":          weaveURL,
 	"actionLinks":       actionLinks,
 	"dialogFormats":     func() formatChoices { return formatChoices{QueueEbook: true, QueueAudio: true, Dialog: true} },
 	"collapseCompleted": collapseCompleted,

@@ -155,10 +155,12 @@ before they reach Audiobookshelf.
   an automatic Match and export the Proposal log.
 - **0.13.1** stops a misconfigured Ollama setting from holding questions, keeps model picks out of rule conflicts and
   waits for a healthy probe before retrying more Proposals.
+- **0.14.0** adds the Weave to Book and Series pages. Shared Hardcover Books join Series in Reading order.
+  Crossing Series show nearby stops, and each stop opens its Book. The map and its list show the Reader’s own
+  Read state and Owned Formats. The hub loads Series outside the Followed list on demand and caches them.
 
 ## What's next
 
-1. **0.14.0**: the Weave on Book and Series pages.
-2. Later: observe Audiobook inbox through a status file, verify Syncing observations with the
+- Later: observe Audiobook inbox through a status file, verify Syncing observations with the
    [operations recipe](operations.md#syncthing), show e-reader Books BookBridge has not paired once it exposes them,
    and alternate Reading orders.

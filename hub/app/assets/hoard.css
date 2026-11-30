@@ -420,3 +420,51 @@ summary { min-width: 44px; min-height: 44px; cursor: pointer; padding-block: 10p
 }
 
 .reading-card:first-child { grid-template-columns: 78px minmax(0, 1fr); padding: 14px; }
+
+.weave {
+  min-width: 0;
+  margin: 16px 0;
+}
+.weave-legend {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 16px;
+}
+.weave-line-0 { --track: var(--accent); }
+.weave-line-1 { --track: var(--oxblood); }
+.weave-line-2 { --track: var(--transit); }
+.weave-line-3 { --track: var(--owned); }
+.weave-line-4 { --track: var(--gold); }
+.weave-line-5 { --track: var(--control); }
+.weave-line-6 { --track: var(--muted); }
+.weave-legend a { gap: 6px; color: var(--ink); font-size: .86rem; }
+.weave-legend a span { width: 20px; flex: none; border-top: 4px solid var(--track); }
+.weave-legend .weave-branch span { border-top-width: 3px; border-top-style: dashed; opacity: .65; }
+.weave-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  background: var(--surface-alt);
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+}
+.weave-scroll svg { display: block; max-width: none; }
+.weave-scroll svg a { outline: none; }
+.weave-track, .weave-track-hit, .weave-transfer { fill: none; stroke-linecap: round; }
+.weave-track { stroke: var(--track); stroke-width: 5; }
+.weave-branch .weave-track { stroke-width: 3; stroke-dasharray: 6 5; opacity: .65; }
+.weave-track-hit { stroke: transparent; stroke-width: 22; }
+.weave-route:is(:hover, :focus-visible) .weave-track { stroke-width: 7; opacity: 1; }
+.weave-transfer { stroke: var(--muted); stroke-width: 2; stroke-dasharray: 3 5; }
+.weave-dot { fill: var(--surface); stroke: var(--ink); stroke-width: 2.5; }
+.weave-interchange .weave-dot { stroke-width: 4; }
+.weave-current { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 3; }
+.weave-stop-hit { fill: transparent; stroke-width: 3; }
+.weave-stop:is(:hover, :focus-visible) .weave-stop-hit { stroke: var(--accent); }
+.weave-stop[aria-current="page"] .weave-dot { fill: var(--accent); stroke: var(--surface); }
+.weave-stop-text { text-anchor: middle; paint-order: stroke; stroke: var(--surface-alt); stroke-width: 4; stroke-linejoin: round; }
+.weave-stop-label { fill: var(--ink); font-size: 14px; font-weight: 650; }
+.weave-stop-detail { fill: var(--muted); font-size: 12px; }
+.weave-list { margin-top: 4px; }
+.weave-list summary, .weave-pending a { min-height: 44px; padding-block: 10px; }
+.weave-list summary { cursor: pointer; color: var(--accent); }

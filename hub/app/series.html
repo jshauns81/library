@@ -68,13 +68,14 @@
 {{if .Description}}<p class="series-description">{{.Description}}</p>{{end}}
 {{if or .Books .NovelsOnly}}
 <div class="series-controls">
-<a class="button filter-pill" href="{{$seriesURL}}?novels={{if .NovelsOnly}}0{{else}}1{{end}}" data-novels="{{if .NovelsOnly}}0{{else}}1{{end}}">Novels only <span>{{if .NovelsOnly}}On{{else}}Off{{end}}</span></a>
+<a class="button filter-pill" href="{{$seriesURL}}?novels={{if .NovelsOnly}}0{{else}}1{{end}}{{if .Preview}}&amp;weave=1{{end}}" data-novels="{{if .NovelsOnly}}0{{else}}1{{end}}">Novels only <span>{{if .NovelsOnly}}On{{else}}Off{{end}}</span></a>
 {{if .Followed}}<span class="detail">{{.Read}} of {{.Total}} read</span>{{end}}
 {{if .NextUnread}}<a href="#book-{{.NextUnread.ID}}">Next unread{{if .NextUnread.Position}} (Position {{.NextUnread.Position}}){{end}} ↓</a>{{end}}
 </div>
 {{end}}
 </header>
 
+{{template "weave-fragment" .}}
 {{if .Books}}<ol class="timeline" aria-label="Reading order" role="list">
 {{range .Books}}
 <li id="book-{{.ID}}" tabindex="-1" class="timeline-item{{if .Short}} is-short{{end}}{{if .Omnibus}} is-omnibus{{end}}">
@@ -83,7 +84,7 @@
 <div class="cover cover-small" aria-hidden="true"><span>{{.Kind}}</span><strong>{{.Title}}</strong></div>
 <div class="timeline-main">
 {{template "book-meta" .}}
-<h2><a href="{{novelsURL .URL $.NovelsOnly}}">{{.Title}}</a></h2>
+<h2><a href="{{weaveURL (novelsURL .URL $.NovelsOnly) $.Preview}}">{{.Title}}</a></h2>
 {{if .Author}}<p class="detail">{{.Author}}</p>{{end}}
 {{if .Omnibus}}{{template "omnibus-note"}}{{end}}
 {{template "format-badges" .}}
@@ -103,7 +104,7 @@
 {{define "book"}}
 {{template "head" .}}
 <main>
-<p class="back">{{if .ID}}<a href="{{novelsURL (printf "/series/%d" .ID) .NovelsOnly}}">← Reading order</a>{{else}}<a href="/">← Home</a>{{end}}</p>
+<p class="back">{{if .ID}}<a href="{{weaveURL (novelsURL (printf "/series/%d" .ID) .NovelsOnly) .Preview}}">← Reading order</a>{{else}}<a href="/">← Home</a>{{end}}</p>
 {{with .Book}}
 <article class="timeline-card panel book-detail{{if .Short}} is-short{{end}}">
 <div class="cover{{if .Omnibus}} oxblood{{else if .Short}} gold{{end}}" aria-hidden="true">
@@ -120,6 +121,7 @@
 {{if $.Followed}}{{template "book-actions" (actionLinks . $.NovelsOnly false)}}{{end}}
 </div></article>
 {{end}}
+{{template "weave-fragment" .}}
 {{if and .Admin (or .Followed .Journeys)}}{{template "journey-timeline" .}}{{end}}
 {{if .Evidence}}
 <section aria-labelledby="match-evidence-title">
@@ -141,6 +143,52 @@
 {{if or .Followed .Evidence}}{{template "shared-dialog" .CSRF}}{{end}}
 </main>
 {{template "foot" .}}
+{{end}}
+
+{{define "weave-fragment"}}
+{{with .Weave}}
+<section id="weave" class="weave panel" aria-labelledby="weave-heading">
+<h2 id="weave-heading" class="section-title">Weave</h2>
+{{if .Lines}}
+<ul class="weave-legend" role="list">
+{{range .Lines}}<li><a class="weave-line-{{.Color}}{{if .Branch}} weave-branch{{end}}" href="{{.URL}}"><span aria-hidden="true"></span>{{.Name}}</a></li>{{end}}
+</ul>
+<div class="weave-scroll" role="region" aria-label="Weave map" tabindex="0">
+<svg xmlns="http://www.w3.org/2000/svg" width="{{.Width}}" height="{{.Height}}" viewBox="0 0 {{.Width}} {{.Height}}" role="group" aria-labelledby="weave-title" aria-describedby="weave-description">
+  <title id="weave-title">Series and their Books</title>
+  <desc id="weave-description">Follow a line from left to right in Reading order. Shared stops connect Series. Faint lines show nearby stops in crossing Series.</desc>
+  {{range .Transfers}}<path class="weave-transfer" d="{{.}}" aria-hidden="true"/>{{end}}
+  {{range .Lines}}
+  <a class="weave-route weave-line-{{.Color}}{{if .Branch}} weave-branch{{end}}" href="{{.URL}}" aria-label="{{.Name}} Reading order" tabindex="0">
+    <path class="weave-track" d="{{.Path}}" aria-hidden="true"/>
+    <path class="weave-track-hit" d="{{.Path}}" aria-hidden="true"/>
+  </a>
+  {{end}}
+  {{range .Stops}}
+  <a class="weave-stop{{if .Interchange}} weave-interchange{{end}}" href="{{.URL}}" aria-label="{{.Name}}{{if .Interchange}}, interchange{{end}}" tabindex="0"{{if .Current}} aria-current="page"{{end}}>
+    <g transform="translate({{.X}} {{.Y}})" aria-hidden="true">
+      {{if .Current}}<circle class="weave-current" r="20"/>{{end}}
+      <circle class="weave-dot" r="{{.Radius}}"/>
+      <circle class="weave-stop-hit" r="22"/>
+      <text class="weave-stop-text" y="{{.TextY}}">{{range .Labels}}<tspan class="weave-stop-label" x="0" dy="17">{{.}}</tspan>{{end}}{{if .Range}}<tspan class="weave-stop-detail" x="0" dy="15">{{.Range}}</tspan>{{end}}{{range .Status}}<tspan class="weave-stop-detail" x="0" dy="15">{{.}}</tspan>{{end}}</text>
+    </g>
+  </a>
+  {{end}}
+</svg>
+</div>
+<details class="weave-list">
+<summary>Weave as a list</summary>
+<ul role="list">
+  {{range .Lines}}
+  <li><h3><a href="{{.URL}}">{{.Name}}</a></h3>
+  <ol>{{range .Stops}}<li><a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}>{{.Title}}</a>{{if .Position}} · {{.Position}}{{end}}{{range .Status}} · {{.}}{{end}}{{if .Interchange}} · Interchange{{end}}</li>{{end}}</ol></li>
+  {{end}}
+</ul>
+</details>
+{{end}}
+{{if .Pending}}<p class="detail weave-pending">Loading crossing Series. <a href="{{.RefreshURL}}" data-weave-refresh>Check again</a></p>{{end}}
+</section>
+{{else}}<div id="weave" hidden></div>{{end}}
 {{end}}
 
 {{define "omnibus-note"}}<p class="detail omnibus-note">Ownership of the Books inside this Omnibus is tracked separately.</p>{{end}}

@@ -1,7 +1,7 @@
 # Book Hoard hub
 
 The hub serves Book Hoard as a single Go binary with SQLite and embedded pages.
-The Compose stack uses hub **0.13.1**. Local development requires Go 1.26 or newer.
+The Compose stack uses hub **0.14.0**. Local development requires Go 1.26 or newer.
 
 The hub trusts `X-authentik-username`, `X-authentik-email`, `X-authentik-name` and
 pipe-separated `X-authentik-groups` from the Authentik proxy. Pages and APIs require
@@ -222,10 +222,10 @@ Expect a warning at startup and in the Admin’s Needs attention. In a deploymen
 leave `HUB_ALLOW_ANY_PEER` disabled and set the sign-in proxy’s address or CIDR.
 
 ```sh
-docker build --build-arg VERSION=0.13.1 -t library-hub:0.13.1 hub/
+docker build --build-arg VERSION=0.14.0 -t library-hub:0.14.0 hub/
 docker run -d --rm --name library-hub-smoke --read-only --cap-drop=ALL \
   --security-opt=no-new-privileges:true --tmpfs /tmp:rw,noexec,nosuid,nodev \
-  -e HUB_ALLOW_ANY_PEER=true -v /data -p 127.0.0.1:8080:8080 library-hub:0.13.1
+  -e HUB_ALLOW_ANY_PEER=true -v /data -p 127.0.0.1:8080:8080 library-hub:0.14.0
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/ # expect 401
 curl -fsS -H 'X-authentik-username: test-reader' http://127.0.0.1:8080/
 curl -fsS -H 'X-authentik-username: test-admin' \

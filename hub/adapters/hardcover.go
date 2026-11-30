@@ -60,15 +60,19 @@ type Book struct {
 		Pages        int    `json:"pages,omitempty"`
 		AudioSeconds int    `json:"audio_seconds,omitempty"`
 	} `json:"editions"`
-	Series []struct {
-		Position *float64 `json:"position,omitempty"`
-		Series   struct {
-			ID        int    `json:"id"`
-			Name      string `json:"name"`
-			Books     int    `json:"books_count"`
-			Canonical int    `json:"canonical_id"`
-		} `json:"series"`
-	} `json:"book_series,omitempty"`
+	Series []BookSeries `json:"book_series,omitempty"`
+}
+
+type BookSeries struct {
+	Position    *float64 `json:"position,omitempty"`
+	Details     string   `json:"details,omitempty"`
+	Compilation bool     `json:"compilation,omitempty"`
+	Series      struct {
+		ID        int    `json:"id"`
+		Name      string `json:"name"`
+		Books     int    `json:"books_count"`
+		Canonical int    `json:"canonical_id"`
+	} `json:"series"`
 }
 
 func (b Book) Identity() match.Identity {
@@ -137,12 +141,17 @@ const bookFields = `
 
 const memberFields = `
   position details compilation
-  book {` + bookFields + `}
+  book {` + bookFields + `
+    book_series(where: {series: {canonical_id: {_is_null: true}}},
+      distinct_on: series_id, order_by: [{series_id: asc}, {position: asc}], limit: 24) {
+      position details compilation series { id name books_count canonical_id }
+    }
+  }
 `
 
 const readingBooksQuery = `query ReadingBooks($where: books_bool_exp!) {
   books(where: $where, order_by: [{users_count: desc}, {id: asc}], limit: 50) {` + bookFields + `
-    book_series { position series { id name books_count canonical_id } }
+    book_series { position details compilation series { id name books_count canonical_id } }
   }
 }`
 

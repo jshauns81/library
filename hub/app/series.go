@@ -200,6 +200,10 @@ func (h *seriesHub) lookup(ctx context.Context, id int, allowFetch bool) (store.
 		return entry, err
 	}
 
+	return entry, h.queueSeries(id)
+}
+
+func (h *seriesHub) queueSeries(id int) error {
 	h.loadMutex.Lock()
 	defer h.loadMutex.Unlock()
 	now := poll.NowUTC(h.clock)
@@ -209,14 +213,14 @@ func (h *seriesHub) lookup(ctx context.Context, id int, allowFetch bool) (store.
 		}
 	}
 	if state, ok := h.loading[id]; ok {
-		return store.CachedSeries{}, state.err
+		return state.err
 	}
 	select {
 	case h.loads <- id:
 		h.loading[id] = seriesLoad{err: errSeriesLoading}
-		return store.CachedSeries{}, errSeriesLoading
+		return errSeriesLoading
 	default:
-		return store.CachedSeries{}, adapters.Failure{Code: "series_queue_full", Status: http.StatusServiceUnavailable}
+		return adapters.Failure{Code: "series_queue_full", Status: http.StatusServiceUnavailable}
 	}
 }
 
@@ -245,8 +249,11 @@ func (h *seriesHub) loadNextPreview(ctx context.Context) bool {
 }
 
 func (h *seriesHub) loadPreview(ctx context.Context, id int) error {
-	// A request may have missed the cache just before an earlier load saved it.
-	if _, err := h.db.GetSeries(ctx, id); !errors.Is(err, store.ErrNotFound) {
+	// Recheck freshness after the request that queued this load.
+	now := poll.NowUTC(h.clock)
+	entry, err := h.db.GetSeries(ctx, id)
+	if err == nil && now.Sub(entry.FetchedAt) < seriesRefresh ||
+		err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
 	value, err := h.source.Series(ctx, id)
@@ -256,7 +263,7 @@ func (h *seriesHub) loadPreview(ctx context.Context, id int) error {
 	if err != nil {
 		return err
 	}
-	err = h.db.SaveSeries(ctx, value, poll.NowUTC(h.clock))
+	err = h.db.SaveSeries(ctx, value, now)
 	if err != nil && ctx.Err() == nil {
 		poll.LogFailure("save series preview", err)
 	}
