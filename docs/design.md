@@ -153,6 +153,8 @@ before they reach Audiobookshelf.
   automatically accepts a pick backed by hard evidence, and puts other picks first in the Continue question. Model
   work waits during an outage and falls back to rule questions after 24 hours. Admins can see Ollama health, Undo
   an automatic Match and export the Proposal log.
+- **0.13.1** stops a misconfigured Ollama setting from holding questions, keeps model picks out of rule conflicts and
+  waits for a healthy probe before retrying more Proposals.
 
 ## What's next
 

@@ -106,14 +106,18 @@ func (h *seriesHub) processModel(ctx context.Context) error {
 			return err
 		}
 	}
-	if job.Key != "" {
+	more := job.Key != ""
+	if health := m.health.Load(); health == nil || !health.UnavailableSince.IsZero() ||
+		poll.NowUTC(h.clock).Sub(health.CheckedAt) >= modelProbeInterval {
+		if err := h.probeModel(ctx); err != nil {
+			return err
+		}
+	}
+	// Wake only after a healthy probe, so a host that just went down gets the normal backoff.
+	if more {
 		m.signal()
 	}
-	if health := m.health.Load(); health != nil && health.UnavailableSince.IsZero() &&
-		poll.NowUTC(h.clock).Sub(health.CheckedAt) < modelProbeInterval {
-		return nil
-	}
-	return h.probeModel(ctx)
+	return nil
 }
 
 func (h *seriesHub) probeModel(ctx context.Context) error {

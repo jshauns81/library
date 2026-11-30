@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -418,6 +419,7 @@ func (h *seriesHub) refreshMatches(ctx context.Context, catalog seriesCatalog, i
 		var modelKey string
 		var preferred int
 		var modelWaiting bool
+		ruleCandidates := maps.Clone(decision.Candidates)
 		if library && modelBooks != nil && decision.ID == 0 {
 			evidence := modelBooks.evidence(key, entry, rule, decision)
 			var evaluated store.ModelEvaluation
@@ -436,7 +438,8 @@ func (h *seriesHub) refreshMatches(ctx context.Context, catalog seriesCatalog, i
 			matches = append(matches, copy)
 		}
 		for candidate := range decision.Candidates {
-			if decision.Issue != "" {
+			// A model pick added to a rule issue did not cause that issue.
+			if decision.Issue != "" && ruleCandidates[candidate] {
 				issues[store.MatchIssue{BookID: candidate, Source: catalog.id, Reason: decision.Issue}] = true
 			}
 			if library {

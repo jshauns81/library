@@ -269,7 +269,8 @@ func withinLength[T int | float64](got T, lengths []T, tolerance float64) bool {
 
 func (m *modelService) decision(ctx context.Context, db *store.Store, key copyKey, evidence modelEvidence,
 	ruleDecision match.Decision[int], undone map[int]bool) (match.Decision[int], store.ModelEvaluation, int, error) {
-	if len(evidence.Candidates) == 0 {
+	// A configuration that can never succeed must not hold rule questions for the outage limit.
+	if len(evidence.Candidates) == 0 || m.configErr != nil || m.model == "" || m.embedModel == "" {
 		return ruleDecision, store.ModelEvaluation{}, 0, nil
 	}
 	payload, err := json.Marshal(evidence)
