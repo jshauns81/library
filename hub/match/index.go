@@ -14,6 +14,7 @@ const (
 	TitleAuthor           = "title_author"
 	NormalizedTitleAuthor = "normalized_title_author"
 	Confirmed             = "confirmed"
+	ModelAccepted         = "model_accepted"
 
 	Ambiguous = "ambiguous"
 	Conflict  = "failed"
@@ -35,15 +36,17 @@ const (
 func ProvenanceRank(provenance string) int {
 	switch provenance {
 	case Confirmed:
-		return 5
-	case NormalizedTitleAuthor:
+		return 6
+	case ModelAccepted:
 		return 1
-	case Hardcover:
-		return 4
-	case Edition:
-		return 3
-	case TitleAuthor:
+	case NormalizedTitleAuthor:
 		return 2
+	case Hardcover:
+		return 5
+	case Edition:
+		return 4
+	case TitleAuthor:
+		return 3
 	}
 	return 0
 }

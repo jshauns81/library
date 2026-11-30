@@ -108,7 +108,7 @@ func (h *seriesHub) activeCopies() map[copyKey]time.Time {
 	return active
 }
 
-func (h *seriesHub) discoverReading(ctx context.Context, followed []store.CachedSeries, now time.Time) (map[string]seriesCatalog, map[int]adapters.Book, error) {
+func (h *seriesHub) discoverReading(ctx context.Context, followed []store.CachedSeries, nearby map[copyKey][]adapters.Book, now time.Time) (map[string]seriesCatalog, map[int]adapters.Book, error) {
 	active := h.activeCopies()
 	directory, canLookup := h.source.(readingDirectory)
 	prepared := make(map[string]seriesCatalog)
@@ -172,6 +172,14 @@ func (h *seriesHub) discoverReading(ctx context.Context, followed []store.Cached
 	}
 	rules := rulesByCopy(answers)
 	discovered := make(map[int]adapters.Book)
+	var accepted map[copyKey]store.BookMatch
+	if h.model != nil {
+		matches, err := h.db.Matches(ctx)
+		if err != nil {
+			return prepared, nil, err
+		}
+		accepted = matchesByCopy(matches)
+	}
 	knownSeries := make(map[int]bool)
 	for _, entry := range followed {
 		knownSeries[entry.ID] = true
@@ -179,6 +187,7 @@ func (h *seriesHub) discoverReading(ctx context.Context, followed []store.Cached
 	var failures []error
 	index := indexSeries(followed)
 	type readingLookup struct {
+		key      copyKey
 		rule     copyRules
 		identity match.Identity
 		books    []adapters.Book
@@ -218,7 +227,10 @@ func (h *seriesHub) discoverReading(ctx context.Context, followed []store.Cached
 			}
 			continue
 		}
-		lookups = append(lookups, readingLookup{rule, identity, books})
+		lookups = append(lookups, readingLookup{key, rule, identity, books})
+		if nearby != nil {
+			nearby[key] = books
+		}
 		for _, book := range books {
 			if book.ID > 0 {
 				indexReadingBook(index, book)
@@ -227,6 +239,9 @@ func (h *seriesHub) discoverReading(ctx context.Context, followed []store.Cached
 	}
 	for _, lookup := range lookups {
 		decision := lookup.rule.resolve(index, lookup.identity)
+		if previous := accepted[lookup.key]; decision.ID == 0 && decision.Issue != match.Conflict && previous.Provenance == match.ModelAccepted && !lookup.rule.rejected[previous.BookID] {
+			decision.ID = previous.BookID
+		}
 		for _, book := range lookup.books {
 			if book.ID == 0 || (book.ID != decision.ID && !decision.Candidates[book.ID]) {
 				continue

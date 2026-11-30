@@ -128,8 +128,10 @@
 {{range .Evidence}}<li><strong>{{.Service}} · {{.Label}}</strong>
 {{if .Answer}}
 <p class="detail">{{.Answer.CopyTitle}} · {{.Provenance}} · {{.Reader}} · {{template "time" (pageTime .Answer.At $.Now)}}</p>
+{{end}}
+{{if .UndoURL}}
 <div class="book-actions" data-book-title="{{$.Book.Title}}">
-<a class="button" href="{{.UndoURL}}" data-dialog="{{if .Answer.Confirmed}}undo-confirmation{{else}}undo-rejection{{end}}" aria-haspopup="dialog">Undo</a>
+<a class="button" href="{{.UndoURL}}" data-dialog="{{.UndoAction}}" aria-haspopup="dialog">Undo</a>
 </div>
 {{end}}
 </li>{{end}}

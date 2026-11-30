@@ -87,6 +87,9 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 	runCtx, stop := context.WithCancel(ctx)
 	h.stop = stop
 	h.workers.Go(func() { h.series.run(runCtx, clock, opts.Upstreams.LibraryInterval) })
+	if h.series.model != nil {
+		h.workers.Go(func() { h.series.runModel(runCtx) })
+	}
 	if h.series.source != nil {
 		h.workers.Go(func() { h.series.loadPreviews(runCtx) })
 	}
@@ -161,6 +164,9 @@ func (h *Server) EnabledSources() []string {
 	}
 	if h.series.bridge != nil {
 		names = append(names, poll.BridgeObserver)
+	}
+	if h.series.model != nil {
+		names = append(names, "Ollama")
 	}
 	return names
 }

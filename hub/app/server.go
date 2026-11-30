@@ -123,6 +123,20 @@ func (h *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/assets/hoard.js":
 		serveAsset(w, path, "text/javascript; charset=utf-8")
 		return
+	case "/api/proposals/export":
+		if !who.Admin || h.series == nil {
+			send(w, http.StatusNotFound, "text/plain", []byte("not found"))
+			return
+		}
+		proposals, err := h.series.db.ModelProposalLog(r.Context())
+		if err != nil {
+			send(w, http.StatusServiceUnavailable, "text/plain", []byte("could not export Proposals"))
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Disposition", `attachment; filename="book-hoard-proposals.json"`)
+		sendJSON(w, proposals)
+		return
 	case "/healthz":
 		send(w, http.StatusOK, "text/plain", []byte("ok"))
 		return

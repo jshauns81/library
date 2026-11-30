@@ -121,6 +121,7 @@
 {{if .State}}<span class="status {{.Badge}}">{{.State}}</span>{{end}}
 </div>
 {{if or .Blurb .LAN}}<p class="detail">{{.Blurb}}{{if .LAN}} <a class="tile-lan" href="{{.LAN}}" aria-label="{{.Name}} LAN">LAN</a>{{end}}</p>{{end}}
+{{if eq .ID "ollama"}}<p class="detail"><a href="/api/proposals/export">Export Proposals (JSON)</a></p>{{end}}
 {{if .Counts}}<div class="badges">{{range .Counts}}<span class="tag">{{.Label}} {{.Value}}</span>{{end}}</div>{{end}}
 {{if and .StaleSince .UpdatedAt}}<p class="detail stale">Stale since {{template "time" (pageTime .StaleSince $.Now)}}</p>
 {{else if .UpdatedAt}}<p class="detail">Updated {{template "time" (pageTime .UpdatedAt $.Now)}}</p>{{end}}

@@ -234,3 +234,19 @@ func EditionIdentifiers(book Identity) (isbn10, isbn13, asins []string) {
 	})
 	return
 }
+
+// FullAuthorAgreement requires a shared full name before accepting model evidence.
+func FullAuthorAgreement(left, right []string) bool {
+	for _, author := range left {
+		name := authorKey(author).full
+		if name == "" {
+			continue
+		}
+		for _, other := range right {
+			if name == authorKey(other).full {
+				return true
+			}
+		}
+	}
+	return false
+}

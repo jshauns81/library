@@ -57,3 +57,15 @@ ASIN conflict prevents a fallback to title and author. Syncthing uses the title
 and unordered author words from the transfer path. A surname-only folder needs
 a unique match with the same title and Format. Bookdrop can also supply
 identifiers.
+
+When Ollama is configured, the series refresh queues unresolved library copies in SQLite. Candidates come from
+Followed series and Hardcover lookups near the copy. A separate worker caches normalised Book embeddings by model
+and text hash, ranks candidates by cosine similarity, and asks Ollama about up to four Books. The chat request
+carries Book metadata and uses list positions for choices. SQLite also holds cached answers and the Proposal log.
+Reader identities are recorded only on answer events. If the host is unavailable for 24 hours, the worker releases
+waiting copies to the rule questions.
+
+An automatic Match requires full author agreement, a shared Series with the same Position, and a comparable length.
+Audiobook durations must be within 15% of a known duration and ebook page counts within 25% of a known count.
+When both comparisons are available, both must pass. Conflicting identifiers block automatic acceptance. Undo
+blocks automatic acceptance of that pairing on later refreshes, and a Reader can still settle it from Continue.

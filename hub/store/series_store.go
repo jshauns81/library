@@ -120,7 +120,10 @@ func (s *Store) CheckMatchSource(ctx context.Context, source, fingerprint string
 		return nil
 	}
 	if !slices.Contains(legacy, previous) {
-		for _, table := range []string{"match_proposals", "confirmed_matches", "rejected_pairings", "ownership_baseline"} {
+		if _, err := tx.ExecContext(ctx, "UPDATE model_proposals SET active = 0 WHERE source = ? AND active = 1", source); err != nil {
+			return err
+		}
+		for _, table := range []string{"match_proposals", "confirmed_matches", "rejected_pairings", "ownership_baseline", "model_match_undos"} {
 			if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE source = ?", source); err != nil {
 				return err
 			}
@@ -155,11 +158,13 @@ func (s *Store) ReplaceMatchResults(ctx context.Context, source string, items []
 }
 
 type MatchResults struct {
-	Items     []BookMatch
-	Issues    map[MatchIssue]bool
-	Journeys  map[string][]Arrival
-	Proposals []MatchProposal
-	Evaluated []int
+	Items            []BookMatch
+	Issues           map[MatchIssue]bool
+	Journeys         map[string][]Arrival
+	Proposals        []MatchProposal
+	Evaluated        []int
+	ModelEnabled     bool
+	ModelEvaluations []ModelEvaluation
 }
 
 func (s *Store) SaveMatchResults(ctx context.Context, source string, result MatchResults, now time.Time) error {
@@ -208,8 +213,14 @@ func (s *Store) SaveMatchResults(ctx context.Context, source string, result Matc
 		return err
 	}
 	for _, proposal := range result.Proposals {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO match_proposals VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-			source, proposal.ItemID, proposal.BookID, proposal.Title, proposal.Author, proposal.Ebook, proposal.Audiobook, proposal.Provenance); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO match_proposals VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			source, proposal.ItemID, proposal.BookID, proposal.Title, proposal.Author, proposal.Ebook, proposal.Audiobook,
+			proposal.Provenance, proposal.ModelKey, proposal.Preferred); err != nil {
+			return err
+		}
+	}
+	if result.ModelEnabled {
+		if err := saveModelEvaluations(ctx, tx, source, result.ModelEvaluations, now); err != nil {
 			return err
 		}
 	}

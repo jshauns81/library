@@ -18,14 +18,16 @@ func matchActionPath(key copyKey, bookID int) string {
 }
 
 type matchEvidence struct {
-	Service, Label, Provenance, Reader, UndoURL string
-	Answer                                      *store.MatchAnswer
+	Service, Label, Provenance, Reader, UndoURL, UndoAction string
+	Answer                                                  *store.MatchAnswer
 }
 
 func matchReason(provenance string) string {
 	switch provenance {
 	case match.Confirmed:
 		return "Confirmed Match"
+	case match.ModelAccepted:
+		return "Proposed by model, accepted automatically"
 	case match.Hardcover:
 		return "Hardcover ID"
 	case match.Edition:
@@ -65,9 +67,15 @@ func (h *Server) bookEvidence(ctx context.Context, id int, matched []store.BookM
 	}
 	var evidence []matchEvidence
 	for _, copy := range matched {
-		if copy.Provenance != match.Confirmed {
-			evidence = append(evidence, matchEvidence{Service: matchService(copy.Source), Label: matchReason(copy.Provenance)})
+		if copy.Provenance == match.Confirmed {
+			continue
 		}
+		entry := matchEvidence{Service: matchService(copy.Source), Label: matchReason(copy.Provenance)}
+		if copy.Provenance == match.ModelAccepted {
+			entry.UndoAction = "undo-model"
+			entry.UndoURL = matchActionPath(copyKey{copy.Source, copy.ItemID}, id) + "?confirm=" + entry.UndoAction
+		}
+		evidence = append(evidence, entry)
 	}
 	for i := range answers {
 		answer := &answers[i]
@@ -77,7 +85,7 @@ func (h *Server) bookEvidence(ctx context.Context, id int, matched []store.BookM
 		}
 		path := matchActionPath(copyKey{answer.Source, answer.ItemID}, id)
 		evidence = append(evidence, matchEvidence{Service: matchService(answer.Source), Label: label,
-			Provenance: matchReason(answer.Provenance), Reader: answer.Reader, Answer: answer, UndoURL: path + "?confirm=" + action})
+			Provenance: matchReason(answer.Provenance), Reader: answer.Reader, Answer: answer, UndoURL: path + "?confirm=" + action, UndoAction: action})
 	}
 	return evidence, nil
 }
@@ -170,6 +178,28 @@ func (h *Server) serveMatchAction(w http.ResponseWriter, r *http.Request, who re
 				break
 			}
 		}
+	case "undo-model":
+		if !who.Admin || title.URL == "" {
+			h.renderPageError(w, who, http.StatusNotFound)
+			return
+		}
+		confirmation.Cancel = title.URL
+		if r.Method == http.MethodPost {
+			err := h.series.db.UndoModelMatch(ctx, key.source, key.id, bookID, h.pageNow())
+			h.finishMatchAction(w, r, who, err, confirmation.Cancel)
+			return
+		}
+		matches, err := h.series.db.Matches(ctx)
+		if err != nil {
+			h.renderPageError(w, who, http.StatusServiceUnavailable)
+			return
+		}
+		for _, matched := range matches[bookID] {
+			if matched.Source == key.source && matched.ItemID == key.id && matched.Provenance == match.ModelAccepted {
+				confirmation.Label, confirmation.Heading, confirmation.Description = matchConfirmation(action, "", title.Title)
+				break
+			}
+		}
 	case "undo-confirmation", "undo-rejection":
 		if !who.Admin {
 			h.renderPageError(w, who, http.StatusNotFound)
@@ -180,7 +210,7 @@ func (h *Server) serveMatchAction(w http.ResponseWriter, r *http.Request, who re
 		}
 		confirmed := action == "undo-confirmation"
 		if r.Method == http.MethodPost {
-			err := h.series.db.UndoMatch(ctx, key.source, key.id, bookID, confirmed)
+			err := h.series.db.UndoMatch(ctx, key.source, key.id, bookID, confirmed, h.pageNow())
 			h.finishMatchAction(w, r, who, err, confirmation.Cancel)
 			return
 		}
@@ -217,6 +247,8 @@ func matchConfirmation(action, copy, book string) (label, heading, description s
 		return "Yes", "Confirm this Match?", "Match “" + copy + "” to “" + book + "” in Book Hoard."
 	case "match-no":
 		return "No", "Reject this pairing?", "Stop proposing “" + copy + "” for “" + book + "”."
+	case "undo-model":
+		return "Undo", "Undo this automatic Match?", "Re-evaluate the Match for “" + book + "”."
 	case "undo-confirmation":
 		return "Undo", "Undo this Confirmed Match?", "Re-evaluate the Match for “" + book + "”."
 	default:

@@ -166,6 +166,53 @@ var migrations = []string{`
 		owned_at INTEGER NOT NULL,
 		PRIMARY KEY (reader, book_id, format)
 	);
+`, `
+	ALTER TABLE match_proposals ADD COLUMN model_key TEXT NOT NULL DEFAULT '';
+	ALTER TABLE match_proposals ADD COLUMN preferred INTEGER NOT NULL DEFAULT 0;
+	CREATE TABLE model_embeddings (
+		model TEXT NOT NULL,
+		text_hash TEXT NOT NULL,
+		vector TEXT NOT NULL,
+		PRIMARY KEY (model, text_hash)
+	);
+	CREATE TABLE model_answers (
+		candidate_hash TEXT PRIMARY KEY,
+		result TEXT NOT NULL
+	);
+	CREATE TABLE model_proposals (
+		key TEXT PRIMARY KEY,
+		source TEXT NOT NULL,
+		item_id TEXT NOT NULL,
+		model TEXT NOT NULL,
+		embed_model TEXT NOT NULL,
+		evidence TEXT NOT NULL,
+		queued_at INTEGER NOT NULL,
+		active INTEGER NOT NULL,
+		assessed_at INTEGER,
+		result TEXT
+	);
+	CREATE INDEX model_proposals_queue ON model_proposals (model, embed_model, active, assessed_at, queued_at);
+	CREATE INDEX model_proposals_copy ON model_proposals (source, item_id, active);
+	CREATE TABLE model_proposal_events (
+		id INTEGER PRIMARY KEY,
+		proposal_key TEXT NOT NULL REFERENCES model_proposals(key),
+		outcome TEXT NOT NULL,
+		book_id INTEGER NOT NULL DEFAULT 0,
+		reader TEXT NOT NULL DEFAULT '',
+		at INTEGER NOT NULL
+	);
+	CREATE INDEX model_proposal_event_key ON model_proposal_events (proposal_key, outcome, book_id);
+	CREATE TABLE model_match_undos (
+		source TEXT NOT NULL,
+		item_id TEXT NOT NULL,
+		book_id INTEGER NOT NULL,
+		PRIMARY KEY (source, item_id, book_id)
+	);
+	CREATE TABLE model_host (
+		config_key TEXT PRIMARY KEY,
+		unavailable_since INTEGER,
+		checked_at INTEGER NOT NULL
+	);
 `}
 
 const LazyLibrarianID = "lazylibrarian"

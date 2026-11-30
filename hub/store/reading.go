@@ -13,6 +13,8 @@ import (
 type MatchProposal struct {
 	BookMatch
 	Title, Author string
+	ModelKey      string
+	Preferred     bool
 }
 
 type MatchAnswer struct {
@@ -50,8 +52,8 @@ func (s *Store) MatchAnswers(ctx context.Context, source string, bookID int) ([]
 
 func (s *Store) MatchProposals(ctx context.Context) ([]MatchProposal, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT source, item_id, book_id, title, author, ebook, audiobook, provenance
-		FROM match_proposals ORDER BY source, item_id, book_id
+		SELECT source, item_id, book_id, title, author, ebook, audiobook, provenance, model_key, preferred
+		FROM match_proposals ORDER BY source, item_id, preferred DESC, book_id
 	`)
 	if err != nil {
 		return nil, err
@@ -60,7 +62,7 @@ func (s *Store) MatchProposals(ctx context.Context) ([]MatchProposal, error) {
 	var proposals []MatchProposal
 	for rows.Next() {
 		var p MatchProposal
-		if err := rows.Scan(&p.Source, &p.ItemID, &p.BookID, &p.Title, &p.Author, &p.Ebook, &p.Audiobook, &p.Provenance); err != nil {
+		if err := rows.Scan(&p.Source, &p.ItemID, &p.BookID, &p.Title, &p.Author, &p.Ebook, &p.Audiobook, &p.Provenance, &p.ModelKey, &p.Preferred); err != nil {
 			return nil, err
 		}
 		proposals = append(proposals, p)
@@ -74,10 +76,10 @@ func (s *Store) AnswerMatch(ctx context.Context, source, item string, bookID int
 		return err
 	}
 	defer tx.Rollback()
-	var title, ebook, audio, provenance string
+	var title, ebook, audio, provenance, modelKey string
 	err = tx.QueryRowContext(ctx, `
-		SELECT title, ebook, audiobook, provenance FROM match_proposals WHERE source = ? AND item_id = ? AND book_id = ?
-	`, source, item, bookID).Scan(&title, &ebook, &audio, &provenance)
+		SELECT title, ebook, audiobook, provenance, model_key FROM match_proposals WHERE source = ? AND item_id = ? AND book_id = ?
+	`, source, item, bookID).Scan(&title, &ebook, &audio, &provenance, &modelKey)
 	if err != nil {
 		return err
 	}
@@ -108,28 +110,44 @@ func (s *Store) AnswerMatch(ctx context.Context, source, item string, bookID int
 			return err
 		}
 	}
+	if modelKey != "" {
+		outcome := "answered_no"
+		if confirmed {
+			outcome = "answered_yes"
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO model_proposal_events (proposal_key, outcome, book_id, reader, at)
+			VALUES (?, ?, ?, ?, ?)`, modelKey, outcome, bookID, reader, now.Unix()); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE model_proposals SET active = 0 WHERE source = ? AND item_id = ? AND active = 1", source, item); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
-func (s *Store) UndoMatch(ctx context.Context, source, item string, bookID int, confirmed bool) error {
+func (s *Store) UndoMatch(ctx context.Context, source, item string, bookID int, confirmed bool, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	query := "DELETE FROM rejected_pairings WHERE source = ? AND item_id = ? AND book_id = ?"
+	query := "DELETE FROM rejected_pairings WHERE source = ? AND item_id = ? AND book_id = ? RETURNING answered_at"
+	outcome := "answered_no"
 	if confirmed {
-		query = "DELETE FROM confirmed_matches WHERE source = ? AND item_id = ? AND book_id = ?"
+		query = "DELETE FROM confirmed_matches WHERE source = ? AND item_id = ? AND book_id = ? RETURNING answered_at"
+		outcome = "answered_yes"
 	}
-	result, err := tx.ExecContext(ctx, query, source, item, bookID)
-	if err != nil {
+	var answeredAt int64
+	if err := tx.QueryRowContext(ctx, query, source, item, bookID).Scan(&answeredAt); err != nil {
 		return err
 	}
-	if affected, err := result.RowsAffected(); err != nil || affected == 0 {
-		if err != nil {
-			return err
-		}
-		return ErrNotFound
+	if _, err := tx.ExecContext(ctx, `INSERT INTO model_proposal_events (proposal_key, outcome, book_id, at)
+		SELECT e.proposal_key, 'undone', e.book_id, ? FROM model_proposal_events e
+		JOIN model_proposals p ON p.key = e.proposal_key
+		WHERE p.source = ? AND p.item_id = ? AND e.book_id = ? AND e.outcome = ? AND e.at = ?
+		ORDER BY e.id DESC LIMIT 1`, now.Unix(), source, item, bookID, outcome, answeredAt); err != nil {
+		return err
 	}
 	if confirmed {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM series_matches WHERE source = ? AND item_id = ? AND book_id = ? AND provenance = ?",

@@ -26,14 +26,20 @@ type absItem struct {
 	Missing bool   `json:"isMissing"`
 	Invalid bool   `json:"isInvalid"`
 	Media   struct {
-		NumTracks   int    `json:"numTracks"`
-		EbookFormat string `json:"ebookFormat"`
+		Duration    float64 `json:"duration"`
+		NumTracks   int     `json:"numTracks"`
+		EbookFormat string  `json:"ebookFormat"`
 		Metadata    struct {
-			Title      string          `json:"title"`
-			AuthorName string          `json:"authorName"`
-			ISBN       string          `json:"isbn"`
-			ASIN       string          `json:"asin"`
-			Hardcover  json.RawMessage `json:"hardcoverId"`
+			Title      string `json:"title"`
+			AuthorName string `json:"authorName"`
+			SeriesName string `json:"seriesName"`
+			Series     []struct {
+				Name     string `json:"name"`
+				Sequence string `json:"sequence"`
+			} `json:"series"`
+			ISBN      string          `json:"isbn"`
+			ASIN      string          `json:"asin"`
+			Hardcover json.RawMessage `json:"hardcoverId"`
 		} `json:"metadata"`
 	} `json:"media"`
 }

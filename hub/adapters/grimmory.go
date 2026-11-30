@@ -37,6 +37,9 @@ type grimmoryPage struct {
 		Files       []grimmoryFile `json:"alternativeFormats"`
 		Metadata    struct {
 			Title            string          `json:"title"`
+			SeriesName       string          `json:"seriesName"`
+			SeriesNumber     json.RawMessage `json:"seriesNumber"`
+			PageCount        int             `json:"pageCount"`
 			Authors          []string        `json:"authors"`
 			ISBN10           string          `json:"isbn10"`
 			ISBN13           string          `json:"isbn13"`

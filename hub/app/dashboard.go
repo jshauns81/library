@@ -157,6 +157,18 @@ func (h *Server) dashboardTiles(who reader, services []service) []dashboardTile 
 		}
 		tiles = append(tiles, entry)
 	}
+	if who.Admin && who.Username != "" && h.series != nil && h.series.model != nil {
+		entry := dashboardTile{service: service{Name: "Ollama", Admin: true}, ID: ollamaID, Badge: "neutral", State: "Checking"}
+		if health := h.series.model.health.Load(); health != nil && !health.CheckedAt.IsZero() {
+			entry.UpdatedAt = timeOrNil(health.CheckedAt)
+			entry.Probe = &poll.Status{Up: health.UnavailableSince.IsZero()}
+			entry.Badge, entry.State = "up", "Reachable"
+			if !health.UnavailableSince.IsZero() {
+				entry.Badge, entry.State = "down", "Unavailable"
+			}
+		}
+		tiles = append(tiles, entry)
+	}
 	return tiles
 }
 

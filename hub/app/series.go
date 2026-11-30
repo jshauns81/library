@@ -47,6 +47,7 @@ type seriesHub struct {
 	catalogs       []seriesCatalog
 	lazy           *adapters.LazyLibrarian
 	bridge         *adapters.BookBridgeProgress
+	model          *modelService
 	wake           chan struct{}
 	lazyWake       chan struct{}
 	lazySlot       chan struct{}
@@ -72,6 +73,14 @@ func newSeriesHub(ctx context.Context, db *store.Store, clients upstreamClients,
 		loads:    make(chan int, 8), loading: make(map[int]seriesLoad),
 		positions: make(map[string]map[int]adapters.ReadPosition), bridgeCopies: make(map[string]map[string]adapters.ReadPosition)}
 	u := clients.upstreams
+	h.model = newModelService(u)
+	if h.model != nil {
+		health, err := db.ModelHealth(ctx, h.model.configKey)
+		if err != nil {
+			return nil, err
+		}
+		h.model.health.Store(&health)
+	}
 	if strings.TrimSpace(u.HardcoverToken) != "" {
 		source, err := adapters.NewHardcover(adapters.HardcoverEndpoint, u.HardcoverToken, u.Timeout)
 		if err == nil {
@@ -269,7 +278,11 @@ func (h *seriesHub) refresh(ctx context.Context, observedAt func() time.Time, at
 	if h.bridge != nil {
 		bridgeErr = h.pollBridge(ctx, observedAt)
 	}
-	prepared, discovered, discoveryErr := h.discoverReading(ctx, followed, now)
+	var nearby map[copyKey][]adapters.Book
+	if h.model != nil {
+		nearby = make(map[copyKey][]adapters.Book)
+	}
+	prepared, discovered, discoveryErr := h.discoverReading(ctx, followed, nearby, now)
 	observedHardcover := discovered != nil || discoveryErr != nil
 	hardcoverErr := discoveryErr
 	defer func() {
@@ -312,6 +325,14 @@ func (h *seriesHub) refresh(ctx context.Context, observedAt func() time.Time, at
 	if err != nil {
 		return err
 	}
+	var modelBooks *modelCatalogue
+	if h.model != nil {
+		active := make(map[copyKey]bool)
+		for key := range h.activeCopies() {
+			active[key] = true
+		}
+		modelBooks = proposalCatalogue(followed, nearby, active)
+	}
 	var workers sync.WaitGroup
 	var failed atomic.Bool
 	for _, catalog := range h.catalogs {
@@ -319,7 +340,7 @@ func (h *seriesHub) refresh(ctx context.Context, observedAt func() time.Time, at
 			catalog = cached
 		}
 		workers.Go(func() {
-			if err := h.refreshMatches(ctx, catalog, index, targets, observedAt); err != nil && ctx.Err() == nil {
+			if err := h.refreshMatches(ctx, catalog, index, targets, modelBooks, observedAt); err != nil && ctx.Err() == nil {
 				poll.LogFailure("match followed series "+catalog.id, err)
 				failed.Store(true)
 			}
@@ -337,7 +358,7 @@ func (h *seriesHub) refresh(ctx context.Context, observedAt func() time.Time, at
 	return errors.Join(matchErr, bridgeErr, discoveryErr, ctx.Err())
 }
 
-func (h *seriesHub) refreshMatches(ctx context.Context, catalog seriesCatalog, index matchIndex, targets journeyTargets, observedAt func() time.Time) error {
+func (h *seriesHub) refreshMatches(ctx context.Context, catalog seriesCatalog, index matchIndex, targets journeyTargets, modelBooks *modelCatalogue, observedAt func() time.Time) error {
 	library := catalog.id == absID || catalog.id == grimmoryID
 	if catalog.id == lazyLibrarianID {
 		if err := h.acquireLazy(ctx); err != nil {
@@ -367,6 +388,14 @@ func (h *seriesHub) refreshMatches(ctx context.Context, catalog seriesCatalog, i
 	rules := rulesByCopy(answers)
 	var matches []store.BookMatch
 	var proposals []store.MatchProposal
+	var modelEvaluations []store.ModelEvaluation
+	var modelUndos map[string]map[int]bool
+	if library && modelBooks != nil {
+		modelUndos, err = h.db.ModelUndos(ctx, catalog.id)
+		if err != nil {
+			return err
+		}
+	}
 	seen := make(map[string]bool)
 	issues := make(map[store.MatchIssue]bool)
 	var arrived map[string][]string
@@ -383,31 +412,57 @@ func (h *seriesHub) refreshMatches(ctx context.Context, catalog seriesCatalog, i
 			continue
 		}
 		seen[entry.ID] = true
-		rule := rules[copyKey{catalog.id, entry.ID}]
+		key := copyKey{catalog.id, entry.ID}
+		rule := rules[key]
 		decision := rule.resolve(index, entry.Identity())
+		var modelKey string
+		var preferred int
+		var modelWaiting bool
+		if library && modelBooks != nil && decision.ID == 0 {
+			evidence := modelBooks.evidence(key, entry, rule, decision)
+			var evaluated store.ModelEvaluation
+			decision, evaluated, preferred, err = h.model.decision(ctx, h.db, key, evidence, decision, modelUndos[entry.ID])
+			if err != nil {
+				return err
+			}
+			modelKey, modelWaiting = evaluated.Proposal.Key, evaluated.Pending
+			if modelKey != "" {
+				modelEvaluations = append(modelEvaluations, evaluated)
+			}
+		}
 		copy := store.BookMatch{BookID: decision.ID, Source: catalog.id, ItemID: entry.ID,
 			Ebook: entry.Ebook, Audiobook: entry.Audiobook, Provenance: decision.Provenance}
 		if decision.ID != 0 {
 			matches = append(matches, copy)
 		}
 		for candidate := range decision.Candidates {
-			issues[store.MatchIssue{BookID: candidate, Source: catalog.id, Reason: decision.Issue}] = true
+			if decision.Issue != "" {
+				issues[store.MatchIssue{BookID: candidate, Source: catalog.id, Reason: decision.Issue}] = true
+			}
 			if library {
 				proposal := copy
 				proposal.BookID, proposal.Provenance = candidate, decision.Evidence
-				proposals = append(proposals, store.MatchProposal{BookMatch: proposal, Title: entry.Title, Author: strings.Join(entry.Authors, ", ")})
+				proposals = append(proposals, store.MatchProposal{BookMatch: proposal, Title: entry.Title,
+					Author: strings.Join(entry.Authors, ", "), ModelKey: modelKey, Preferred: candidate == preferred})
 			}
 		}
 		for _, id := range arrived[entry.ID] {
 			arrivals[id] = append(arrivals[id], store.Arrival{ItemID: entry.ID, Ebook: entry.Ebook == "owned", Audiobook: entry.Audiobook == "owned"})
 		}
-		if library && decision.Issue != match.Ambiguous && (decision.ID != 0 || len(rule.rejected) == 0) {
+		if library && decision.Issue != match.Ambiguous && (decision.ID != 0 || (len(rule.rejected) == 0 && !modelWaiting && preferred == 0)) {
 			targets.match(entry, decision.ID, arrivals)
 		}
 	}
-	return h.db.SaveMatchResults(ctx, catalog.id, store.MatchResults{
+	err = h.db.SaveMatchResults(ctx, catalog.id, store.MatchResults{
 		Items: matches, Issues: issues, Journeys: arrivals, Proposals: proposals, Evaluated: index.IDs(),
+		ModelEnabled: library && modelBooks != nil, ModelEvaluations: modelEvaluations,
 	}, observedAt())
+	if err == nil && len(modelEvaluations) != 0 {
+		if health := h.model.health.Load(); health == nil || health.UnavailableSince.IsZero() {
+			h.model.signal()
+		}
+	}
+	return err
 }
 
 func (h *seriesHub) refreshBridge(ctx context.Context, _ matchIndex) error {

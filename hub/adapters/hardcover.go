@@ -41,6 +41,8 @@ type SeriesBook struct {
 type Book struct {
 	ID            int    `json:"id"`
 	Title         string `json:"title"`
+	Pages         int    `json:"pages,omitempty"`
+	AudioSeconds  int    `json:"audio_seconds,omitempty"`
 	Category      int    `json:"book_category_id"`
 	Partial       bool   `json:"is_partial_book"`
 	CanonicalID   int    `json:"canonical_id"`
@@ -52,12 +54,15 @@ type Book struct {
 		} `json:"author"`
 	} `json:"contributions"`
 	Editions []struct {
-		ISBN10 string `json:"isbn_10"`
-		ISBN13 string `json:"isbn_13"`
-		ASIN   string `json:"asin"`
+		ISBN10       string `json:"isbn_10"`
+		ISBN13       string `json:"isbn_13"`
+		ASIN         string `json:"asin"`
+		Pages        int    `json:"pages,omitempty"`
+		AudioSeconds int    `json:"audio_seconds,omitempty"`
 	} `json:"editions"`
 	Series []struct {
-		Series struct {
+		Position *float64 `json:"position,omitempty"`
+		Series   struct {
 			ID        int    `json:"id"`
 			Name      string `json:"name"`
 			Books     int    `json:"books_count"`
@@ -123,10 +128,10 @@ func (h *Hardcover) Search(ctx context.Context, name string) ([]SeriesInfo, erro
 }
 
 const bookFields = `
-    id title release_year release_date book_category_id is_partial_book canonical_id
+    id title release_year release_date book_category_id is_partial_book canonical_id pages audio_seconds
     contributions(where: {contributor_role: {slug: {_eq: "author"}}}) { author { name } }
     editions(where: {_or: [{isbn_10: {_is_null: false}}, {isbn_13: {_is_null: false}}, {asin: {_is_null: false}}]}) {
-      isbn_10 isbn_13 asin
+      isbn_10 isbn_13 asin pages audio_seconds
     }
 `
 
@@ -137,7 +142,7 @@ const memberFields = `
 
 const readingBooksQuery = `query ReadingBooks($where: books_bool_exp!) {
   books(where: $where, order_by: [{users_count: desc}, {id: asc}], limit: 50) {` + bookFields + `
-    book_series { series { id name books_count canonical_id } }
+    book_series { position series { id name books_count canonical_id } }
   }
 }`
 

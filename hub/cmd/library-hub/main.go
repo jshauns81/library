@@ -107,6 +107,9 @@ func loadOptions() (app.Options, error) {
 			BookBridgeProgressReaders:  os.Getenv("BOOKBRIDGE_PROGRESS_READERS"),
 			BookBridgeRemoteAuthHeader: os.Getenv("BOOKBRIDGE_REMOTE_AUTH_HEADER"),
 			HardcoverToken:             os.Getenv("HARDCOVER_TOKEN"),
+			OllamaURL:                  os.Getenv("OLLAMA_URL"),
+			OllamaModel:                os.Getenv("OLLAMA_MODEL"),
+			OllamaEmbedModel:           os.Getenv("OLLAMA_EMBED_MODEL"),
 			LibraryInterval:            libraryInterval, DownloadInterval: downloadInterval, Timeout: timeout,
 		},
 	}, nil

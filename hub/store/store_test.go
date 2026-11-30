@@ -234,7 +234,7 @@ func TestSnapshotDatabaseUpgradesFromHub0111(t *testing.T) {
 	db := testDB(t, path)
 	ctx := t.Context()
 	var version int
-	if err := db.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 4 {
+	if err := db.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != len(migrations) {
 		t.Fatalf("schema version = %d, error = %v", version, err)
 	}
 	saved, _, err := db.LoadSnapshot(ctx, "abs", "fixture")
@@ -271,5 +271,59 @@ func TestSnapshotDatabaseUpgradesFromHub0111(t *testing.T) {
 	answers, err := db.MatchAnswers(ctx, "abs", 31)
 	if err != nil || len(answers) != 1 || !answers[0].Confirmed || !answers[0].At.Equal(now) {
 		t.Fatalf("could not use new Match records: %+v, %v", answers, err)
+	}
+}
+
+func TestSnapshotDatabaseUpgradesFromHub0120(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub-v4.db")
+	old, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = old.Close() })
+	if _, err := old.Exec(migrations[0] + migrations[1] + migrations[2] + migrations[3] + `
+		PRAGMA user_version = 4;
+		INSERT INTO confirmed_matches VALUES ('abs', 'copy-one', 31, 'reader-one', 1767528000, 'The Moth Gate', 'isbn_asin');
+		INSERT INTO rejected_pairings VALUES ('abs', 'copy-two', 31, 'reader-one', 1767528000, 'Cipher Tide', 'title_author');
+		INSERT INTO match_proposals VALUES ('abs', 'copy-two', 32, 'Cipher Tide', 'Example Writer', '', 'owned', 'title_author');
+		INSERT INTO series_matches VALUES (31, 'abs', 'copy-one', '', 'owned', 'confirmed');
+		INSERT INTO bridge_positions VALUES ('fixture', 'reader-one', 'copy-one', 0.25, 1767528000, 1767528000);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db := testDB(t, path)
+	ctx := t.Context()
+	var version int
+	if err := db.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != len(migrations) {
+		t.Fatalf("schema version = %d, error = %v", version, err)
+	}
+	answers, err := db.MatchAnswers(ctx, "abs", 31)
+	if err != nil || len(answers) != 2 || !answers[0].Confirmed || answers[1].Confirmed {
+		t.Fatalf("answers not preserved: %+v, %v", answers, err)
+	}
+	proposals, err := db.MatchProposals(ctx)
+	if err != nil || len(proposals) != 1 || proposals[0].BookID != 32 || proposals[0].ModelKey != "" || proposals[0].Preferred {
+		t.Fatalf("rule question not preserved: %+v, %v", proposals, err)
+	}
+	positions, err := db.BridgePositions(ctx, "fixture", "reader-one")
+	if err != nil || positions["copy-one"].Fraction != 0.25 {
+		t.Fatalf("progress not preserved: %+v, %v", positions, err)
+	}
+	now := time.Date(2026, 1, 4, 12, 30, 0, 0, time.UTC)
+	if err := db.AnswerMatch(ctx, "abs", "copy-two", 32, "reader-one", true, now); err != nil {
+		t.Fatal(err)
+	}
+	matches, err := db.Matches(ctx)
+	if err != nil || len(matches[31]) != 1 || len(matches[32]) != 1 ||
+		matches[31][0].Provenance != "confirmed" || matches[32][0].Provenance != "confirmed" {
+		t.Fatalf("confirmed Matches after upgrade: %+v, %v", matches, err)
+	}
+	log, err := db.ModelProposalLog(ctx)
+	if err != nil || len(log) != 0 {
+		t.Fatalf("rule-only answers appeared in the model log: %+v, %v", log, err)
 	}
 }

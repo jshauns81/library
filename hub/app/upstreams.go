@@ -33,6 +33,7 @@ type Upstreams struct {
 	LazyLibrarianURL, LazyAPIKey               string
 	BookBridgeURL, BookBridgeProgressReaders   string
 	BookBridgeRemoteAuthHeader, HardcoverToken string
+	OllamaURL, OllamaModel, OllamaEmbedModel   string
 	LibraryInterval, DownloadInterval, Timeout time.Duration
 }
 

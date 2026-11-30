@@ -85,7 +85,7 @@ func TestJourneyTransitionsRestartAndRetention(t *testing.T) {
 		emit(adapters.CatalogBook{ID: "20", HardcoverID: 101, Ebook: "owned"})
 		return errors.New("synthetic partial catalogue failure")
 	}}
-	if err := h.refreshMatches(t.Context(), ebookShelf, index, targets, func() time.Time { return arrived }); err == nil {
+	if err := h.refreshMatches(t.Context(), ebookShelf, index, targets, nil, func() time.Time { return arrived }); err == nil {
 		t.Fatal("partial catalogue refresh should fail")
 	}
 	if current, _ := testJourney(t, db, source, "oz", "ebook"); current.Stage != store.StageDownloading {
@@ -96,7 +96,7 @@ func TestJourneyTransitionsRestartAndRetention(t *testing.T) {
 		return nil
 	}
 	for _, at := range []time.Time{arrived, arrived.Add(time.Minute)} {
-		if err := h.refreshMatches(t.Context(), ebookShelf, index, targets, func() time.Time { return at }); err != nil {
+		if err := h.refreshMatches(t.Context(), ebookShelf, index, targets, nil, func() time.Time { return at }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -267,7 +267,7 @@ func TestJourneyPagesAndNeedsAttention(t *testing.T) {
 			Authors: []string{"L. Frank Baum"}, Audiobook: "owned"})
 		return nil
 	}}
-	if err := h.series.refreshMatches(t.Context(), catalog, index, targets, func() time.Time { return now }); err != nil {
+	if err := h.series.refreshMatches(t.Context(), catalog, index, targets, nil, func() time.Time { return now }); err != nil {
 		t.Fatal(err)
 	}
 
@@ -484,7 +484,7 @@ func TestAcquisitionBookUsesEnrichedHardcoverIDForProgress(t *testing.T) {
 		emit(adapters.CatalogBook{ID: "27", HardcoverID: 702, Ebook: "owned"})
 		return nil
 	}}
-	if err := h.series.refreshMatches(t.Context(), catalog, index, targets, func() time.Time { return journeyTestTime }); err != nil {
+	if err := h.series.refreshMatches(t.Context(), catalog, index, targets, nil, func() time.Time { return journeyTestTime }); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.series.refreshBridge(t.Context(), index); err != nil {
@@ -525,7 +525,7 @@ func TestJourneyOutsideFollowedSeriesRetainsAllOwningServiceLinks(t *testing.T) 
 			emit(copy)
 			return nil
 		}}
-		if err := h.series.refreshMatches(t.Context(), catalog, index, targets, func() time.Time { return at.Add(time.Hour) }); err != nil {
+		if err := h.series.refreshMatches(t.Context(), catalog, index, targets, nil, func() time.Time { return at.Add(time.Hour) }); err != nil {
 			t.Fatal(err)
 		}
 		if j, _ := testJourney(t, db, h.series.journeySource, want.Book.ID, want.Format); source == absID && j.Stage != store.StageDownloading {
@@ -555,7 +555,7 @@ func TestJourneyMatchIssueResolution(t *testing.T) {
 		return nil
 	}}
 	clock := func() time.Time { return journeyTestTime }
-	if err := h.series.refreshMatches(t.Context(), catalog, index, journeyTargets{}, clock); err != nil {
+	if err := h.series.refreshMatches(t.Context(), catalog, index, journeyTargets{}, nil, clock); err != nil {
 		t.Fatal(err)
 	}
 	issues, err := db.MatchIssues(t.Context())
@@ -566,7 +566,7 @@ func TestJourneyMatchIssueResolution(t *testing.T) {
 		emit(adapters.CatalogBook{ID: "ambiguous", HardcoverID: 101, ISBNs: []string{"9780000000019"}, Audiobook: "owned"})
 		return nil
 	}
-	if err := h.series.refreshMatches(t.Context(), catalog, index, journeyTargets{}, clock); err != nil {
+	if err := h.series.refreshMatches(t.Context(), catalog, index, journeyTargets{}, nil, clock); err != nil {
 		t.Fatal(err)
 	}
 	if issues, err := db.MatchIssues(t.Context()); err != nil || len(issues) != 0 {
@@ -585,7 +585,7 @@ func TestCommonTitleAcrossLargeCatalogDoesNotCreateMatchIssues(t *testing.T) {
 		}
 		return nil
 	}}
-	if err := h.series.refreshMatches(t.Context(), catalog, index, journeyTargets{}, func() time.Time { return journeyTestTime }); err != nil {
+	if err := h.series.refreshMatches(t.Context(), catalog, index, journeyTargets{}, nil, func() time.Time { return journeyTestTime }); err != nil {
 		t.Fatal(err)
 	}
 	if issues, err := db.MatchIssues(t.Context()); err != nil || len(issues) != 0 {

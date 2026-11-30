@@ -247,7 +247,7 @@ func TestJourneyObserversAndBookdropAttention(t *testing.T) {
 		emit(book)
 		return nil
 	}}
-	if err := h.series.refreshMatches(t.Context(), library, index, targets, clock.Now); err != nil {
+	if err := h.series.refreshMatches(t.Context(), library, index, targets, nil, clock.Now); err != nil {
 		t.Fatal(err)
 	}
 	if j, steps := testJourney(t, db, source, "harbor", "ebook"); j.Stage != store.StageLibrary || j.Hidden || len(steps) != 5 {

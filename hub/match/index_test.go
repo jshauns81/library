@@ -103,7 +103,7 @@ func TestIncludesAuthor(t *testing.T) {
 
 func TestProvenanceRank(t *testing.T) {
 	for provenance, want := range map[string]int{
-		Hardcover: 4, Edition: 3, TitleAuthor: 2, "": 0, "other": 0,
+		Confirmed: 6, Hardcover: 5, Edition: 4, TitleAuthor: 3, NormalizedTitleAuthor: 2, ModelAccepted: 1, "": 0, "other": 0,
 	} {
 		if got := ProvenanceRank(provenance); got != want {
 			t.Errorf("ProvenanceRank(%q) = %d, want %d", provenance, got, want)

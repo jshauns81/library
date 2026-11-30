@@ -220,6 +220,9 @@ func (h *Server) journeyOverview(ctx context.Context, services []dashboardTile) 
 	tiles := make(map[string]service, len(services))
 	now := h.pageNow()
 	for _, tile := range services {
+		if tile.ID == ollamaID {
+			continue
+		}
 		tiles[tile.ID] = tile.service
 		queue := tile.bookdropQueue
 		if queue.Count > 0 && !queue.OldestAt.IsZero() && now.Sub(queue.OldestAt) > h.journeyLimits.bookdropLimit() {

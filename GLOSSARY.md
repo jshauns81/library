@@ -16,7 +16,7 @@ _Avoid_: Owner, superuser
 ## Services
 
 **Service**:
-One of the separate applications Book Hoard reads from: Grimmory, Audiobookshelf, BookBridge or LazyLibrarian.
+A separate application Book Hoard connects to, such as Grimmory, Audiobookshelf, BookBridge, LazyLibrarian or Ollama.
 _Avoid_: App, backend, upstream (in user-facing text)
 
 **Grimmory**:
@@ -34,6 +34,9 @@ _Avoid_: KOSync bridge, sync server
 **LazyLibrarian**:
 The Service that finds and downloads wanted books on the seedbox.
 _Avoid_: The arr, downloader
+
+**Ollama**:
+The optional local Service whose models shortlist Books and propose Matches for Book Hoard.
 
 **Hardcover**:
 The external book catalogue that supplies series membership, reading order and book categories.
@@ -109,9 +112,13 @@ A Match a Reader settled by answering a question. It outranks all other evidence
 A Reader's answer that a copy is not a Book. The hub never proposes that pairing again.
 
 **Proposal**:
-A candidate Match from the matching rules or the local model, waiting for an answer. A Proposal is applied without
-asking only when the model's choice and the hard evidence (author, Series Position, plausible length) agree.
+A candidate Match from the matching rules or the local model. A model Proposal can be accepted automatically when
+the model's choice and the hard evidence (author, Series Position, plausible length) agree. Otherwise the hub can ask
+the Reader on their Continue card.
 _Avoid_: Suggestion, guess
+
+**Proposal log**:
+The Admin record of model Proposals, their evidence and their outcomes, including Reader answers and Undo.
 
 ## Journey
 

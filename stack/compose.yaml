@@ -87,7 +87,7 @@ services:
     restart: unless-stopped
 
   library-hub:
-    image: ghcr.io/jshauns81/library-hub:0.12.1   # pin the digest once the release workflow publishes it
+    image: ghcr.io/jshauns81/library-hub:0.13.0   # pin the digest once the release workflow publishes it
     container_name: library-hub
     read_only: true
     cap_drop: [ALL]
@@ -122,6 +122,9 @@ services:
       - BOOKBRIDGE_PROGRESS_READERS=${BOOKBRIDGE_PROGRESS_READERS:-}
       - BOOKBRIDGE_REMOTE_AUTH_HEADER=${BOOKBRIDGE_REMOTE_AUTH_HEADER:-X-authentik-username}
       - HARDCOVER_TOKEN=${HARDCOVER_TOKEN:-}
+      - OLLAMA_URL=${OLLAMA_URL:-}
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-}
+      - OLLAMA_EMBED_MODEL=${OLLAMA_EMBED_MODEL:-}
     volumes:
       - ${APPDATA}/library-hub/app/services.json:/config/services.json:ro
       - library-hub-data:/data         # named volume: Docker seeds it with the image's 99:100 /data

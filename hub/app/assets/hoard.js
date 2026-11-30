@@ -43,6 +43,7 @@ function prepareDialog() {
     want: (book) => ['Want this Book?', `Add “${book}” to LazyLibrarian as Wanted.`],
     'match-yes': (book, copy) => ['Confirm this Match?', `Match “${copy}” to “${book}” in Book Hoard.`, 'Yes'],
     'match-no': (book, copy) => ['Reject this pairing?', `Stop proposing “${copy}” for “${book}”.`],
+    'undo-model': (book) => ['Undo this automatic Match?', `Re-evaluate the Match for “${book}”.`],
     'undo-confirmation': (book) => ['Undo this Confirmed Match?', `Re-evaluate the Match for “${book}”.`],
     'undo-rejection': (book) => ['Undo this Rejected pairing?', `Re-evaluate the Match for “${book}”.`]
   };

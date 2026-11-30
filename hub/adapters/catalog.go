@@ -3,6 +3,7 @@ package adapters
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -17,6 +18,9 @@ type CatalogBook struct {
 	HardcoverID      int
 	ISBNs, ASINs     []string
 	Ebook, Audiobook string
+	Series           []BookPosition
+	Pages            int
+	Duration         float64
 }
 
 func (b CatalogBook) Identity() match.Identity {
@@ -60,7 +64,14 @@ func (a *Audiobookshelf) Catalog(ctx context.Context, emit func(CatalogBook)) er
 				meta := value.Media.Metadata
 				entry := CatalogBook{ID: value.ID, Title: meta.Title, Authors: match.CatalogueAuthors(meta.AuthorName),
 					ISBNs: []string{meta.ISBN}, ASINs: []string{meta.ASIN}, HardcoverID: match.HardcoverID(string(meta.Hardcover))}
+				for _, series := range meta.Series {
+					entry.Series = append(entry.Series, BookPosition{Series: series.Name, Position: parsePosition(series.Sequence)})
+				}
+				if len(entry.Series) == 0 && meta.SeriesName != "" {
+					entry.Series = []BookPosition{{Series: meta.SeriesName}}
+				}
 				if value.Media.NumTracks > 0 {
+					entry.Duration = value.Media.Duration
 					entry.Audiobook = "owned"
 				}
 				if value.Media.EbookFormat != "" {
@@ -106,6 +117,10 @@ func (g *Grimmory) Catalog(ctx context.Context, emit func(CatalogBook)) error {
 			entry := CatalogBook{ID: strconv.Itoa(value.ID), Title: title, Authors: meta.Authors,
 				HardcoverID: match.HardcoverID(string(meta.HardcoverBookID)),
 				ISBNs:       []string{meta.ISBN10, meta.ISBN13}, ASINs: []string{meta.ASIN}}
+			entry.Pages = meta.PageCount
+			if meta.SeriesName != "" {
+				entry.Series = []BookPosition{{Series: meta.SeriesName, Position: parsePosition(string(meta.SeriesNumber))}}
+			}
 			if entry.HardcoverID == 0 {
 				entry.HardcoverID = match.HardcoverID(string(meta.HardcoverSnakeID))
 			}
@@ -128,6 +143,14 @@ func (g *Grimmory) Catalog(ctx context.Context, emit func(CatalogBook)) error {
 			return nil
 		}
 	}
+}
+
+func parsePosition(raw string) *float64 {
+	position, err := strconv.ParseFloat(strings.Trim(strings.TrimSpace(raw), `"`), 64)
+	if err != nil || math.IsNaN(position) || math.IsInf(position, 0) || position < 0 {
+		return nil
+	}
+	return &position
 }
 
 func (b *CatalogBook) addGrimmoryFile(kind string) {

@@ -80,7 +80,7 @@ func TestContinueQuestionAnswersAndAdminUndo(t *testing.T) {
 	}}
 	refresh := func() {
 		t.Helper()
-		if err := h.series.refreshMatches(t.Context(), catalog, index, journeyTargets{}, func() time.Time { return now }); err != nil {
+		if err := h.series.refreshMatches(t.Context(), catalog, index, journeyTargets{}, nil, func() time.Time { return now }); err != nil {
 			t.Fatal(err)
 		}
 	}

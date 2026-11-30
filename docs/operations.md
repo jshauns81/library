@@ -83,7 +83,7 @@ Run `docker logs library-hub 2>&1 | grep 'library-hub started'` and compare the
 version with the footer. With all sources configured, the line looks like this.
 
 ```text
-library-hub started version="0.12.1" port=8080 db_path="/data/hub.db" sources="abs, grimmory, lazylibrarian, bridge, Bookdrop, Syncthing, Hardcover, BookBridge progress" trusted_proxies=restricted
+library-hub started version="0.13.0" port=8080 db_path="/data/hub.db" sources="abs, grimmory, lazylibrarian, bridge, Bookdrop, Syncthing, Hardcover, BookBridge progress, Ollama" trusted_proxies=restricted
 ```
 
 The source list shows which jobs were enabled. Check **Needs attention** to see
@@ -150,6 +150,19 @@ Explicitly setting `HUB_ALLOW_ANY_PEER=true` overrides the list, logs
    GUI or REST listener and that the key and folder IDs belong to that
    instance. The hub checks `GET /rest/db/status` and, while a folder is
    syncing, `GET /rest/db/need`. An idle folder can be healthy with no Syncing card.
+
+### Ollama Proposals
+
+1. On the existing Ollama host, install a local chat model that supports structured output and a local
+   embedding model. Use their installed names, including tags where applicable.
+2. Set `OLLAMA_URL` to the native API base reachable from the hub container, for example
+   `http://ollama.lan:11434`. Set `OLLAMA_MODEL` and `OLLAMA_EMBED_MODEL` to the two installed names.
+   Leave `OLLAMA_URL` empty to use rules and Continue questions alone.
+3. Redeploy the hub with those settings. On Home, the Admin-only **Ollama** Service tile reports whether
+   the models are reachable. The hub keeps retrying during an outage. A 24-hour outage releases waiting
+   copies to the usual rule questions.
+4. Use **Export Proposals (JSON)** on that tile to review evidence, model reasons and outcomes. Reader
+   identifiers appear on answer events. Treat the export as household data.
 
 ### Needs attention
 

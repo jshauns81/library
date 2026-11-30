@@ -149,12 +149,14 @@ before they reach Audiobookshelf.
   use Want this on Up next. Series and Book pages retain their acquisition details.
 - **0.12.1** asks when Series or trailing numbers leave a Match uncertain, restores Admin Undo for stored answers,
   preserves Hardcover refresh failures, and loads saved BookBridge progress at startup.
+- **0.13.0** adds optional Ollama Proposals for unresolved Matches. The hub ranks candidates by embedding similarity,
+  automatically accepts a pick backed by hard evidence, and puts other picks first in the Continue question. Model
+  work waits during an outage and falls back to rule questions after 24 hours. Admins can see Ollama health, Undo
+  an automatic Match and export the Proposal log.
 
 ## What's next
 
-1. **0.13.0**: local-model Proposals with embedding shortlists, automatic acceptance when hard evidence agrees, the
-   Proposal log and its Admin export.
-2. **0.14.0**: the Weave on Book and Series pages.
-3. Later: observe Audiobook inbox through a status file, verify Syncing observations with the
+1. **0.14.0**: the Weave on Book and Series pages.
+2. Later: observe Audiobook inbox through a status file, verify Syncing observations with the
    [operations recipe](operations.md#syncthing), show e-reader Books BookBridge has not paired once it exposes them,
    and alternate Reading orders.
