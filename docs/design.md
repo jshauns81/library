@@ -147,6 +147,8 @@ before they reach Audiobookshelf.
 - **0.12.0** adds title normalisation, on-card Match questions with durable answers and Admin Undo, and automatic
   following of the most specific Series. Continue merges Formats and adds Up next, Arrived and Coming. Admins can
   use Want this on Up next. Series and Book pages retain their acquisition details.
+- **0.12.1** asks when Series or trailing numbers leave a Match uncertain, restores Admin Undo for stored answers,
+  preserves Hardcover refresh failures, and loads saved BookBridge progress at startup.
 
 ## What's next
 

@@ -79,6 +79,9 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 			}
 			h.series.bridgeCopies[username] = positions
 		}
+		if err := h.series.matchBridge(startup); err != nil {
+			poll.LogFailure("match saved BookBridge positions", err)
+		}
 	}
 
 	runCtx, stop := context.WithCancel(ctx)

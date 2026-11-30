@@ -10,7 +10,6 @@ import (
 
 	"github.com/jshauns81/library/hub/adapters"
 	"github.com/jshauns81/library/hub/match"
-	"github.com/jshauns81/library/hub/poll"
 	"github.com/jshauns81/library/hub/store"
 )
 
@@ -261,9 +260,5 @@ func (h *seriesHub) discoverReading(ctx context.Context, followed []store.Cached
 			}
 		}
 	}
-	err = errors.Join(failures...)
-	if ctx.Err() == nil {
-		h.observerHealth.Record(poll.HardcoverObserver, err)
-	}
-	return prepared, discovered, err
+	return prepared, discovered, errors.Join(failures...)
 }

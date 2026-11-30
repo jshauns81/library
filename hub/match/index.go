@@ -22,7 +22,8 @@ const (
 type strength int
 
 const (
-	normalizedScore strength = iota + 1
+	questionScore strength = iota + 1
+	normalizedScore
 	surnameScore
 	fullNameScore
 	editionScore
@@ -56,6 +57,12 @@ type titleAuthor struct {
 	title, author string
 }
 
+type normalizedCandidate[K comparable] struct {
+	id         K
+	number     string
+	standalone bool
+}
+
 type Index[K comparable] struct {
 	books            map[K]int
 	hardcover        map[int]map[K]bool
@@ -64,17 +71,18 @@ type Index[K comparable] struct {
 	shortNames       map[titleAuthor]map[K]bool
 	surnames         map[titleAuthor]map[K]bool
 	authorLasts      map[string]bool
-	normalized       map[titleAuthor]map[K]bool
+	normalized       map[titleAuthor]map[normalizedCandidate[K]]bool
 	seriesNames      map[string]bool
-	seriesNormalized map[seriesTitleAuthor]map[K]bool
+	seriesNormalized map[seriesTitleAuthor]map[normalizedCandidate[K]]bool
 }
 
 func NewIndex[K comparable]() *Index[K] {
 	return &Index[K]{
 		books: make(map[K]int), hardcover: make(map[int]map[K]bool), editions: make(map[string]map[K]bool),
 		fullNames: make(map[titleAuthor]map[K]bool), shortNames: make(map[titleAuthor]map[K]bool),
-		surnames: make(map[titleAuthor]map[K]bool), normalized: make(map[titleAuthor]map[K]bool), authorLasts: make(map[string]bool),
-		seriesNames: make(map[string]bool), seriesNormalized: make(map[seriesTitleAuthor]map[K]bool),
+		surnames: make(map[titleAuthor]map[K]bool), authorLasts: make(map[string]bool),
+		seriesNames: make(map[string]bool), normalized: make(map[titleAuthor]map[normalizedCandidate[K]]bool),
+		seriesNormalized: make(map[seriesTitleAuthor]map[normalizedCandidate[K]]bool),
 	}
 }
 
@@ -97,6 +105,8 @@ func (x *Index[K]) Add(id K, book Identity) {
 	book.editionKeys(func(key string) { add(x.editions, key, id) })
 
 	title := titleKey(book.Title)
+	series := titleKey(book.Series)
+	normalized, number := normalizedTitle(book.Title, book.Series)
 	for _, author := range book.Authors {
 		name := authorKey(author)
 		if name.last == "" {
@@ -112,12 +122,13 @@ func (x *Index[K]) Add(id K, book Identity) {
 			add(x.shortNames, key, id)
 		} else {
 			add(x.fullNames, titleAuthor{title, name.full}, id)
-			if series := titleKey(book.Series); series != "" {
-				if normalized := NormalizedTitle(book.Title, book.Series); normalized != "" {
-					author := titleAuthor{normalized, name.full}
+			if normalized != "" {
+				key := titleAuthor{normalized, name.full}
+				candidate := normalizedCandidate[K]{id: id, number: number, standalone: series == ""}
+				add(x.normalized, key, candidate)
+				if series != "" {
 					x.seriesNames[series] = true
-					add(x.normalized, author, id)
-					add(x.seriesNormalized, seriesTitleAuthor{series, author}, id)
+					add(x.seriesNormalized, seriesTitleAuthor{series, key}, candidate)
 				}
 			}
 		}
@@ -147,7 +158,7 @@ func provenance(score strength) string {
 		return Hardcover
 	case editionScore:
 		return Edition
-	case normalizedScore:
+	case normalizedScore, questionScore:
 		return NormalizedTitleAuthor
 	default:
 		return TitleAuthor
@@ -185,14 +196,30 @@ func (x *Index[K]) Resolve(alternatives ...Identity) Decision[K] {
 	disqualified := make(map[K]bool)
 	var conflicts evidence[K]
 	for _, book := range alternatives {
+		considerOne := func(id K, score strength) {
+			if known := x.books[id]; known > 0 && book.HardcoverID > 0 && known != book.HardcoverID {
+				conflicts.add(id, score)
+				disqualified[id] = true
+			} else {
+				scores[id] = max(scores[id], score)
+			}
+		}
 		consider := func(ids map[K]bool, score strength) {
 			for id := range ids {
-				if known := x.books[id]; known > 0 && book.HardcoverID > 0 && known != book.HardcoverID {
-					conflicts.add(id, score)
-					disqualified[id] = true
-				} else {
-					scores[id] = max(scores[id], score)
+				considerOne(id, score)
+			}
+		}
+		considerNormalized := func(candidates map[normalizedCandidate[K]]bool, number string) {
+			for candidate := range candidates {
+				// Unnumbered standalone titles still require an exact title.
+				if candidate.standalone && number == "" && candidate.number == "" {
+					continue
 				}
+				score := normalizedScore
+				if number != candidate.number {
+					score = questionScore
+				}
+				considerOne(candidate.id, score)
 			}
 		}
 		hardcover := x.hardcover[book.HardcoverID]
@@ -216,15 +243,26 @@ func (x *Index[K]) Resolve(alternatives ...Identity) Decision[K] {
 				consider(x.fullNames[titleAuthor{title, name.full}], fullNameScore)
 				consider(x.shortNames[key], surnameScore)
 				prefix := TitleSeriesPrefix(book.Title)
-				series := titleKey(prefix)
+				prefixKey := titleKey(prefix)
+				series := prefixKey
 				if !x.seriesNames[series] {
 					series = titleKey(seriesNumber.ReplaceAllString(prefix, ""))
 				}
 				if x.seriesNames[series] {
-					key := titleAuthor{NormalizedTitle(book.Title, prefix), name.full}
-					consider(x.seriesNormalized[seriesTitleAuthor{series, key}], normalizedScore)
+					title, number := normalizedTitle(book.Title, prefix)
+					key := titleAuthor{title, name.full}
+					considerNormalized(x.seriesNormalized[seriesTitleAuthor{series, key}], number)
+					// The apparent Series prefix may be the Book's title.
+					title, number = normalizedTitle(book.Title, "")
+					key = titleAuthor{title, name.full}
+					considerNormalized(x.seriesNormalized[seriesTitleAuthor{series, key}], number)
+					if prefixKey != title {
+						key = titleAuthor{prefixKey, name.full}
+						considerNormalized(x.seriesNormalized[seriesTitleAuthor{series, key}], number)
+					}
 				} else {
-					consider(x.normalized[titleAuthor{NormalizedTitle(book.Title, book.Series), name.full}], normalizedScore)
+					title, number := normalizedTitle(book.Title, book.Series)
+					considerNormalized(x.normalized[titleAuthor{title, name.full}], number)
 				}
 			}
 		}
@@ -244,6 +282,9 @@ func (x *Index[K]) Resolve(alternatives ...Identity) Decision[K] {
 			return Decision[K]{Candidates: conflicts.ids, Issue: Conflict, Evidence: provenance(conflicts.score)}
 		}
 	case 1:
+		if matched.score == questionScore {
+			return Decision[K]{Candidates: matched.ids, Issue: Ambiguous, Evidence: provenance(matched.score)}
+		}
 		for id := range matched.ids {
 			return Decision[K]{ID: id, Provenance: provenance(matched.score)}
 		}

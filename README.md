@@ -83,4 +83,4 @@ Defaults below are for the hub process. The supplied Compose stack defaults `HUB
 - [Architecture](docs/architecture.md) and [operations](docs/operations.md)
 - [Hub development, API connections, and smoke test](hub/README.md)
 
-GitHub-hosted CI runs Go formatting, vet, staticcheck, race tests, both Compose config checks, a hub image build, and the leak scan. Annotated `vX.Y.Z` tags publish hub images to GHCR. The supplied Compose stack uses hub `0.12.0`.
+GitHub-hosted CI runs Go formatting, vet, staticcheck, race tests, both Compose config checks, a hub image build, and the leak scan. Annotated `vX.Y.Z` tags publish hub images to GHCR. The supplied Compose stack uses hub `0.12.1`.

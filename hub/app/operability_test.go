@@ -102,6 +102,11 @@ func TestOpenAndCloseWithAllObservers(t *testing.T) {
 	}, nil, nil, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
+	now := time.Now()
+	if err := db.SaveBridgePositions(t.Context(), hashSource(upstream.URL, ""), "fixture-reader",
+		map[string]adapters.ReadPosition{"fixture-audio": {Fraction: 0.42, At: now}}, now); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -131,6 +136,12 @@ func TestOpenAndCloseWithAllObservers(t *testing.T) {
 	slices.Sort(observed)
 	if !slices.Equal(observed, want) {
 		t.Fatalf("started observers = %v, want %v", observed, want)
+	}
+	h.series.bridgeMutex.RLock()
+	position := h.series.positions["fixture-reader"][101]
+	h.series.bridgeMutex.RUnlock()
+	if position.Fraction != 0.42 {
+		t.Errorf("saved BookBridge position during refresh = %+v", position)
 	}
 
 	closed := make(chan error, 1)

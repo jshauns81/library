@@ -9,7 +9,42 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jshauns81/library/hub/match"
 )
+
+func TestHardcoverReadingLookupIncludesNumberedTitles(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Variables struct {
+				Where struct {
+					Filters []struct {
+						Title map[string]string
+					} `json:"_or"`
+				}
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode Hardcover query: %v", err)
+		}
+		for _, filter := range request.Variables.Where.Filters {
+			if filter.Title["_ilike"] == "The Moth Gate,%" {
+				fmt.Fprint(w, `{"data":{"books":[{"id":32,"title":"The Moth Gate, Part 2"}]}}`)
+				return
+			}
+		}
+		fmt.Fprint(w, `{"data":{"books":[]}}`)
+	}))
+	defer upstream.Close()
+	h, err := NewHardcover(upstream.URL, "fixture-token", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	books, err := h.ReadingBooks(t.Context(), match.Identity{Title: "The Moth Gate, Part 2 (Unabridged)", Authors: []string{"Example Writer"}})
+	if err != nil || len(books) != 1 || books[0].ID != 32 {
+		t.Fatalf("ReadingBooks = %+v, %v, want the numbered Book", books, err)
+	}
+}
 
 func TestHardcoverSeriesPagination(t *testing.T) {
 	var requests atomic.Int32

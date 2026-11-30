@@ -171,11 +171,13 @@ func (h *Server) serveMatchAction(w http.ResponseWriter, r *http.Request, who re
 			}
 		}
 	case "undo-confirmation", "undo-rejection":
-		if !who.Admin || title.URL == "" {
+		if !who.Admin {
 			h.renderPageError(w, who, http.StatusNotFound)
 			return
 		}
-		confirmation.Cancel = title.URL
+		if title.URL != "" {
+			confirmation.Cancel = title.URL
+		}
 		confirmed := action == "undo-confirmation"
 		if r.Method == http.MethodPost {
 			err := h.series.db.UndoMatch(ctx, key.source, key.id, bookID, confirmed)
@@ -189,6 +191,12 @@ func (h *Server) serveMatchAction(w http.ResponseWriter, r *http.Request, who re
 		}
 		for _, answer := range answers {
 			if answer.ItemID == key.id && answer.Confirmed == confirmed {
+				if title.Title == "" {
+					title.Title = answer.CopyTitle
+				}
+				if title.Title == "" {
+					title.Title = "Book " + strconv.Itoa(bookID)
+				}
 				confirmation.Label, confirmation.Heading, confirmation.Description = matchConfirmation(action, "", title.Title)
 				break
 			}

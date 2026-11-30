@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -147,6 +148,63 @@ func TestContinueQuestionAnswersAndAdminUndo(t *testing.T) {
 	}
 }
 
+func TestAdminUndoesStoredAnswersAfterUnfollowing(t *testing.T) {
+	h, db := setupSeries(t)
+	now := time.Now()
+	series := setReadingSeries(t, db, now)
+	proposals := []store.MatchProposal{
+		{BookMatch: store.BookMatch{BookID: 31, Source: absID, ItemID: "copy-one"}, Title: "Spoken Harbor"},
+		{BookMatch: store.BookMatch{BookID: 32, Source: absID, ItemID: "copy-two"}, Title: "Spoken Cipher"},
+	}
+	if err := db.SaveMatchResults(t.Context(), absID, store.MatchResults{Proposals: proposals, Evaluated: []int{31, 32}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AnswerMatch(t.Context(), absID, "copy-one", 31, "reader-one", true, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AnswerMatch(t.Context(), absID, "copy-two", 32, "reader-one", false, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetFollowed(t.Context(), series.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	h.series.journeySource = "fixture-source"
+	saveWantedBooks(t, db, now, h.series.journeySource, adapters.WantedBook{
+		Book:   adapters.CatalogBook{ID: "pending-cipher", Title: "Cipher Tide", HardcoverID: 32},
+		Format: "audiobook",
+		State:  "transit",
+	})
+	for _, tc := range []struct {
+		bookPath, actionPath, action, copyTitle string
+	}{
+		{"/series/7/books/31", "/matches/abs/copy-one/31", "undo-confirmation", "Spoken Harbor"},
+		{acquisitionBookPath(store.JourneyBookKey(h.series.journeySource, "pending-cipher")), "/matches/abs/copy-two/32", "undo-rejection", "Spoken Cipher"},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			confirmPath := tc.actionPath + "?confirm=" + tc.action
+			page := readingRequest(t, h, "reader-admin", tc.bookPath, "", true, "", "")
+			if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), confirmPath) {
+				t.Fatalf("Book page returned %d or omitted Undo", page.Code)
+			}
+			if got := readingRequest(t, h, "reader-one", confirmPath, "", false, "", ""); got.Code != http.StatusNotFound {
+				t.Fatalf("Reader opened Admin Undo with status %d", got.Code)
+			}
+			got := readingRequest(t, h, "reader-admin", confirmPath, "", true, "", "")
+			if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), tc.copyTitle) {
+				t.Errorf("Admin Undo confirmation returned %d or omitted %q", got.Code, tc.copyTitle)
+			}
+			got = readingRequest(t, h, "reader-admin", tc.actionPath, tc.action, true, "https://hub.example.org",
+				h.csrfToken(reader{Username: "reader-admin"}))
+			if got.Code != http.StatusSeeOther || got.Header().Get("Location") != "/" {
+				t.Errorf("Admin Undo returned %d, Location %q", got.Code, got.Header().Get("Location"))
+			}
+		})
+	}
+	if answers, err := db.MatchAnswers(t.Context(), "", 0); err != nil || len(answers) != 0 {
+		t.Fatalf("stored answers after Undo: %+v, %v", answers, err)
+	}
+}
+
 func TestHomeMergesFormatsAndShowsUpNextArrivedAndComing(t *testing.T) {
 	h, db := setupSeries(t)
 	now := time.Date(2026, 1, 10, 12, 30, 0, 0, time.UTC)
@@ -227,13 +285,39 @@ func TestHomeMergesFormatsAndShowsUpNextArrivedAndComing(t *testing.T) {
 
 type readingFixture struct {
 	*fixtureDirectory
-	books   []adapters.Book
-	lookups int
+	books     []adapters.Book
+	lookupErr error
+	lookups   int
 }
 
 func (f *readingFixture) ReadingBooks(context.Context, match.Identity) ([]adapters.Book, error) {
 	f.lookups++
-	return f.books, nil
+	return f.books, f.lookupErr
+}
+
+func TestHardcoverDiscoveryFailureSurvivesSuccessfulSeriesRefresh(t *testing.T) {
+	h, db := setupSeries(t)
+	now := time.Now()
+	series := setReadingSeries(t, db, now.Add(-2*seriesRefresh))
+	failure := adapters.Failure{Code: "connection_error"}
+	remote := &readingFixture{fixtureDirectory: &fixtureDirectory{result: series}, lookupErr: failure}
+	h.series.source = remote
+	h.series.readingSnapshots = func() map[string]adapters.Data {
+		return map[string]adapters.Data{absID: {Readers: []adapters.Reader{
+			{Items: []adapters.Item{{ID: "copy-one", Time: now}}},
+		}}}
+	}
+	h.series.catalogs = []seriesCatalog{{id: absID, fetch: func(_ context.Context, _ matchIndex, emit func(adapters.CatalogBook)) error {
+		emit(adapters.CatalogBook{ID: "copy-one", Title: "Spoken Harbor", Authors: []string{"Example Writer"}})
+		return nil
+	}}}
+	err := h.series.refresh(t.Context(), func() time.Time { return now }, make(map[int]time.Time))
+	if !errors.Is(err, failure) || remote.calls != 1 {
+		t.Fatalf("refresh err = %v, Series fetches = %d", err, remote.calls)
+	}
+	if got := h.series.observerHealth.Failures()[poll.HardcoverObserver]; got != failure {
+		t.Fatalf("Hardcover health = %+v, want %+v", got, failure)
+	}
 }
 
 func TestBookBridgeStartFollowsMostSpecificSeriesAndCachesLookup(t *testing.T) {

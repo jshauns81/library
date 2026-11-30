@@ -166,22 +166,34 @@ func (h *Hardcover) ReadingBooks(ctx context.Context, copy match.Identity) ([]Bo
 	literal := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
 	var titleFilters []map[string]any
 	seen := make(map[string]bool)
-	addTitle := func(title string, withSubtitle bool) {
-		if title == "" || seen[title] {
+	addPattern := func(pattern string) {
+		if pattern == "" || seen[pattern] {
 			return
 		}
-		seen[title] = true
-		pattern := literal.Replace(title)
+		seen[pattern] = true
 		titleFilters = append(titleFilters, map[string]any{"title": map[string]string{"_ilike": pattern}})
-		if withSubtitle {
-			titleFilters = append(titleFilters, map[string]any{"title": map[string]string{"_ilike": pattern + ":%"}})
+	}
+	addTitle := func(series string) {
+		title, numbered, _ := match.TitleVariants(copy.Title, series)
+		if title != "" {
+			pattern := literal.Replace(title)
+			addPattern(pattern)
+			addPattern(pattern + ":%")
+			if numbered != "" {
+				addPattern(pattern + ",%")
+			}
 		}
+		addPattern(literal.Replace(numbered))
 	}
-	addTitle(match.CleanTitle(copy.Title, copy.Series), true)
+	addTitle("")
+	if copy.Series != "" {
+		addTitle(copy.Series)
+	}
 	if prefix := match.TitleSeriesPrefix(copy.Title); prefix != "" {
-		addTitle(match.CleanTitle(copy.Title, prefix), true)
+		addTitle(prefix)
+		addPattern(literal.Replace(prefix))
 	}
-	addTitle(strings.TrimSpace(copy.Title), false)
+	addPattern(literal.Replace(strings.TrimSpace(copy.Title)))
 	if len(titleFilters) == 0 {
 		return nil, nil
 	}

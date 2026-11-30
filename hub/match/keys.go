@@ -156,12 +156,18 @@ var (
 	leadingNumber       = regexp.MustCompile(`(?i)^(?:[^:–—]+?[[:space:]]+)?(?:` + sequenceLabel + `|#[[:space:]]*)` + sequenceNumber + `[[:space:]]*[-:–—.][[:space:]]*`)
 	leadingSeriesNumber = regexp.MustCompile(`(?i)^.+?[[:space:]]+[0-9]+(?:\.[0-9]+)?[[:space:]]+[-–—][[:space:]]*`)
 	standaloneNumber    = regexp.MustCompile(`(?i)^(?:` + sequenceLabel + `|#[[:space:]]*)` + sequenceNumber + `[[:space:]]+`)
-	trailingNumber      = regexp.MustCompile(`(?i)[[:space:],;–—-]+(?:[(\[][[:space:]]*)?(?:` + sequenceLabel + `|#[[:space:]]*)` + sequenceNumber + `[[:space:]]*[)\]]?[[:space:]]*$`)
+	trailingNumber      = regexp.MustCompile(`(?i)[[:space:],;–—-]+(?:[(\[][[:space:]]*)?(?:` + sequenceLabel + `|#[[:space:]]*)(` + sequenceNumber + `)[[:space:]]*[)\]]?[[:space:]]*$`)
 )
 
 // NormalizedTitle is a secondary key, used only with a full author match.
 func NormalizedTitle(value, series string) string {
-	return titleKey(CleanTitle(value, series))
+	title, _ := normalizedTitle(value, series)
+	return title
+}
+
+func normalizedTitle(value, series string) (key, number string) {
+	title, _, number := TitleVariants(value, series)
+	return titleKey(title), number
 }
 
 // TitleSeriesPrefix returns a possible Series name for a decorated title.
@@ -183,7 +189,14 @@ func splitSeriesTitle(title string) (string, string) {
 
 // CleanTitle removes common catalogue decorations while retaining the title's spelling.
 func CleanTitle(value, series string) string {
-	title := strings.TrimSpace(formatTag.ReplaceAllString(narratorCredit.ReplaceAllString(value, ""), " "))
+	title, _, _ := TitleVariants(value, series)
+	return title
+}
+
+// TitleVariants retains the trailing sequence number and the spelling used
+// for a catalogue lookup when one is present.
+func TitleVariants(value, series string) (title, numberedTitle, number string) {
+	title = strings.TrimSpace(formatTag.ReplaceAllString(narratorCredit.ReplaceAllString(value, ""), " "))
 	prefix, rest := splitSeriesTitle(title)
 	if series != "" && titleKey(prefix) == titleKey(series) {
 		title = strings.TrimSpace(rest)
@@ -191,9 +204,14 @@ func CleanTitle(value, series string) string {
 	title = leadingNumber.ReplaceAllString(title, "")
 	title = leadingSeriesNumber.ReplaceAllString(title, "")
 	title = standaloneNumber.ReplaceAllString(title, "")
-	title, _, _ = strings.Cut(title, ":")
-	title = trailingNumber.ReplaceAllString(strings.TrimSpace(title), "")
-	return strings.TrimSpace(title)
+	base, _, _ := strings.Cut(title, ":")
+	if suffix := trailingNumber.FindStringSubmatchIndex(base); suffix != nil {
+		return strings.TrimSpace(base[:suffix[0]]), strings.TrimSpace(base), strings.ToLower(base[suffix[2]:suffix[3]])
+	}
+	if suffix := trailingNumber.FindStringSubmatchIndex(title); suffix != nil {
+		return strings.TrimSpace(base), title, strings.ToLower(title[suffix[2]:suffix[3]])
+	}
+	return strings.TrimSpace(base), "", ""
 }
 
 // EditionIdentifiers returns both ISBN spellings where possible for catalogue queries.

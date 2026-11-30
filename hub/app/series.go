@@ -270,6 +270,13 @@ func (h *seriesHub) refresh(ctx context.Context, observedAt func() time.Time, at
 		bridgeErr = h.pollBridge(ctx, observedAt)
 	}
 	prepared, discovered, discoveryErr := h.discoverReading(ctx, followed, now)
+	observedHardcover := discovered != nil || discoveryErr != nil
+	hardcoverErr := discoveryErr
+	defer func() {
+		if observedHardcover && ctx.Err() == nil {
+			h.observerHealth.Record(poll.HardcoverObserver, hardcoverErr)
+		}
+	}()
 	if len(discovered) != 0 {
 		followed, err = h.db.Followed(ctx)
 		if err != nil {
@@ -285,8 +292,9 @@ func (h *seriesHub) refresh(ctx context.Context, observedAt func() time.Time, at
 		fetchCtx, cancel := context.WithTimeout(ctx, seriesLoadTimeout)
 		value, err := h.source.Series(fetchCtx, entry.ID)
 		cancel()
-		if ctx.Err() == nil {
-			h.observerHealth.Record(poll.HardcoverObserver, err)
+		observedHardcover = true
+		if err != nil && poll.SafeFailure(err).Code != "series_not_found" {
+			hardcoverErr = errors.Join(hardcoverErr, err)
 		}
 		if err != nil {
 			continue
