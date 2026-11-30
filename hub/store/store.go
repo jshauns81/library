@@ -213,6 +213,9 @@ var migrations = []string{`
 		unavailable_since INTEGER,
 		checked_at INTEGER NOT NULL
 	);
+`, `
+	-- Series cached before 0.14.0 lack the Weave's Series memberships; mark them due for refresh.
+	UPDATE series_cache SET fetched_at = 0;
 `}
 
 const LazyLibrarianID = "lazylibrarian"

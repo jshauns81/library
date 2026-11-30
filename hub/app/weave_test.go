@@ -248,4 +248,7 @@ func TestWeaveLoadsUnfollowedSeriesOnceAndUsesCache(t *testing.T) {
 	if view := h.buildWeave(request, who, seriesReader{}, root, main.Books[0].Book); view != nil {
 		t.Fatalf("single line without crossings was not hidden: %+v", view)
 	}
+	if view := h.buildWeave(request, who, seriesReader{}, root, adapters.Book{}); view != nil {
+		t.Fatalf("Series page without crossings was not hidden: %+v", view)
+	}
 }

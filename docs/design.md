@@ -158,6 +158,8 @@ before they reach Audiobookshelf.
 - **0.14.0** adds the Weave to Book and Series pages. Shared Hardcover Books join Series in Reading order.
   Crossing Series show nearby stops, and each stop opens its Book. The map and its list show the Reader’s own
   Read state and Owned Formats. The hub loads Series outside the Followed list on demand and caches them.
+- **0.14.1** hides the Weave on Series pages without crossings, refreshes Series cached before 0.14.0 so the Weave
+  has their memberships, and widens tap targets on Weave lines.
 
 ## What's next
 

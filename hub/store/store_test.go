@@ -245,6 +245,9 @@ func TestSnapshotDatabaseUpgradesFromHub0111(t *testing.T) {
 	if err != nil || len(followed) != 1 || followed[0].ID != 7 {
 		t.Fatalf("Followed series not preserved: %+v, %v", followed, err)
 	}
+	if !followed[0].FetchedAt.Equal(time.Unix(0, 0)) {
+		t.Fatalf("cached Series fetched at %s, want it due for refresh so the Weave gets memberships", followed[0].FetchedAt)
+	}
 	matched, err := db.Matches(ctx)
 	if err != nil || len(matched[31]) != 1 || matched[31][0].Provenance != "isbn_asin" {
 		t.Fatalf("Match not preserved: %+v, %v", matched, err)

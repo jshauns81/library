@@ -146,7 +146,7 @@ func (h *Server) buildWeave(r *http.Request, who reader, state seriesReader, roo
 		b.refresh(root.ID, root.FetchedAt)
 	}
 	lines := b.lines(root, book, r.URL.Query().Get("novels") == "1")
-	if !b.pending && (len(lines) == 0 || book.ID != 0 && len(lines) == 1) {
+	if !b.pending && len(lines) <= 1 {
 		return nil
 	}
 	view := layoutWeave(lines, book.ID, who.Admin, state)
