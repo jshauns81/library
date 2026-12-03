@@ -171,6 +171,54 @@ func TestEmbeddedPageAssets(t *testing.T) {
 	}
 }
 
+func TestAssetCacheLifetimeFollowsVersion(t *testing.T) {
+	handler := &Server{}
+	versioned, err := assetURL("hoard.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for target, want := range map[string]string{
+		versioned:                           assetCacheImmutable,
+		"/assets/hoard.css":                 assetCacheShort,
+		"/assets/hoard.css?v=000000000000":  assetCacheShort,
+		"/assets/hoard.css?v=":              assetCacheShort,
+		"/assets/dragon-32.webp?v=mismatch": assetCacheShort,
+	} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, testRequest(http.MethodGet, target, nil))
+		if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != want {
+			t.Errorf("%s: got %d %q, want 200 %q", target, response.Code, response.Header().Get("Cache-Control"), want)
+		}
+	}
+}
+
+func TestPagesLinkVersionedAssets(t *testing.T) {
+	if len(assetVersions) != 4 {
+		t.Fatalf("expected four embedded assets, got %v", assetVersions)
+	}
+	for path, version := range assetVersions {
+		if len(version) != 12 {
+			t.Errorf("%s version %q is not 12 hex characters", path, version)
+		}
+	}
+	if _, err := assetURL("missing.css"); err == nil {
+		t.Error("unknown asset name should fail template execution")
+	}
+	response := httptest.NewRecorder()
+	(&Server{}).renderPageError(response, reader{}, http.StatusNotFound)
+	body := response.Body.String()
+	for path, version := range assetVersions {
+		if !strings.Contains(body, path+"?v="+version) {
+			t.Errorf("page does not link %s at version %s", path, version)
+		}
+		for _, attr := range []string{`href="` + path + `"`, `src="` + path + `"`} {
+			if strings.Contains(body, attr) {
+				t.Errorf("page links unversioned %s", attr)
+			}
+		}
+	}
+}
+
 func TestRoutes(t *testing.T) {
 	handler := &Server{configPath: filepath.Join(t.TempDir(), "missing.json"), adminGroup: "authentik Admins"}
 	tests := []struct {

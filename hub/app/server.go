@@ -3,8 +3,11 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"html/template"
 	"net"
 	"net/http"
@@ -27,9 +30,45 @@ var seriesHTML string
 //go:embed assets/*
 var assets embed.FS
 
+// assetVersions maps each embedded asset path to a short hash of its bytes.
+// Pages link to "/assets/<name>?v=<hash>", so browsers and a CDN may keep a
+// versioned copy for a year while a release that changes a file changes its URL.
+var assetVersions = func() map[string]string {
+	entries, err := assets.ReadDir("assets")
+	if err != nil {
+		panic(err)
+	}
+	versions := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		data, err := assets.ReadFile("assets/" + entry.Name())
+		if err != nil {
+			panic(err)
+		}
+		sum := sha256.Sum256(data)
+		versions["/assets/"+entry.Name()] = hex.EncodeToString(sum[:6])
+	}
+	return versions
+}()
+
+const (
+	assetCacheShort     = "public, max-age=300"
+	assetCacheImmutable = "public, max-age=31536000, immutable"
+)
+
+// assetURL returns the versioned URL of an embedded asset for templates.
+func assetURL(name string) (string, error) {
+	path := "/assets/" + name
+	version, ok := assetVersions[path]
+	if !ok {
+		return "", fmt.Errorf("unknown asset %q", name)
+	}
+	return path + "?v=" + version, nil
+}
+
 const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 var page = template.Must(template.Must(template.New("hub").Funcs(template.FuncMap{
+	"asset":      assetURL,
 	"stageLabel": stageLabel,
 	"pageTime":   formatPageTime,
 	"cardAt": func(card continueCard, now time.Time) any {
@@ -116,13 +155,13 @@ func (h *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch path {
 	case "/assets/dragon-32.webp", "/assets/dragon-192.webp":
-		serveAsset(w, path, "image/webp")
+		serveAsset(w, r, path, "image/webp")
 		return
 	case "/assets/hoard.css":
-		serveAsset(w, path, "text/css; charset=utf-8")
+		serveAsset(w, r, path, "text/css; charset=utf-8")
 		return
 	case "/assets/hoard.js":
-		serveAsset(w, path, "text/javascript; charset=utf-8")
+		serveAsset(w, r, path, "text/javascript; charset=utf-8")
 		return
 	case "/api/proposals/export":
 		if !who.Admin || h.series == nil {
@@ -268,13 +307,20 @@ func executeTemplate(w http.ResponseWriter, code int, name string, data any) err
 	return nil
 }
 
-func serveAsset(w http.ResponseWriter, path, contentType string) {
+// serveAsset sends an embedded asset. Only a request carrying the asset's
+// current version may be cached long-term; unversioned or stale-version URLs
+// keep the short lifetime so they pick up a new release.
+func serveAsset(w http.ResponseWriter, r *http.Request, path, contentType string) {
 	data, err := assets.ReadFile(strings.TrimPrefix(path, "/"))
 	if err != nil {
 		http.Error(w, "asset unavailable", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	cache := assetCacheShort
+	if version := r.URL.Query().Get("v"); version != "" && version == assetVersions[path] {
+		cache = assetCacheImmutable
+	}
+	w.Header().Set("Cache-Control", cache)
 	send(w, http.StatusOK, contentType, data)
 }
 

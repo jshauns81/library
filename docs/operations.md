@@ -75,6 +75,18 @@ done
 curl -fsS "https://$READER_HOST/api/v1/public-settings" # look for "oidcEnabled":true
 ```
 
+`authentik/setup.py` sets the library proxy's Unauthenticated Paths to `^/assets/`, so the static files load
+without a session and a CDN in front of the hub can cache them. Every other hub path still needs sign-in.
+
+```sh
+curl -sS -o /dev/null -D - "https://$HUB_HOST/assets/hoard.css" | grep -iE '^(HTTP|cache-control|cf-cache-status)'
+# expect 200, no Set-Cookie, and on a Cloudflare-proxied hostname cf-cache-status: HIT after the first request
+```
+
+Pages link each asset with `?v=<hash>`, and only that URL is cached for a year. A CDN's own browser-cache setting
+can override the 5-minute lifetime of unversioned URLs. Cloudflare raises it to its 4-hour default unless Browser
+Cache TTL is set to Respect Existing Headers. Pages no longer use unversioned URLs.
+
 ## Verify the hub
 
 ### Startup log
@@ -83,7 +95,7 @@ Run `docker logs library-hub 2>&1 | grep 'library-hub started'` and compare the
 version with the footer. With all sources configured, the line looks like this.
 
 ```text
-library-hub started version="0.14.1" port=8080 db_path="/data/hub.db" sources="abs, grimmory, lazylibrarian, bridge, Bookdrop, Syncthing, Hardcover, BookBridge progress, Ollama" trusted_proxies=restricted
+library-hub started version="0.14.2" port=8080 db_path="/data/hub.db" sources="abs, grimmory, lazylibrarian, bridge, Bookdrop, Syncthing, Hardcover, BookBridge progress, Ollama" trusted_proxies=restricted
 ```
 
 The source list shows which jobs were enabled. Check **Needs attention** to see

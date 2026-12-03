@@ -4,15 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Book Hoard{{if .Title}} · {{.Title}}{{end}}</title>
-<link rel="icon" href="/assets/dragon-32.webp" type="image/webp" sizes="32x32">
-<link rel="stylesheet" href="/assets/hoard.css">
-<script src="/assets/hoard.js"></script>
+<link rel="icon" href="{{asset "dragon-32.webp"}}" type="image/webp" sizes="32x32">
+<link rel="stylesheet" href="{{asset "hoard.css"}}">
+<script src="{{asset "hoard.js"}}"></script>
 </head>
 <body>
 <div class="app">
 <header class="topbar">
 <a class="brand" href="/">
-<img src="/assets/dragon-192.webp" width="48" height="48" alt="">
+<img src="{{asset "dragon-192.webp"}}" width="48" height="48" alt="">
 <span><span class="brand-name">Book Hoard</span>{{if .Name}}<span class="detail greeting">Hi {{.Name}}</span>{{end}}</span>
 </a>
 <button class="button" type="button" id="theme-toggle" aria-label="Theme" aria-describedby="theme-state" aria-pressed="false" hidden>Theme <span id="theme-state"></span></button>

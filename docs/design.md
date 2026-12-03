@@ -160,6 +160,8 @@ before they reach Audiobookshelf.
   Read state and Owned Formats. The hub loads Series outside the Followed list on demand and caches them.
 - **0.14.1** hides the Weave on Series pages without crossings, refreshes Series cached before 0.14.0 so the Weave
   has their memberships, and widens tap targets on Weave lines.
+- **0.14.2** links the stylesheet, script and icons with a content-hash version, so browsers and a CDN can keep them
+  for a year while a release that changes a file changes its URL.
 
 ## What's next
 

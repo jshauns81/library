@@ -37,10 +37,12 @@ outpost = Outpost.objects.get(name__icontains="embedded")
 groups = {g: Group.objects.get(name=g) for g in (FAMILY, ADMINS)}
 
 
-def proxy(name, host, internal, basic=False):
+def proxy(name, host, internal, basic=False, skip=None):
     p, _ = ProxyProvider.objects.get_or_create(
         name=name, defaults=dict(authorization_flow=tpl.authorization_flow, invalidation_flow=tpl.invalidation_flow))
     p.external_host, p.internal_host, p.mode = f"https://{host}", internal, ProxyMode.PROXY
+    if skip is not None:
+        p.skip_path_regex = skip  # Unauthenticated Paths: one regex per line, matched against the request path
     p.authorization_flow, p.invalidation_flow = tpl.authorization_flow, tpl.invalidation_flow
     p.internal_host_ssl_validation = True
     p.intercept_header_auth = True
@@ -66,7 +68,9 @@ def app(slug, name, provider, group, url):
 
 
 hub, bridge, seedbox, reader = env("HUB_HOST"), env("BRIDGE_HOST"), env("SEEDBOX_PUBLIC_HOST"), env("READER_HOST")
-app("library", "Library", proxy("library-proxy", hub, "http://library-hub:8080"), FAMILY, f"https://{hub}")
+# The hub serves /assets/ without sign-in; exempting it lets a CDN cache the static files.
+app("library", "Library", proxy("library-proxy", hub, "http://library-hub:8080", skip="^/assets/"), FAMILY,
+    f"https://{hub}")
 app("bookbridge", "BookBridge", proxy("bookbridge-proxy", bridge, "http://abs-kosync-bridge:5757"), ADMINS,
     f"https://{bridge}")
 app("seedbox", "Seedbox", proxy("seedbox-proxy", seedbox, "http://seedbox-relay:8080", basic=True), ADMINS,
