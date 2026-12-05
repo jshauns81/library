@@ -360,10 +360,13 @@ function seek(tries = 0) {
   finding = 1; results();
   seekTimer = setTimeout(async () => {
     let r = null;
-    try { const res = await fetch('/api/find?q=' + encodeURIComponent(query.trim()), { headers: { Accept: 'application/json' } }); if (res.ok) r = await res.json(); } catch (e) { /* offline */ }
+    try { const res = await fetch('/api/find?q=' + encodeURIComponent(query.trim()), { headers: { Accept: 'application/json' } }); if (res.ok) r = await res.json(); else if (res.status === 404) r = {}; } catch (e) { /* offline */ }
     if (n !== seekN) return;
     if (r && r.loading && tries < 10) return seek.again = setTimeout(() => { if (n === seekN) { found = null; seek(tries + 1); } }, 1500);
+    // no answer is not "nothing found": keep looking while the site is away
+    if (!r && tries < 40) return seek.again = setTimeout(() => { if (n === seekN) { found = null; seek(tries + 1); } }, 3000);
     finding = 0;
+    if (!r) { found = null; return results(); }
     found = { q, shelf: null, books: [] };
     if (r) {
       Object.entries(r.books || {}).forEach(([id, b]) => { if (!B[id]) { b.visiting = true; B[id] = b; } });
