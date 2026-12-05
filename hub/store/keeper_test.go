@@ -69,13 +69,26 @@ func TestGaveUpJourneyOutlivesPollsUntilItMoves(t *testing.T) {
 		Action: "gave_up", Mode: "act", Outcome: "done"}, at); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.RetryJourney(t.Context(), source, id, "fixture-book", "ebook", "gave_up", "retried", at.Add(time.Hour)); err != nil {
+	if err := db.RetryJourney(t.Context(), source, id, KeeperDecision{BookID: "fixture-book", Format: "ebook",
+		Action: "gave_up", Mode: "admin", Outcome: "retried"}, at.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	decisions, err := db.KeeperDecisions(t.Context(), source)
 	d := decisions[KeeperKey{"fixture-book", "ebook", "gave_up"}]
-	if j := journey(); err != nil || j.Failed || j.FailedReason != "" || d.Outcome != "retried" || !d.UpdatedAt.Equal(at.Add(time.Hour)) {
+	if j := journey(); err != nil || j.Failed || j.FailedReason != "" || d.Outcome != "retried" || d.Mode != "act" ||
+		!d.CreatedAt.Equal(at) || !d.UpdatedAt.Equal(at.Add(time.Hour)) {
 		t.Fatalf("retried Journey = %+v, decision = %+v, %v", j, d, err)
+	}
+	// A retry before the Keeper decided anything still records when the wait began.
+	early := KeeperDecision{BookID: "fixture-book", Format: "audiobook", Action: "gave_up", Title: "Salt and Cinder",
+		Reason: "not_found_anywhere", Mode: "admin", Outcome: "retried", Detail: "since=2026-01-04T12:00:00Z"}
+	if err := db.RetryJourney(t.Context(), source, id, early, at.Add(90*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	decisions, err = db.KeeperDecisions(t.Context(), source)
+	early.CreatedAt, early.UpdatedAt = at.Add(90*time.Minute), at.Add(90*time.Minute)
+	if err != nil || decisions[early.Key()] != early {
+		t.Fatalf("early retry = %+v, %v", decisions[early.Key()], err)
 	}
 
 	giveUp()

@@ -258,7 +258,9 @@ func TestBookcaseActions(t *testing.T) {
 	}
 	// The Keeper must never want by itself what an Admin let go.
 	decisions, err := h.series.db.KeeperDecisions(t.Context(), h.series.journeySource)
-	if err != nil || len(decisions) != 2 {
+	// The retry above left the third decision: the wait it started for the audiobook.
+	retried := decisions[store.KeeperKey{BookID: "lazy-105", Format: "audiobook", Action: keeperGaveUp}]
+	if err != nil || len(decisions) != 3 || retried.Outcome != keeperRetried {
 		t.Errorf("decisions after a drop = %+v, %v", decisions, err)
 	}
 	for _, format := range []string{"ebook", "audiobook"} {

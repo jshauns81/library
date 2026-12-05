@@ -1329,6 +1329,50 @@ func caseBookView(t *testing.T, h *Server, id string) *caseBook {
 	return book
 }
 
+// Try again before the Keeper decided anything still starts a full wait.
+func TestRetryBeforeTheKeeperGaveUpRestartsTheWait(t *testing.T) {
+	h, db, _, clock, wanted := refileFixture(t, KeeperAct)
+	source := h.series.journeySource
+	failed := func(format string) bool {
+		t.Helper()
+		j, _ := testJourney(t, db, source, "book-tales", format)
+		return j.FailedReason != ""
+	}
+	clock.now = clock.now.Add(DefaultKeeperGiveUpAfter - time.Hour)
+	retried := clock.now
+	for _, format := range []string{"ebook", "audiobook"} {
+		if _, found := keeperDecisions(t, h)[store.KeeperKey{BookID: "book-tales", Format: format, Action: keeperGaveUp}]; found {
+			t.Fatalf("the Keeper already decided on the %s", format)
+		}
+		journey, _ := testJourney(t, db, source, "book-tales", format)
+		if err := h.series.retryHeld(t.Context(), "book-tales", format, journey); err != nil {
+			t.Fatal(err)
+		}
+		if d := assertDecision(t, h, "book-tales", format, keeperGaveUp, "admin", keeperRetried, keeperNotFound); !d.UpdatedAt.Equal(retried) {
+			t.Errorf("%s wait starts at %s, want %s", format, d.UpdatedAt, retried)
+		}
+	}
+	// The Journey is now older than the limit, the retry is not.
+	for _, wait := range []time.Duration{2 * time.Hour, DefaultKeeperGiveUpAfter - 2*time.Hour} {
+		clock.now = clock.now.Add(wait)
+		h.series.keep(t.Context(), wanted)
+		for _, format := range []string{"ebook", "audiobook"} {
+			if failed(format) {
+				t.Errorf("the Keeper gave up on the %s %s after the retry", format, clock.now.Sub(retried))
+			}
+			assertDecision(t, h, "book-tales", format, keeperGaveUp, "admin", keeperRetried, keeperNotFound)
+		}
+	}
+	clock.now = clock.now.Add(time.Minute)
+	h.series.keep(t.Context(), wanted)
+	for _, format := range []string{"ebook", "audiobook"} {
+		if !failed(format) {
+			t.Errorf("the Keeper did not give up on the %s after a full wait", format)
+		}
+		assertDecision(t, h, "book-tales", format, keeperGaveUp, KeeperAct, keeperDone, keeperNotFound)
+	}
+}
+
 func TestBookcaseRetryAndDropSettleTheKeeper(t *testing.T) {
 	h, db, lazy, clock, wanted := refileFixture(t, KeeperAct)
 	source := h.series.journeySource

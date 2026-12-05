@@ -71,8 +71,11 @@ func (s *Store) GiveUpJourney(ctx context.Context, id, reason string) error {
 }
 
 // RetryJourney clears the Keeper's mark after an Admin asked for another
-// search, and restarts the wait before the Keeper may give up again.
-func (s *Store) RetryJourney(ctx context.Context, source, id, bookID, format, action, outcome string, now time.Time) error {
+// search, and restarts the wait before the Keeper may give up again. The
+// decision is stored even when the Keeper had made none, so a retry before
+// the first give-up starts a wait too. An earlier decision keeps everything
+// but its outcome and the time it changed.
+func (s *Store) RetryJourney(ctx context.Context, source, id string, d KeeperDecision, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -81,10 +84,12 @@ func (s *Store) RetryJourney(ctx context.Context, source, id, bookID, format, ac
 	if _, err := tx.ExecContext(ctx, "UPDATE book_journeys SET failed_reason = '' WHERE id = ?", id); err != nil {
 		return err
 	}
+	at := now.UTC().Format(time.RFC3339)
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE keeper_decisions SET outcome = ?, updated_at = ?
-		WHERE source = ? AND book_id = ? AND format = ? AND action = ?
-	`, outcome, now.UTC().Format(time.RFC3339), source, bookID, format, action); err != nil {
+		INSERT INTO keeper_decisions (source, book_id, format, action, title, reason, mode, outcome, detail, attempts, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (source, book_id, format, action) DO UPDATE SET outcome=excluded.outcome, updated_at=excluded.updated_at
+	`, source, d.BookID, d.Format, d.Action, d.Title, d.Reason, d.Mode, d.Outcome, d.Detail, d.Attempts, at, at); err != nil {
 		return err
 	}
 	return tx.Commit()

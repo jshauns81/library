@@ -64,6 +64,40 @@ func TestShelfHolds(t *testing.T) {
 	}
 }
 
+// A copy that Hardcover knows as another Book never counts, whatever the evidence.
+func TestShelfHoldsRejectsAHardcoverConflict(t *testing.T) {
+	shelf := NewShelf()
+	shelf.Add("known", Identity{Title: "Salt and Cinder", Authors: []string{"Tobias Wren"}, HardcoverID: 41,
+		ISBNs: []string{"9780000000019"}})
+	shelf.Add("unknown", Identity{Title: "The Glass Orchard", Authors: []string{"Ines Hartwell"}})
+	shelf.Add("anthology", Identity{Title: "Twelve Tales of the Tideway", HardcoverID: 43,
+		Authors: []string{"Tobias Wren", "Odile Marsh", "Ines Hartwell"}})
+	// A later record of the same copy without an ID does not forget the first.
+	shelf.Add("known", Identity{Title: "Salt and Cinder", Authors: []string{"Wren, Tobias"}})
+	for _, tc := range []struct {
+		name          string
+		book          Identity
+		ref, evidence string
+	}{
+		{"title and author, conflicting IDs", Identity{Title: "Salt and Cinder", Authors: []string{"Tobias Wren"}, HardcoverID: 42}, "", ""},
+		{"title and author, equal IDs", Identity{Title: "Salt and Cinder", Authors: []string{"Tobias Wren"}, HardcoverID: 41}, "known", TitleAuthor},
+		{"title and author, record without an ID", Identity{Title: "Salt and Cinder", Authors: []string{"Tobias Wren"}}, "known", TitleAuthor},
+		{"title and author, copy without an ID", Identity{Title: "The Glass Orchard", Authors: []string{"Ines Hartwell"}, HardcoverID: 42}, "unknown", TitleAuthor},
+		{"edition, conflicting IDs", Identity{ISBNs: []string{"9780000000019"}, HardcoverID: 42}, "", ""},
+		{"edition, equal IDs", Identity{ISBNs: []string{"9780000000019"}, HardcoverID: 41}, "known", Edition},
+		{"edition, record without an ID", Identity{ISBNs: []string{"9780000000019"}}, "known", Edition},
+		{"contributors, conflicting IDs", Identity{Title: "Twelve Tales of the Tideway", Authors: []string{"Various"}, HardcoverID: 42}, "", ""},
+		{"contributors, equal IDs", Identity{Title: "Twelve Tales of the Tideway", Authors: []string{"Various"}, HardcoverID: 43}, "anthology", TitleContributors},
+		{"contributors, record without an ID", Identity{Title: "Twelve Tales of the Tideway", Authors: []string{"Various"}}, "anthology", TitleContributors},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if ref, evidence := shelf.Holds(tc.book, nil); ref != tc.ref || evidence != tc.evidence {
+				t.Errorf("Holds = %q, %q; want %q, %q", ref, evidence, tc.ref, tc.evidence)
+			}
+		})
+	}
+}
+
 // A copy the caller rules out never counts, whatever the evidence.
 func TestShelfHoldsSkipsACopy(t *testing.T) {
 	shelf := NewShelf()

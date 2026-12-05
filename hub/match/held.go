@@ -23,14 +23,20 @@ type shelfCopy struct {
 type Shelf struct {
 	editions map[string][]string
 	titles   map[string][]shelfCopy
+	// hardcover holds the Hardcover ID of each copy that has one.
+	hardcover map[string]int
 }
 
 func NewShelf() *Shelf {
-	return &Shelf{editions: make(map[string][]string), titles: make(map[string][]shelfCopy)}
+	return &Shelf{editions: make(map[string][]string), titles: make(map[string][]shelfCopy),
+		hardcover: make(map[string]int)}
 }
 
 // Add records one library copy. The ref identifies the copy to the caller.
 func (s *Shelf) Add(ref string, book Identity) {
+	if book.HardcoverID > 0 && s.hardcover[ref] == 0 {
+		s.hardcover[ref] = book.HardcoverID
+	}
 	book.editionKeys(func(key string) {
 		if !slices.Contains(s.editions[key], ref) {
 			s.editions[key] = append(s.editions[key], ref)
@@ -46,9 +52,15 @@ func (s *Shelf) Add(ref string, book Identity) {
 
 // Holds returns the copy that holds the Book and the evidence for it. Both
 // are empty when no copy qualifies. A copy for which skip reports true never
-// qualifies; skip may be nil.
+// qualifies; skip may be nil. Neither does a copy whose Hardcover ID differs
+// from the Book's, whatever else they share.
 func (s *Shelf) Holds(book Identity, skip func(ref string) bool) (ref, evidence string) {
-	allowed := func(ref string) bool { return skip == nil || !skip(ref) }
+	allowed := func(ref string) bool {
+		if known := s.hardcover[ref]; known > 0 && book.HardcoverID > 0 && known != book.HardcoverID {
+			return false
+		}
+		return skip == nil || !skip(ref)
+	}
 	book.editionKeys(func(key string) {
 		for _, candidate := range s.editions[key] {
 			if ref == "" && allowed(candidate) {

@@ -26,7 +26,11 @@ func (h *seriesHub) retryHeld(ctx context.Context, lazyID, format string, journe
 	}
 	if journey.ID != "" {
 		now := poll.NowUTC(h.clock)
-		if err := h.db.RetryJourney(ctx, h.journeySource, journey.ID, lazyID, format, keeperGaveUp, keeperRetried, now); err != nil {
+		// Without an earlier gave_up decision this one starts the wait.
+		d := store.KeeperDecision{BookID: lazyID, Format: format, Action: keeperGaveUp, Title: journey.Book.Title,
+			Reason: keeperNotFound, Mode: "admin", Outcome: keeperRetried,
+			Detail: "since=" + journey.Since.UTC().Format(time.RFC3339)}
+		if err := h.db.RetryJourney(ctx, h.journeySource, journey.ID, d, now); err != nil {
 			return err
 		}
 	}
