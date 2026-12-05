@@ -181,7 +181,7 @@ func TestHardcoverSearchAndBackoff(t *testing.T) {
 		var payload struct {
 			Variables map[string]string
 		}
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.Variables["name"] != `%Oz\_\%%` {
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.Variables["query"] != "Oz_%" {
 			t.Errorf("incorrect search variables: %+v, %v", payload, err)
 		}
 		w.WriteHeader(http.StatusTooManyRequests)
@@ -199,5 +199,29 @@ func TestHardcoverSearchAndBackoff(t *testing.T) {
 	}
 	if requests != 1 {
 		t.Fatalf("repeated rate-limited request: %d", requests)
+	}
+}
+
+func TestHardcoverSearchKeepsTheRankedOrder(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct{ Query string }
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		switch {
+		case strings.Contains(payload.Query, "_ilike"), strings.Contains(payload.Query, "_regex"):
+			w.WriteHeader(http.StatusForbidden)
+		case strings.Contains(payload.Query, `query_type: "Series"`):
+			fmt.Fprint(w, `{"data":{"search":{"ids":["18","17",44]}}}`)
+		default:
+			fmt.Fprint(w, `{"data":{"series":[{"id":17,"name":"Oz","author":{"name":"L. Frank Baum"}},{"id":18,"name":"Land of Oz"}]}}`)
+		}
+	}))
+	defer upstream.Close()
+	adapter, err := NewHardcover(upstream.URL, "synthetic-token", 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := adapter.Search(t.Context(), "oz")
+	if err != nil || len(found) != 2 || found[0].ID != 18 || found[1].ID != 17 || found[1].Author.Name != "L. Frank Baum" {
+		t.Fatalf("Search = %+v, %v", found, err)
 	}
 }

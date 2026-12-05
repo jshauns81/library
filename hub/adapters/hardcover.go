@@ -115,20 +115,47 @@ func NewHardcover(endpoint, token string, timeout time.Duration) (*Hardcover, er
 	return &Hardcover{client: c, token: token, slot: make(chan struct{}, 1)}, err
 }
 
-const searchSeriesQuery = `query FindSeries($name: String!) {
-  series(where: {name: {_ilike: $name}, canonical_id: {_is_null: true}, books_count: {_gt: 0}},
-    order_by: [{books_count: desc}, {id: asc}], limit: 20) {
+// Hardcover refuses pattern operators such as _ilike with 403, so a Series is
+// found through its search index and then read by ID.
+const searchSeriesQuery = `query FindSeries($query: String!) {
+  search(query: $query, query_type: "Series", per_page: 20, page: 1) { ids }
+}`
+
+const seriesByIDQuery = `query SeriesByID($ids: [Int!]!) {
+  series(where: {id: {_in: $ids}, canonical_id: {_is_null: true}, books_count: {_gt: 0}}) {
     id name author { name }
   }
 }`
 
+// Search returns the Series Hardcover ranks for a name, best first.
 func (h *Hardcover) Search(ctx context.Context, name string) ([]SeriesInfo, error) {
-	name = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(name)
+	var found struct {
+		Search struct {
+			IDs []json.Number `json:"ids"`
+		} `json:"search"`
+	}
+	if err := h.query(ctx, searchSeriesQuery, map[string]any{"query": name}, &found); err != nil {
+		return nil, err
+	}
+	var ids []int
+	order := map[int]int{}
+	for _, raw := range found.Search.IDs {
+		if id, err := strconv.Atoi(strings.Trim(raw.String(), `"`)); err == nil && id > 0 {
+			order[id] = len(ids)
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
 	var result struct {
 		Series []SeriesInfo `json:"series"`
 	}
-	err := h.query(ctx, searchSeriesQuery, map[string]any{"name": "%" + name + "%"}, &result)
-	return result.Series, err
+	if err := h.query(ctx, seriesByIDQuery, map[string]any{"ids": ids}, &result); err != nil {
+		return nil, err
+	}
+	slices.SortStableFunc(result.Series, func(a, b SeriesInfo) int { return cmp.Compare(order[a.ID], order[b.ID]) })
+	return result.Series, nil
 }
 
 const bookFields = `

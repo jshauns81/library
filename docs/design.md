@@ -169,6 +169,8 @@ before they reach Audiobookshelf.
 - **0.15.0** makes Home the bookcase. Each live Series is a shelf, a Book's state is how it sits, and Admins can ask
   for a Book or a whole Series, try a failed Book again or stop looking, all from the case. Search reaches every
   Book Hardcover knows. BL Catalog names and orders Warhammer shelves. Covers come from the library Services.
+- **0.15.1** finds a Series through Hardcover's search index. Hardcover began refusing the pattern query the hub
+  used before, so the empty shelf could not bring a Series to visit.
 
 ## What's next
 
