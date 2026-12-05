@@ -222,15 +222,9 @@ func (l *LazyLibrarian) Catalog(ctx context.Context, includeAuthor func(string) 
 	ctx, cancel := context.WithTimeout(ctx, l.timeout)
 	defer cancel()
 
-	var authors []struct {
-		ID   string `json:"AuthorID"`
-		Name string `json:"AuthorName"`
-	}
-	if err := l.json(ctx, http.MethodGet, l.apiPath("getIndex", "", ""), "", nil, &authors); err != nil {
+	authors, err := l.Authors(ctx)
+	if err != nil {
 		return err
-	}
-	if authors == nil {
-		return invalidResponse()
 	}
 	for _, author := range authors {
 		if author.ID == "" || !includeAuthor(author.Name) {
@@ -239,7 +233,7 @@ func (l *LazyLibrarian) Catalog(ctx context.Context, includeAuthor func(string) 
 		var result struct {
 			Books []lazyBook `json:"books"`
 		}
-		if err := l.json(ctx, http.MethodGet, l.apiPath("getAuthor", author.ID, ""), "", nil, &result); err != nil {
+		if err := l.json(ctx, http.MethodGet, l.apiPath("getAuthor", url.Values{"id": {author.ID}}), "", nil, &result); err != nil {
 			return err
 		}
 		if result.Books == nil {
@@ -254,39 +248,12 @@ func (l *LazyLibrarian) Catalog(ctx context.Context, includeAuthor func(string) 
 	return nil
 }
 
-func (l *LazyLibrarian) Queue(ctx context.Context, id, format string) error {
-	if l.key == "" {
-		return Failure{Code: "missing_credentials"}
-	}
-	var kind string
-	switch format {
-	case "ebook":
-		kind = "eBook"
-	case "audiobook":
-		kind = "AudioBook"
-	default:
-		return Failure{Code: "invalid_request"}
-	}
-	ctx, cancel := context.WithTimeout(ctx, l.timeout)
-	defer cancel()
-	var result string
-	body, err := l.request(ctx, http.MethodGet, l.apiPath("queueBook", id, kind), "", nil)
-	if err != nil {
-		return err
-	}
-	if strings.TrimSpace(string(body)) != "OK" && (json.Unmarshal(body, &result) != nil || result != "OK") {
-		return Failure{Code: "queue_rejected"}
-	}
-	return nil
-}
-
-func (l *LazyLibrarian) apiPath(command, id, kind string) string {
+// apiPath is the address of one LazyLibrarian API command. Every request
+// to LazyLibrarian is built here.
+func (l *LazyLibrarian) apiPath(command string, params url.Values) string {
 	query := url.Values{"cmd": {command}, "apikey": {l.key}}
-	if id != "" {
-		query.Set("id", id)
-	}
-	if kind != "" {
-		query.Set("type", kind)
+	for name, values := range params {
+		query[name] = values
 	}
 	return "/api?" + query.Encode()
 }

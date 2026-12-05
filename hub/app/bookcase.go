@@ -129,6 +129,12 @@ func (m *caseMemory) mark(set *map[string]time.Time, id string, at time.Time) {
 	(*set)[id] = at
 }
 
+func (m *caseMemory) forget(set *map[string]time.Time, id string) {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+	delete(*set, id)
+}
+
 func (m *caseMemory) recent(set *map[string]time.Time, id string, now time.Time, keep time.Duration) bool {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
@@ -345,6 +351,80 @@ type caseBuilder struct {
 	reader   seriesReader
 	view     caseView
 	reading  map[int]continueCard
+	held     map[[2]string]store.BookMatch
+	heldRead bool
+}
+
+// keeperHeld lists the library copies the Keeper stopped a search for, by
+// LazyLibrarian Book and Format. A copy counts while its library lists it.
+func (b *caseBuilder) keeperHeld() map[[2]string]store.BookMatch {
+	series := b.h.series
+	if b.heldRead || series == nil || series.journeySource == "" {
+		return b.held
+	}
+	b.heldRead = true
+	decisions, err := series.db.KeeperDecisions(b.ctx, series.journeySource)
+	if err != nil {
+		poll.LogFailure("load Keeper decisions for the bookcase", err)
+		return nil
+	}
+	for key, d := range decisions {
+		source, item, found := strings.Cut(strings.TrimPrefix(d.Detail, "copy="), ":")
+		if key.Action != keeperHeld || d.Mode != KeeperAct || d.Outcome != keeperDone || !found ||
+			!series.owned.holds(source, item, key.Format) {
+			continue
+		}
+		copy := store.BookMatch{Source: source, ItemID: item, Provenance: d.Reason}
+		if key.Format == "audiobook" {
+			copy.Audiobook = "owned"
+		} else {
+			copy.Ebook = "owned"
+		}
+		if b.held == nil {
+			b.held = make(map[[2]string]store.BookMatch)
+		}
+		b.held[[2]string{key.BookID, key.Format}] = copy
+	}
+	return b.held
+}
+
+// withHeld adds those copies to a Book's evidence, so the Format shows as
+// here, and leaves out the search the Keeper ended, which LazyLibrarian
+// reports until its next poll. A request an Admin made stays.
+func (b *caseBuilder) withHeld(matches []store.BookMatch, journeys []store.Journey) ([]store.BookMatch, []store.Journey) {
+	held := b.keeperHeld()
+	if len(held) == 0 {
+		return matches, journeys
+	}
+	var copies []store.BookMatch
+	seen := make(map[[2]string]bool)
+	add := func(id, format string) {
+		key := [2]string{id, format}
+		if copy, found := held[key]; found && !seen[key] {
+			seen[key] = true
+			copies = append(copies, copy)
+		}
+	}
+	for _, item := range matches {
+		if item.Source == lazyLibrarianID {
+			add(item.ItemID, "ebook")
+			add(item.ItemID, "audiobook")
+		}
+	}
+	for _, j := range journeys {
+		add(j.Book.ID, j.Format)
+	}
+	if len(copies) == 0 {
+		return matches, journeys
+	}
+	kept := make([]store.Journey, 0, len(journeys))
+	for _, j := range journeys {
+		if seen[[2]string{j.Book.ID, j.Format}] && j.Stage == store.StageWanted && j.Origin != store.WantedByAdmin {
+			continue
+		}
+		kept = append(kept, j)
+	}
+	return append(slices.Clone(matches), copies...), kept
 }
 
 func (b *caseBuilder) member(series store.CachedSeries, member adapters.SeriesBook, of int) *caseBook {
@@ -372,6 +452,7 @@ func (b *caseBuilder) fill(book *caseBook, id int) {
 	if b.visiting && len(matches) == 0 && b.h.series != nil {
 		matches = b.h.series.owned.find(book.Title, strings.Split(book.Author, ", "))
 	}
+	matches, journeys = b.withHeld(matches, journeys)
 	book.Ebook = caseFormat(journeyAvailability(matches, journeys, "ebook"))
 	book.Audio = caseFormat(journeyAvailability(matches, journeys, "audiobook"))
 	book.Stage = caseStage(journeys)
@@ -620,7 +701,10 @@ func (b *caseBuilder) loose(cards []continueCard, journeys []store.Journey, cano
 	}
 	var links map[string][]store.BookMatch
 	for _, bookKey := range order {
-		group := grouped[bookKey]
+		held, group := b.withHeld(nil, grouped[bookKey])
+		if len(group) == 0 {
+			continue
+		}
 		first := group[0]
 		active := false
 		var latest time.Time
@@ -664,6 +748,9 @@ func (b *caseBuilder) loose(cards []continueCard, journeys []store.Journey, cano
 					state = caseComing
 				}
 			}
+			if store.Availability(held, format) == "owned" {
+				state = caseHave
+			}
 			if format == "ebook" {
 				book.Ebook = state
 			} else {
@@ -675,7 +762,7 @@ func (b *caseBuilder) loose(cards []continueCard, journeys []store.Journey, cano
 			if links == nil && b.h.series != nil {
 				links, _ = b.h.series.db.JourneyLinksByBook(b.ctx, b.h.series.journeySource)
 			}
-			book.Listen, book.Read = formatLinks(links[bookKey], b.services)
+			book.Listen, book.Read = formatLinks(append(held, links[bookKey]...), b.services)
 		}
 		if b.admin && !b.h.shelf.wasRetried(key, b.now) {
 			book.Fail = b.h.caseFailure(title, group, book.Ebook, book.Audio, b.now)

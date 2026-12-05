@@ -216,6 +216,28 @@ var migrations = []string{`
 `, `
 	-- Series cached before 0.14.0 lack the Weave's Series memberships; mark them due for refresh.
 	UPDATE series_cache SET fetched_at = 0;
+`, `
+	-- The Keeper's reason for giving up on a Journey. It outlives the failed flag, which each poll rewrites.
+	ALTER TABLE book_journeys ADD COLUMN failed_reason TEXT NOT NULL DEFAULT '';
+	-- One row for each action the Keeper decided on for one Format of one Book.
+	CREATE TABLE keeper_decisions (
+		source TEXT NOT NULL,
+		book_id TEXT NOT NULL,
+		format TEXT NOT NULL,
+		action TEXT NOT NULL,
+		title TEXT NOT NULL,
+		reason TEXT NOT NULL,
+		mode TEXT NOT NULL,
+		outcome TEXT NOT NULL,
+		detail TEXT NOT NULL DEFAULT '',
+		attempts INTEGER NOT NULL DEFAULT 0,
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL,
+		PRIMARY KEY (source, book_id, format, action)
+	);
+`, `
+	-- Who asked for the Journey's current acquisition: 'want_this', 'keeper', or empty for LazyLibrarian itself.
+	ALTER TABLE book_journeys ADD COLUMN origin TEXT NOT NULL DEFAULT '';
 `}
 
 const LazyLibrarianID = "lazylibrarian"

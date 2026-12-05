@@ -281,7 +281,9 @@ func readMatches(ctx context.Context, db journeyQuery) (map[int][]BookMatch, err
 	return matches, rows.Err()
 }
 
-func (s *Store) RecordWanted(ctx context.Context, source string, want adapters.WantedBook, now time.Time) error {
+// RecordWanted starts the Journey of a Format the hub just queued. The origin
+// says who asked: WantedByAdmin or WantedByKeeper.
+func (s *Store) RecordWanted(ctx context.Context, source string, want adapters.WantedBook, origin string, now time.Time) error {
 	query := "UPDATE series_matches SET ebook = 'wanted' WHERE source = ? AND book_id = ? AND item_id = ?"
 	switch want.Format {
 	case "ebook":
@@ -317,7 +319,11 @@ func (s *Store) RecordWanted(ctx context.Context, source string, want adapters.W
 		}
 		break
 	}
-	if err := insertJourneyStep(ctx, tx, bookKey+":"+want.Format, StageWanted, now.UTC().Format(time.RFC3339), want, source); err != nil {
+	id := bookKey + ":" + want.Format
+	if err := insertJourneyStep(ctx, tx, id, StageWanted, now.UTC().Format(time.RFC3339), want, source); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE book_journeys SET origin = ? WHERE id = ?", origin, id); err != nil {
 		return err
 	}
 	return tx.Commit()

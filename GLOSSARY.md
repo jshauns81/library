@@ -140,7 +140,20 @@ Use Owned to describe the Format outside the Journey.
 A Journey whose Format remains Wanted, Downloading or pending in Bookdrop past its wait limit.
 
 **Failed**:
-A Journey whose latest download attempt failed or was rejected by LazyLibrarian.
+A Journey whose latest download attempt failed or was rejected by LazyLibrarian, or that the Keeper gave up on.
+
+**Keeper**:
+The part of Book Hoard that looks after Wanted Formats after each LazyLibrarian poll. It stops LazyLibrarian looking
+for an Owned Format, refiles an ebook, gives up on a Journey and wants the next Book of a Followed series.
+_Avoid_: Bot, agent, automation
+
+**Refile**:
+The Keeper moving a Wanted ebook in LazyLibrarian to the author its download source lists it under, then searching
+again.
+_Avoid_: Re-author, fix author
+
+**Gave up**:
+The Keeper marking a Journey as Failed because the Format stayed Wanted past the Keeper's limit and no route found it.
 
 **Bookdrop**:
 The staging folder Grimmory imports ebooks from.
@@ -213,6 +226,16 @@ A Reader removing their own Mark as read from Book Hoard. Read state reported by
 **Want this**:
 An Admin asking LazyLibrarian to find one Format of one Book.
 _Avoid_: Request, download, grab
+
+**Try again**:
+An Admin asking LazyLibrarian from the Bookcase to search again for the Wanted Formats of a Book. It clears the
+Keeper's gave-up mark. Logs and stored decisions call it `retry`.
+_Avoid_: Retry (in page text), refresh
+
+**I'll find it myself**:
+An Admin telling LazyLibrarian from the Bookcase to stop looking for the Wanted Formats of a Book. It ends their
+Journeys, and the Keeper never wants them again by itself. Logs and stored decisions call it `dismiss`.
+_Avoid_: Dismiss (in page text), cancel, delete
 
 **Follow**:
 An Admin adding a Series to the Followed series.

@@ -12,8 +12,8 @@ import (
 )
 
 // This file holds the Service calls only the bookcase page needs: cover
-// images, the catalogue search behind the empty shelf, and the LazyLibrarian
-// commands behind asking for a Book, trying again and letting one go.
+// images and the catalogue search behind the empty shelf. The LazyLibrarian
+// commands behind its actions are in lazylibrarian_commands.go.
 
 // Cover returns an item's cover, resized by Audiobookshelf.
 func (a *Audiobookshelf) Cover(ctx context.Context, id string) ([]byte, error) {
@@ -301,52 +301,6 @@ func (b *BLCatalog) Cover(ctx context.Context, workID string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, b.timeout)
 	defer cancel()
 	return b.request(ctx, http.MethodGet, "/v1/work/"+url.PathEscape(workID)+"/cover", "", nil)
-}
-
-func (l *LazyLibrarian) command(ctx context.Context, command, id, kind string) ([]byte, error) {
-	if l.key == "" {
-		return nil, Failure{Code: "missing_credentials"}
-	}
-	ctx, cancel := context.WithTimeout(ctx, l.timeout)
-	defer cancel()
-	return l.request(ctx, http.MethodGet, l.apiPath(command, id, kind), "", nil)
-}
-
-func lazyKind(format string) (string, bool) {
-	switch format {
-	case "ebook":
-		return "eBook", true
-	case "audiobook":
-		return "AudioBook", true
-	}
-	return "", false
-}
-
-// AddBook adds a Book LazyLibrarian does not know yet by its catalogue ID.
-// LazyLibrarian must use Hardcover as its book source for a Hardcover ID.
-func (l *LazyLibrarian) AddBook(ctx context.Context, id string) error {
-	_, err := l.command(ctx, "addBook", id, "")
-	return err
-}
-
-// Search starts a search for one Format of one Book now.
-func (l *LazyLibrarian) Search(ctx context.Context, id, format string) error {
-	kind, ok := lazyKind(format)
-	if !ok {
-		return Failure{Code: "invalid_request"}
-	}
-	_, err := l.command(ctx, "searchBook", id, kind)
-	return err
-}
-
-// Unqueue stops LazyLibrarian looking for one Format of one Book.
-func (l *LazyLibrarian) Unqueue(ctx context.Context, id, format string) error {
-	kind, ok := lazyKind(format)
-	if !ok {
-		return Failure{Code: "invalid_request"}
-	}
-	_, err := l.command(ctx, "unqueueBook", id, kind)
-	return err
 }
 
 // NotFound reports whether a Service answered that it does not have the item.

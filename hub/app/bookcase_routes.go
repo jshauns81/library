@@ -13,6 +13,7 @@ import (
 	"image/jpeg"
 	_ "image/png" // registered so a PNG cover can be recognised and resized
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -446,10 +447,13 @@ type caseTarget struct {
 	// those already downloading or on their way to the library.
 	wanted map[string]bool
 	moving map[string]bool
+	// journeys holds the Wanted Journey of each Format that has one.
+	journeys map[string]store.Journey
 }
 
 func (h *Server) caseTarget(ctx context.Context, id string) (caseTarget, error) {
-	target := caseTarget{missing: make(map[string]bool), wanted: make(map[string]bool), moving: make(map[string]bool)}
+	target := caseTarget{missing: make(map[string]bool), wanted: make(map[string]bool), moving: make(map[string]bool),
+		journeys: make(map[string]store.Journey)}
 	var copies []store.BookMatch
 	switch {
 	case strings.HasPrefix(id, "h"):
@@ -479,9 +483,6 @@ func (h *Server) caseTarget(ctx context.Context, id string) (caseTarget, error) 
 		}
 	case strings.HasPrefix(id, "l"):
 		target.lazyID, target.known = id[1:], true
-		if _, err := strconv.Atoi(target.lazyID); err != nil {
-			return target, store.ErrNotFound
-		}
 	default:
 		return target, store.ErrNotFound
 	}
@@ -504,6 +505,11 @@ func (h *Server) caseTarget(ctx context.Context, id string) (caseTarget, error) 
 			copies = append(slices.Clone(copies), links...)
 		}
 	}
+	if _, err := strconv.Atoi(target.lazyID); err != nil && id[0] == 'l' && len(journeys) == 0 {
+		// A LazyLibrarian ID that is not a number is trusted only when the
+		// hub has seen LazyLibrarian report it.
+		return target, store.ErrNotFound
+	}
 	for _, format := range []string{"ebook", "audiobook"} {
 		switch journeyAvailability(copies, journeys, format) {
 		case "missing":
@@ -520,6 +526,9 @@ func (h *Server) caseTarget(ctx context.Context, id string) (caseTarget, error) 
 			delete(target.wanted, j.Format)
 			delete(target.moving, j.Format)
 		}
+		if j.Stage == store.StageWanted && !j.Hidden {
+			target.journeys[j.Format] = j
+		}
 	}
 	target.book.ID, target.book.HardcoverID = target.lazyID, max(target.book.HardcoverID, target.hardcover)
 	return target, nil
@@ -529,10 +538,17 @@ var errNoLazyRecord = errors.New("no single LazyLibrarian record for this Book")
 
 // caseGet asks LazyLibrarian for every missing Format of one Book.
 func (h *Server) caseGet(ctx context.Context, id string) error {
-	if err := h.series.acquireLazy(ctx); err != nil {
+	if err := h.series.acquireLazyAdmin(ctx); err != nil {
 		return err
 	}
 	defer h.series.releaseLazy()
+	return h.caseGetHeld(ctx, id)
+}
+
+// caseGetHeld runs while the caller holds the LazyLibrarian slot. The Journey
+// it records carries the Admin's origin, as Want this does, so the Keeper
+// leaves the request alone even when the library holds a copy.
+func (h *Server) caseGetHeld(ctx context.Context, id string) error {
 	target, err := h.caseTarget(ctx, id)
 	if err != nil {
 		return err
@@ -556,11 +572,11 @@ func (h *Server) caseGet(ctx context.Context, id string) error {
 		}
 		if target.book.Title != "" && h.series.journeySource != "" {
 			want := adapters.WantedBook{Book: target.book, Format: format, State: store.StageWanted}
-			if err := h.series.db.RecordWanted(ctx, h.series.journeySource, want, now); err != nil {
+			if err := h.series.db.RecordWanted(ctx, h.series.journeySource, want, store.WantedByAdmin, now); err != nil {
 				poll.LogFailure("save a request made from the bookcase", err)
 			}
 		}
-		if err := lazy.Search(ctx, target.lazyID, format); err != nil {
+		if err := lazy.SearchBook(ctx, target.lazyID, format); err != nil {
 			poll.LogFailure("start a LazyLibrarian search", err)
 		}
 	}
@@ -568,8 +584,10 @@ func (h *Server) caseGet(ctx context.Context, id string) error {
 	return nil
 }
 
+// caseRetry is Try again: it searches the Formats still being looked for and
+// clears the Keeper's gave-up mark on them.
 func (h *Server) caseRetry(ctx context.Context, id string) error {
-	if err := h.series.acquireLazy(ctx); err != nil {
+	if err := h.series.acquireLazyAdmin(ctx); err != nil {
 		return err
 	}
 	defer h.series.releaseLazy()
@@ -583,10 +601,7 @@ func (h *Server) caseRetry(ctx context.Context, id string) error {
 		if !target.wanted[format] {
 			continue
 		}
-		if err := h.series.lazy.Queue(ctx, target.lazyID, format); err != nil {
-			return err
-		}
-		if err := h.series.lazy.Search(ctx, target.lazyID, format); err != nil {
+		if err := h.series.retryHeld(ctx, target.lazyID, format, target.journeys[format]); err != nil {
 			return err
 		}
 		tried = true
@@ -597,8 +612,10 @@ func (h *Server) caseRetry(ctx context.Context, id string) error {
 	return nil
 }
 
+// caseDrop is I'll find it myself: LazyLibrarian stops looking for the Formats
+// still Wanted, and the Keeper never wants them again by itself.
 func (h *Server) caseDrop(ctx context.Context, id string) error {
-	if err := h.series.acquireLazy(ctx); err != nil {
+	if err := h.series.acquireLazyAdmin(ctx); err != nil {
 		return err
 	}
 	defer h.series.releaseLazy()
@@ -606,11 +623,16 @@ func (h *Server) caseDrop(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	for format := range target.wanted {
-		if err := h.series.lazy.Unqueue(ctx, target.lazyID, format); err != nil {
+	for _, format := range []string{"ebook", "audiobook"} {
+		if !target.wanted[format] {
+			continue
+		}
+		if err := h.series.dropHeld(ctx, target.lazyID, target.book.HardcoverID, target.book.Title, format, target.journeys[format]); err != nil {
 			return err
 		}
 	}
+	// A request made minutes ago must not keep the Book shown as looked for.
+	h.shelf.forget(&h.shelf.asked, id)
 	return nil
 }
 
@@ -655,7 +677,14 @@ func (h *Server) caseGetSeries(ctx context.Context, seriesID int) error {
 			}
 		}
 		for _, id := range ids {
-			if err := h.caseGet(ctx, id); err != nil {
+			// The slot is taken for one Book at a time, so a poll, the Keeper
+			// and an Admin's own request get their turn between Books.
+			if err := h.series.acquireLazy(ctx); err != nil {
+				return
+			}
+			err := h.caseGetHeld(ctx, id)
+			h.series.releaseLazy()
+			if err != nil {
 				poll.LogFailure("ask for a Book from the bookcase", err)
 			}
 		}
@@ -803,6 +832,7 @@ func (m *caseMemory) visitor(id int) (adapters.CatalogBook, bool) {
 type ownedIndex struct {
 	mutex sync.RWMutex
 	by    map[string]map[string][]ownedCopy
+	items map[copyKey]ownedCopy
 }
 
 type ownedCopy struct {
@@ -826,8 +856,23 @@ func (o *ownedIndex) note(source string, entries []adapters.CatalogBook) {
 	defer o.mutex.Unlock()
 	if o.by == nil {
 		o.by = make(map[string]map[string][]ownedCopy)
+		o.items = make(map[copyKey]ownedCopy)
 	}
 	o.by[source] = index
+	maps.DeleteFunc(o.items, func(key copyKey, _ ownedCopy) bool { return key.source == source })
+	for _, entry := range entries {
+		if copy := (ownedCopy{entry.ID, entry.Authors, entry.Ebook == "owned", entry.Audiobook == "owned"}); copy.ebook || copy.audio {
+			o.items[copyKey{source, entry.ID}] = copy
+		}
+	}
+}
+
+// holds reports whether a library still lists a copy with the Format.
+func (o *ownedIndex) holds(source, item, format string) bool {
+	o.mutex.RLock()
+	defer o.mutex.RUnlock()
+	copy := o.items[copyKey{source, item}]
+	return format == "ebook" && copy.ebook || format == "audiobook" && copy.audio
 }
 
 func surnames(authors []string) []string {

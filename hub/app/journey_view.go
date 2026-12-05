@@ -280,6 +280,8 @@ func (h *Server) journeyOverview(ctx context.Context, services []dashboardTile) 
 		cards = append(cards, journeyCard{title, format, stage, path, j.Since, journeyRail(j, steps), warning})
 		problem := ""
 		switch {
+		case j.FailedReason != "":
+			problem = "The Keeper found no route to the " + strings.ToLower(format) + " within the wait limit and stopped trying."
 		case j.Failed:
 			problem = "LazyLibrarian’s latest download attempt for the " + strings.ToLower(format) + " failed or was rejected."
 		case warning.Label == "Stuck" && j.Stage == store.StageWanted:

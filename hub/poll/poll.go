@@ -24,7 +24,7 @@ func SafeFailure(err error) adapters.Failure {
 	case "invalid_base_url", "invalid_request", "invalid_response", "http_error",
 		"response_too_large", "timeout", "canceled", "connection_error", "missing_credentials",
 		"missing_credentials_or_folders", "invalid_bridge_remote_auth_header", "invalid_bridge_readers",
-		"bridge_web_auth_required", "bridge_remote_auth_refused", "series_not_found", "queue_rejected",
+		"bridge_web_auth_required", "bridge_remote_auth_refused", "series_not_found", "command_rejected",
 		"bridge_configuration", "bookdrop_configuration":
 		return failure
 	default:

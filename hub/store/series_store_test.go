@@ -110,7 +110,7 @@ func TestMatchResultsAndWantedPersistBySourceAndFormat(t *testing.T) {
 	}
 	const source = "fixture-source"
 	want := adapters.WantedBook{Book: adapters.CatalogBook{ID: lazy.ItemID, HardcoverID: bookID, Title: "Treasure Island"}, Format: match.Audiobook}
-	if err := db.RecordWanted(ctx, source, want, at); err != nil {
+	if err := db.RecordWanted(ctx, source, want, WantedByAdmin, at); err != nil {
 		t.Fatal(err)
 	}
 	lazy.Audiobook = "wanted"
@@ -120,14 +120,14 @@ func TestMatchResultsAndWantedPersistBySourceAndFormat(t *testing.T) {
 		BEGIN SELECT RAISE(ABORT, 'fixture step write failure'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.RecordWanted(ctx, source, want, at); err == nil {
+	if err := db.RecordWanted(ctx, source, want, WantedByAdmin, at); err == nil {
 		t.Fatal("expected the Journey step write to fail")
 	}
 	check(other, lazy)
 	if _, err := db.db.ExecContext(ctx, "DROP TRIGGER fixture_reject_step"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.RecordWanted(ctx, source, want, at); err != nil {
+	if err := db.RecordWanted(ctx, source, want, WantedByAdmin, at); err != nil {
 		t.Fatal(err)
 	}
 	lazy.Ebook = "wanted"
@@ -152,7 +152,7 @@ func TestMatchResultsAndWantedPersistBySourceAndFormat(t *testing.T) {
 	}
 	reopenedAt := at.Add(2 * time.Minute)
 	for range 2 {
-		if err := db.RecordWanted(ctx, source, want, reopenedAt); err != nil {
+		if err := db.RecordWanted(ctx, source, want, WantedByKeeper, reopenedAt); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -51,6 +51,12 @@ func ProvenanceRank(provenance string) int {
 	return 0
 }
 
+// StrongProvenance reports whether a Match rests on an identifier or a
+// Reader's confirmation, not on a title and an author.
+func StrongProvenance(provenance string) bool {
+	return ProvenanceRank(provenance) >= ProvenanceRank(Edition)
+}
+
 type seriesTitleAuthor struct {
 	series string
 	titleAuthor

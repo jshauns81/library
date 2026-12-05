@@ -70,13 +70,15 @@ func TestDurationEnv(t *testing.T) {
 
 func TestLoadOptions(t *testing.T) {
 	for _, name := range []string{"HUB_LIBRARY_INTERVAL", "HUB_DOWNLOAD_INTERVAL", "HUB_ADAPTER_TIMEOUT",
-		"HUB_WANTED_LIMIT", "HUB_DOWNLOADING_LIMIT", "HUB_BOOKDROP_LIMIT", "GRIMMORY_BOOKDROP", "HUB_TRUSTED_PROXIES", "HUB_ALLOW_ANY_PEER"} {
+		"HUB_WANTED_LIMIT", "HUB_DOWNLOADING_LIMIT", "HUB_BOOKDROP_LIMIT", "GRIMMORY_BOOKDROP", "HUB_TRUSTED_PROXIES", "HUB_ALLOW_ANY_PEER",
+		"HUB_KEEPER_MODE", "HUB_KEEPER_REFILE_AFTER", "HUB_KEEPER_GIVE_UP_AFTER"} {
 		t.Setenv(name, "")
 	}
 	opts, err := loadOptions()
 	if err != nil || opts.Version != version || opts.Upstreams.GrimmoryBookdrop || opts.AllowAnyPeer || len(opts.TrustedProxies) != 0 ||
 		opts.Upstreams.LibraryInterval != app.DefaultLibraryInterval || opts.Upstreams.Timeout != app.DefaultAdapterTimeout ||
-		opts.BookdropLimit != app.DefaultBookdropLimit {
+		opts.BookdropLimit != app.DefaultBookdropLimit ||
+		opts.Keeper != (app.KeeperOptions{Mode: app.KeeperOff, RefileAfter: 6 * time.Hour, GiveUpAfter: 72 * time.Hour}) {
 		t.Fatalf("default options were not loaded, error: %v", err)
 	}
 	t.Run("overrides", func(t *testing.T) {
@@ -88,8 +90,12 @@ func TestLoadOptions(t *testing.T) {
 		t.Setenv("HUB_BOOKDROP_LIMIT", "15m")
 		t.Setenv("GRIMMORY_BOOKDROP", " true ")
 		t.Setenv("HUB_TRUSTED_PROXIES", "192.0.2.1/32")
+		t.Setenv("HUB_KEEPER_MODE", "observe")
+		t.Setenv("HUB_KEEPER_REFILE_AFTER", "2h")
+		t.Setenv("HUB_KEEPER_GIVE_UP_AFTER", "48h")
 		opts, err := loadOptions()
 		if err != nil || !opts.Upstreams.GrimmoryBookdrop || len(opts.TrustedProxies) != 1 ||
+			opts.Keeper != (app.KeeperOptions{Mode: app.KeeperObserve, RefileAfter: 2 * time.Hour, GiveUpAfter: 48 * time.Hour}) ||
 			opts.Upstreams.LibraryInterval != 90*time.Second || opts.Upstreams.DownloadInterval != 15*time.Second ||
 			opts.Upstreams.Timeout != 8*time.Second || opts.WantedLimit != 48*time.Hour ||
 			opts.DownloadingLimit != 12*time.Hour || opts.BookdropLimit != 15*time.Minute {
@@ -105,7 +111,8 @@ func TestLoadOptions(t *testing.T) {
 		}
 	})
 	for _, name := range []string{"HUB_LIBRARY_INTERVAL", "HUB_DOWNLOAD_INTERVAL", "HUB_ADAPTER_TIMEOUT",
-		"HUB_WANTED_LIMIT", "HUB_DOWNLOADING_LIMIT", "HUB_BOOKDROP_LIMIT", "GRIMMORY_BOOKDROP", "HUB_TRUSTED_PROXIES", "HUB_ALLOW_ANY_PEER"} {
+		"HUB_WANTED_LIMIT", "HUB_DOWNLOADING_LIMIT", "HUB_BOOKDROP_LIMIT", "GRIMMORY_BOOKDROP", "HUB_TRUSTED_PROXIES", "HUB_ALLOW_ANY_PEER",
+		"HUB_KEEPER_MODE", "HUB_KEEPER_REFILE_AFTER", "HUB_KEEPER_GIVE_UP_AFTER"} {
 		t.Run(name, func(t *testing.T) {
 			const value = "fixture-invalid-value"
 			t.Setenv(name, value)
@@ -145,7 +152,7 @@ func TestStartupLog(t *testing.T) {
 	opts := app.Options{Version: "0.9.0", DBPath: "/data/hub.db", AllowAnyPeer: true}
 	logStartup(logger, "8080", opts, []string{"grimmory", "Bookdrop"})
 	for _, part := range []string{"WARNING: HUB_ALLOW_ANY_PEER=true", `version="0.9.0"`,
-		"port=8080", `db_path="/data/hub.db"`, `sources="grimmory, Bookdrop"`, "trusted_proxies=trust-all"} {
+		"port=8080", `db_path="/data/hub.db"`, `sources="grimmory, Bookdrop"`, "trusted_proxies=trust-all", "keeper=off"} {
 		if !strings.Contains(output.String(), part) {
 			t.Errorf("startup log missing %q", part)
 		}

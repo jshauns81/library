@@ -6,7 +6,7 @@ Book Hoard is a series-first family library hub for a self-hosted book stack. Re
 |---|---|
 | Audiobookshelf | Owned audiobooks, listening progress, and Read state |
 | Grimmory | Owned ebooks, recently added Books, and optional Bookdrop observations |
-| LazyLibrarian | Wanted and Downloading states, with **Want this** available to Admins |
+| LazyLibrarian | Wanted and Downloading states, with **Want this** and the bookcase's requests available to Admins, and the optional Keeper |
 | BookBridge | Reading positions for configured Readers |
 | Hardcover | Series membership, Reading order, Novellas, and Omnibuses |
 | Syncthing | Optional Syncing observations from the receiving device |
@@ -55,6 +55,9 @@ Defaults below are for the hub process. The supplied Compose stack defaults `HUB
 | `HUB_DOWNLOADING_LIMIT` | Optional | `24h` | Time in Downloading before a Journey needs attention. |
 | `HUB_BOOKDROP_LIMIT` | Optional | `1h` | Time pending in Bookdrop before the queue or a Journey needs attention. |
 | `HUB_ADAPTER_TIMEOUT` | Optional | `20s` | Request budget used by library and acquisition adapters. Health probes have their own timeout. |
+| `HUB_KEEPER_MODE` | Optional | `off` | The Keeper's mode: `off`, `observe` (record decisions, write nothing) or `act`. In every mode it pauses an author that an earlier `act` run added and left active. See [the Keeper](docs/operations.md#the-keeper). |
+| `HUB_KEEPER_REFILE_AFTER` | Optional | `6h` | Time an ebook stays Wanted with no accepted download before the Keeper considers a Refile. |
+| `HUB_KEEPER_GIVE_UP_AFTER` | Optional | `72h` | Time a Format stays Wanted before the Keeper gives up and marks its Journey as Failed. |
 | `ABS_URL` | Required for Audiobookshelf | Empty | Audiobookshelf base URL reachable from the hub. |
 | `ABS_TOKEN` | Required for Audiobookshelf | Empty | Admin API token with access to the household libraries and Reader progress. |
 | `GRIMMORY_URL` | Required for Grimmory | Empty | Grimmory base URL reachable from the hub. |
@@ -65,7 +68,7 @@ Defaults below are for the hub process. The supplied Compose stack defaults `HUB
 | `SYNCTHING_API_KEY` | Required for Syncthing | Empty | REST API key for the receiving instance. |
 | `SYNCTHING_FOLDERS` | Required for Syncthing | Empty | Comma-separated folder IDs to observe. |
 | `LAZYLIBRARIAN_URL` | Required for LazyLibrarian | Empty | LazyLibrarian base URL including its deployment path, if any. |
-| `LAZYLIBRARIAN_API_KEY` | Required for LazyLibrarian | Empty | Read-only key for status and matching, or a full key to enable **Want this**. |
+| `LAZYLIBRARIAN_API_KEY` | Required for LazyLibrarian | Empty | Read-only key for status and matching, or a full key to enable **Want this**, the bookcase's requests and the Keeper's `act` mode. |
 | `BOOKBRIDGE_URL` | Required for BookBridge | Empty | Direct BookBridge web URL on the private SSO network. |
 | `BOOKBRIDGE_PROGRESS_READERS` | Required for BookBridge progress | Empty | Comma-separated single sign-on usernames whose BookBridge positions the hub may read. |
 | `BOOKBRIDGE_REMOTE_AUTH_HEADER` | Optional | `X-authentik-username` | Identity header matching BookBridge's `REMOTE_AUTH_HEADER`. |
@@ -78,6 +81,7 @@ Defaults below are for the hub process. The supplied Compose stack defaults `HUB
 
 - Authentik handles single sign-on and sets the `X-authentik-*` identity headers. The hub publishes no host port, accepts requests from the configured proxy peers, and requires a Reader username for pages and APIs. Only `/healthz` and static assets can be opened without signing in. See [ADR 0004](docs/adr/0004-trust-sso-headers-on-private-network.md).
 - State-changing forms require a signed-in Reader, a same-origin request, and a per-Reader CSRF token. The Content Security Policy limits scripts, styles, images, connections, and form targets to the same origin and prevents framing. See [ADR 0008](docs/adr/0008-two-write-actions.md).
+- The Keeper is the only part of the hub that writes to a Service without a confirmation. It is off unless `HUB_KEEPER_MODE` enables it. See [ADR 0017](docs/adr/0017-the-keeper-writes-to-lazylibrarian.md).
 - Compose uses a read-only root filesystem, drops Linux capabilities, and disables privilege escalation. SQLite writes to a private `/data` volume. Keep secrets in the private deployment environment and the deployment's `services.json` outside Git. See [ADR 0001](docs/adr/0001-public-repo-private-config.md).
 
 ## Project docs

@@ -173,6 +173,11 @@ before they reach Audiobookshelf.
   used before, so the empty shelf could not bring a Series to visit.
 - **0.15.2** picks the widely read Series when several share a name, and always names a Warhammer shelf by its
   English Series when BL Catalog also lists a translated one.
+- **0.16.0** adds the Keeper ([ADR 0017](adr/0017-the-keeper-writes-to-lazylibrarian.md)), which is off by default
+  and has an observe mode. After each LazyLibrarian poll it stops the search for a Format the library already holds,
+  refiles a Wanted ebook under the author the download source lists, gives up on a Format nothing finds and wants
+  the next Book for a Reader who is in a Followed series. The bookcase shows a Book the Keeper gave up on as failed,
+  and Try again and I'll find it myself there are the Admin's answers to the Keeper.
 
 ## What's next
 

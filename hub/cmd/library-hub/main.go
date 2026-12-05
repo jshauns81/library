@@ -71,6 +71,21 @@ func loadOptions() (app.Options, error) {
 	if err != nil {
 		return app.Options{}, err
 	}
+	keeperMode := env("HUB_KEEPER_MODE", app.KeeperOff)
+	if keeperMode == "" {
+		keeperMode = app.KeeperOff
+	}
+	if !app.ValidKeeperMode(keeperMode) {
+		return app.Options{}, errors.New("HUB_KEEPER_MODE must be off, observe or act")
+	}
+	refileAfter, err := durationEnv("HUB_KEEPER_REFILE_AFTER", app.DefaultKeeperRefileAfter)
+	if err != nil {
+		return app.Options{}, err
+	}
+	giveUpAfter, err := durationEnv("HUB_KEEPER_GIVE_UP_AFTER", app.DefaultKeeperGiveUpAfter)
+	if err != nil {
+		return app.Options{}, err
+	}
 	var bookdrop bool
 	if raw := strings.TrimSpace(os.Getenv("GRIMMORY_BOOKDROP")); raw != "" {
 		bookdrop, err = strconv.ParseBool(raw)
@@ -95,6 +110,7 @@ func loadOptions() (app.Options, error) {
 		TrustedProxies: trusted,
 		AllowAnyPeer:   allowAnyPeer == "true",
 		WantedLimit:    wantedLimit, DownloadingLimit: downloadingLimit, BookdropLimit: bookdropLimit,
+		Keeper: app.KeeperOptions{Mode: keeperMode, RefileAfter: refileAfter, GiveUpAfter: giveUpAfter},
 		Upstreams: app.Upstreams{
 			ABSURL: os.Getenv("ABS_URL"), ABSToken: os.Getenv("ABS_TOKEN"),
 			GrimmoryURL: os.Getenv("GRIMMORY_URL"), GrimmoryUsername: os.Getenv("GRIMMORY_USERNAME"),
@@ -127,8 +143,12 @@ func logStartup(logger *log.Logger, port string, opts app.Options, sources []str
 	if strings.ContainsAny(dbPath, "?:#@") {
 		dbPath = "(local path)"
 	}
-	logger.Printf("library-hub started version=%q port=%s db_path=%q sources=%q trusted_proxies=%s",
-		opts.Version, port, dbPath, strings.Join(sources, ", "), mode)
+	keeper := opts.Keeper.Mode
+	if !app.ValidKeeperMode(keeper) {
+		keeper = app.KeeperOff
+	}
+	logger.Printf("library-hub started version=%q port=%s db_path=%q sources=%q trusted_proxies=%s keeper=%s",
+		opts.Version, port, dbPath, strings.Join(sources, ", "), mode, keeper)
 }
 
 func serve(ctx context.Context, port string, opts app.Options) error {

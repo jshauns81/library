@@ -23,11 +23,23 @@ const (
 	StageLibrary     = "in_library"
 )
 
+// Who asked for a Journey's acquisition. A Journey the hub first saw in
+// LazyLibrarian has no origin.
+const (
+	WantedByAdmin  = "want_this"
+	WantedByKeeper = "keeper"
+)
+
 type Journey struct {
 	ID, BookKey, Format, Stage string
 	Book                       adapters.CatalogBook
 	Since                      time.Time
 	Failed, Hidden             bool
+	// FailedReason is set when the Keeper gave up on the Journey.
+	FailedReason string
+	// Origin is WantedByAdmin or WantedByKeeper when the hub queued the
+	// acquisition. It lasts until the Journey arrives or is hidden.
+	Origin string
 }
 
 type JourneyStep struct {
@@ -195,7 +207,7 @@ func observeJourneys(ctx context.Context, tx *sql.Tx, source string, now time.Ti
 		// Leaving both active lists ends the observation. A later library Match
 		// can still record arrival during the retention period.
 		if journeyStage(want[id].State) == "" && j.Stage != StageLibrary && !j.Hidden && (observed == nil || !observed(j)) {
-			if _, err := tx.ExecContext(ctx, "UPDATE book_journeys SET hidden_at = ?, failed = 0 WHERE id = ?", at, id); err != nil {
+			if _, err := tx.ExecContext(ctx, "UPDATE book_journeys SET hidden_at = ?, failed = 0, failed_reason = '' WHERE id = ?", at, id); err != nil {
 				return err
 			}
 		}
@@ -217,7 +229,9 @@ func insertJourneyStep(ctx context.Context, tx *sql.Tx, id, stage, at string, wa
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET stage=excluded.stage, updated_at=excluded.updated_at,
 			created_at=CASE WHEN book_journeys.arrived_at IS NOT NULL THEN excluded.created_at ELSE book_journeys.created_at END,
-			title=excluded.title, details=excluded.details, failed=excluded.failed, hidden_at=NULL, arrived_at=excluded.arrived_at
+			title=excluded.title, details=excluded.details, failed=excluded.failed, failed_reason='',
+			origin=CASE WHEN book_journeys.arrived_at IS NOT NULL OR book_journeys.hidden_at IS NOT NULL THEN '' ELSE book_journeys.origin END,
+			hidden_at=NULL, arrived_at=excluded.arrived_at
 	`, id, want.Format, want.Book.Title, stage, at, at, string(details), source,
 		JourneyBookKey(source, want.Book.ID), want.Failed, arrivedAt); err != nil {
 		return err
@@ -242,7 +256,7 @@ func readJourneys(ctx context.Context, db journeyQuery, source, bookKey string) 
 	if source == "" {
 		return nil, nil
 	}
-	query := `SELECT id, book_key, kind, stage, updated_at, details, failed, hidden_at IS NOT NULL
+	query := `SELECT id, book_key, kind, stage, updated_at, details, failed, hidden_at IS NOT NULL, failed_reason, origin
 		FROM book_journeys WHERE source = ?`
 	args := []any{source}
 	if bookKey != "" {
@@ -258,9 +272,10 @@ func readJourneys(ctx context.Context, db journeyQuery, source, bookKey string) 
 	for rows.Next() {
 		var j Journey
 		var at, details string
-		if err := rows.Scan(&j.ID, &j.BookKey, &j.Format, &j.Stage, &at, &details, &j.Failed, &j.Hidden); err != nil {
+		if err := rows.Scan(&j.ID, &j.BookKey, &j.Format, &j.Stage, &at, &details, &j.Failed, &j.Hidden, &j.FailedReason, &j.Origin); err != nil {
 			return nil, err
 		}
+		j.Failed = j.Failed || j.FailedReason != ""
 		j.Since, err = time.Parse(time.RFC3339, at)
 		if err != nil {
 			return nil, err
@@ -337,7 +352,7 @@ func recordArrivals(ctx context.Context, tx *sql.Tx, serviceID string, matches m
 			ebook, audio = ebook || copy.Ebook, audio || copy.Audiobook
 		}
 		result, err := tx.ExecContext(ctx, `
-			UPDATE book_journeys SET stage = ?, arrived_at = MAX(updated_at, ?), updated_at = MAX(updated_at, ?), hidden_at = NULL, failed = 0
+			UPDATE book_journeys SET stage = ?, arrived_at = MAX(updated_at, ?), updated_at = MAX(updated_at, ?), hidden_at = NULL, failed = 0, failed_reason = ''
 			WHERE id = ? AND arrived_at IS NULL AND ((kind = 'ebook' AND ?) OR (kind = 'audiobook' AND ?))
 		`, StageLibrary, at, at, id, ebook, audio)
 		if err != nil {

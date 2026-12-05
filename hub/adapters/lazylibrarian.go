@@ -51,9 +51,8 @@ func (l *LazyLibrarian) Fetch(ctx context.Context) (Data, error) {
 		books := make(map[string]struct{})
 		// The upstream status columns track ebook and audio independently.
 		for _, format := range []struct{ column, name string }{{"status", "ebook"}, {"audiostatus", "audiobook"}} {
-			query := url.Values{"cmd": {"getAllBooks"}, "apikey": {l.key}, format.column: {state}}
 			var entries []lazyBook
-			if err := l.json(ctx, http.MethodGet, "/api?"+query.Encode(), "", nil, &entries); err != nil {
+			if err := l.json(ctx, http.MethodGet, l.apiPath("getAllBooks", url.Values{format.column: {state}}), "", nil, &entries); err != nil {
 				return Data{}, err
 			}
 			if entries == nil {
@@ -112,7 +111,7 @@ func (l *LazyLibrarian) enrichWantedBooks(ctx context.Context, books []WantedBoo
 			var response struct {
 				Book []lazyBook `json:"book"`
 			}
-			if err := l.json(ctx, http.MethodGet, l.apiPath("getBook", id, ""), "", nil, &response); err == nil &&
+			if err := l.json(ctx, http.MethodGet, l.apiPath("getBook", url.Values{"id": {id}}), "", nil, &response); err == nil &&
 				len(response.Book) == 1 && response.Book[0].ID == id {
 				details = lazyBookDetails{book: response.Book[0], retryAt: now.Add(15 * time.Minute)}
 			}
@@ -141,8 +140,8 @@ type downloadAttempt struct {
 func (l *LazyLibrarian) addHistory(ctx context.Context, books []WantedBook) {
 	// History is optional. A Service denying this command still has current
 	// per-Format states, and no history entry is taken as evidence of failure.
-	var history []downloadAttempt
-	if err := l.json(ctx, http.MethodGet, l.apiPath("getHistory", "", ""), "", nil, &history); err != nil {
+	history, err := l.history(ctx)
+	if err != nil {
 		return
 	}
 	latest := make(map[[2]string]downloadAttempt)

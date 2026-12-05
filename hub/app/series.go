@@ -47,11 +47,17 @@ type seriesHub struct {
 	source         seriesDirectory
 	catalogs       []seriesCatalog
 	lazy           *adapters.LazyLibrarian
+	keeper         KeeperOptions
+	keeperPassTime time.Duration // zero means keeperPassTime
+	shelfMutex     sync.RWMutex
+	shelves        map[string]libraryShelves
 	bridge         *adapters.BookBridgeProgress
 	model          *modelService
 	wake           chan struct{}
 	lazyWake       chan struct{}
 	lazySlot       chan struct{}
+	// lazyWaiting counts the Admin requests waiting for the slot.
+	lazyWaiting    atomic.Int32
 	observations   poll.JourneyObservers
 	observerHealth poll.ObserverHealth
 
@@ -390,12 +396,16 @@ func (h *seriesHub) refreshMatches(ctx context.Context, catalog seriesCatalog, i
 	if err != nil {
 		return err
 	}
-	scanned := catalog.scan || index.Len() != 0 || len(answers) != 0 || (library && len(targets.byAlias)+len(targets.byBook) != 0)
+	scanned := catalog.scan || index.Len() != 0 || len(answers) != 0 ||
+		(library && (len(targets.byAlias)+len(targets.byBook) != 0 || h.keeper.enabled()))
 	if scanned {
 		if err := catalog.fetch(ctx, index, func(book adapters.CatalogBook) { entries = append(entries, book) }); err != nil {
 			return err
 		}
 		h.owned.note(catalog.id, entries)
+		if library {
+			h.shelve(catalog.id, entries)
+		}
 	}
 
 	// An answer may have been submitted while the Service catalogue was loading.
@@ -606,6 +616,14 @@ func (h *seriesHub) acquireLazy(ctx context.Context) error {
 
 func (h *seriesHub) releaseLazy() { <-h.lazySlot }
 
+// acquireLazyAdmin takes the slot for an Admin's request. A Keeper pass that
+// holds the slot starts nothing new while a request waits.
+func (h *seriesHub) acquireLazyAdmin(ctx context.Context) error {
+	h.lazyWaiting.Add(1)
+	defer h.lazyWaiting.Add(-1)
+	return h.acquireLazy(ctx)
+}
+
 func (h *seriesHub) setFollowed(ctx context.Context, id int, follow bool) error {
 	// Refresh uses a snapshot of the followed IDs. Waking it schedules a
 	// fresh snapshot even when the current pass is still matching books.
@@ -620,10 +638,16 @@ func (h *seriesHub) want(ctx context.Context, seriesID int, book adapters.Catalo
 	if h.lazy == nil {
 		return http.StatusServiceUnavailable, errors.New("LazyLibrarian is unavailable")
 	}
-	if err := h.acquireLazy(ctx); err != nil {
+	if err := h.acquireLazyAdmin(ctx); err != nil {
 		return http.StatusServiceUnavailable, errors.New("LazyLibrarian is busy")
 	}
 	defer h.releaseLazy()
+	return h.wantHeld(ctx, seriesID, book, format, store.WantedByAdmin)
+}
+
+// wantHeld queues one Format while the caller holds the LazyLibrarian slot.
+// The origin records who asked, an Admin or the Keeper.
+func (h *seriesHub) wantHeld(ctx context.Context, seriesID int, book adapters.CatalogBook, format, origin string) (int, error) {
 	followed, err := h.db.Follows(ctx, seriesID)
 	if err != nil {
 		return http.StatusInternalServerError, errors.New("could not load followed series")
@@ -658,7 +682,7 @@ func (h *seriesHub) want(ctx context.Context, seriesID int, book adapters.Catalo
 	}
 	book.ID = itemID
 	want := adapters.WantedBook{Book: book, Format: format, State: store.StageWanted}
-	if err := h.db.RecordWanted(ctx, h.journeySource, want, poll.NowUTC(h.clock)); err != nil {
+	if err := h.db.RecordWanted(ctx, h.journeySource, want, origin, poll.NowUTC(h.clock)); err != nil {
 		poll.LogFailure("save queued format "+lazyLibrarianID, err)
 		h.signal()
 	}

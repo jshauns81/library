@@ -74,7 +74,7 @@ func recordJourneyObservation(ctx context.Context, tx *sql.Tx, j Journey, stage 
 	}
 	at := observed.UTC().Format(time.RFC3339)
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE book_journeys SET stage = ?, updated_at = ?, hidden_at = NULL, failed = 0 WHERE id = ?
+		UPDATE book_journeys SET stage = ?, updated_at = ?, hidden_at = NULL, failed = 0, failed_reason = '' WHERE id = ?
 	`, stage, at, j.ID); err != nil {
 		return err
 	}

@@ -19,6 +19,7 @@ type Options struct {
 	DBPath                                       string
 	Upstreams                                    Upstreams
 	WantedLimit, DownloadingLimit, BookdropLimit time.Duration
+	Keeper                                       KeeperOptions
 	// TrustedProxies limits which peers may send requests (and so the
 	// X-authentik-* identity headers). Empty allows only 127.0.0.1 and ::1.
 	TrustedProxies []netip.Prefix
@@ -50,6 +51,7 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 		db.Close()
 		return nil, err
 	}
+	h.series.keeper = opts.Keeper.withDefaults()
 	rand.Read(h.csrfKey[:])
 	h.covers = newCoverShelf(opts.DBPath, clients)
 	jobs := clients.jobs
@@ -109,14 +111,23 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 					}
 					defer h.series.releaseLazy()
 				}
-				return h.poller.Refresh(ctx, job.id, job.interval, job.fetch, func(ctx context.Context, data adapters.Data, at time.Time) error {
+				var wanted []adapters.WantedBook
+				saved := false
+				err := h.poller.Refresh(ctx, job.id, job.interval, job.fetch, func(ctx context.Context, data adapters.Data, at time.Time) error {
 					ctx, cancel := context.WithTimeout(ctx, store.Timeout)
 					defer cancel()
 					if job.id == lazyLibrarianID {
-						return db.SaveAcquisition(ctx, job.sourceKey, data, at, h.series.observations.Active)
+						err := db.SaveAcquisition(ctx, job.sourceKey, data, at, h.series.observations.Active)
+						wanted, saved = data.WantedBooks, err == nil
+						return err
 					}
 					return db.SaveSnapshot(ctx, job.id, job.sourceKey, data, at)
 				})
+				if saved {
+					// The Keeper acts on the poll just saved, inside the same slot.
+					h.series.keep(ctx, wanted)
+				}
+				return err
 			})
 		})
 	}

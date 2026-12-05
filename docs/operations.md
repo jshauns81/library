@@ -95,7 +95,7 @@ Run `docker logs library-hub 2>&1 | grep 'library-hub started'` and compare the
 version with the footer. With all sources configured, the line looks like this.
 
 ```text
-library-hub started version="0.15.2" port=8080 db_path="/data/hub.db" sources="abs, grimmory, lazylibrarian, bridge, Bookdrop, Syncthing, Hardcover, BookBridge progress, Ollama" trusted_proxies=restricted
+library-hub started version="0.16.0" port=8080 db_path="/data/hub.db" sources="abs, grimmory, lazylibrarian, bridge, Bookdrop, Syncthing, Hardcover, BookBridge progress, Ollama" trusted_proxies=restricted keeper=off
 ```
 
 The source list shows which jobs were enabled. Check **Needs attention** to see
@@ -176,6 +176,85 @@ Explicitly setting `HUB_ALLOW_ANY_PEER=true` overrides the list, logs
 4. Use **Export Proposals (JSON)** on that tile to review evidence, model reasons and outcomes. Reader
    identifiers appear on answer events. Treat the export as household data.
 
+### The Keeper
+
+The Keeper looks after Wanted Formats after each LazyLibrarian poll. Three settings control it.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `HUB_KEEPER_MODE` | `off` | `off` decides nothing. `observe` records what the Keeper would do and writes nothing. `act` carries the decisions out. In every mode the Keeper still pauses an author that an earlier `act` run added and left active. |
+| `HUB_KEEPER_REFILE_AFTER` | `6h` | Time an ebook stays Wanted with no accepted download before a Refile is considered. |
+| `HUB_KEEPER_GIVE_UP_AFTER` | `72h` | Time a Format stays Wanted before the Keeper gives up on it. |
+
+Start with `observe`. Each decision logs one line and is stored once in the `keeper_decisions` table of `HUB_DB`.
+
+```text
+keeper action=refile_author format=ebook mode=observe outcome=observed reason=various book="<LazyLibrarian BookID>"
+```
+
+Run `docker logs library-hub 2>&1 | grep 'keeper action='` to review them. The table also holds the Book title and a
+detail field. For a Refile the detail gives the number of source results, the author ID the Book came from (`from=`)
+and the author it went to (`to=`). To reverse a Refile, move the Book back to the `from` author in LazyLibrarian.
+
+Change to `act` when the observed decisions look right. `act` needs a full LazyLibrarian API key. Decisions made in
+`observe` are then carried out, and each action runs once for a Book and Format. Outcomes are `observed`, `done`,
+`no_route`, `waiting` (nothing to act on yet, or a source that failed), `error`, `retried` and `dismissed`. An
+`error` on a Refile is not repeated, and its Book stays under the `from` author.
+
+An Admin answers the Keeper from the bookcase. A Book the Keeper gave up on shows there as failed. **Try again**
+searches again, clears the mark and gives the Format a full `HUB_KEEPER_GIVE_UP_AFTER` before the Keeper may give up
+again (`retried`). **I'll find it myself** tells LazyLibrarian to stop and the Keeper never wants that Format again
+by itself (`dismissed`). Each logs one line with `mode=admin`:
+
+```text
+keeper action=retry format=ebook mode=admin outcome=done book="<LazyLibrarian BookID>"
+keeper action=dismiss format=ebook mode=admin outcome=done book="<LazyLibrarian BookID>"
+```
+
+The Keeper looks after an author it adds. The detail of the Refile shows `adding=<name>`, then `added=<id>`, then
+`paused=<id>`. While `paused=` is missing the reason is `author_not_paused` or `interrupted`, and every pass tries
+the pause again, in every mode, until LazyLibrarian's index shows the author Paused. When that works the log has one
+line and the table one `pause_author` row:
+
+```text
+keeper action=pause_author format=ebook mode=observe outcome=done reason=recovered book="<LazyLibrarian BookID>"
+```
+
+`paused=gone` means someone removed the author, and `paused=absent` that LazyLibrarian never added it. A Refile that
+stays `author_not_paused` for more than a few polls needs a look: pause or remove the author named in `added=`.
+
+Reasons for a Refile with `no_route`:
+
+| Reason | Meaning |
+|---|---|
+| `title_too_generic` | The title has fewer than two words or ten letters. The source was not searched. |
+| `found_before` | LazyLibrarian accepted a result for the ebook before, so the author is not the problem. |
+| `no_results` | No ebook result lists exactly this title. |
+| `current_author_listed` | A result lists the Book under the author it already has. |
+| `no_agreement` | No two distinct results agree on Various or on one personal name. |
+| `author_unconfirmed` | The agreed name is not in LazyLibrarian's index and `findAuthorID` did not return an author with that name. |
+| `author_exists` | `addAuthor` resolved the name to an author LazyLibrarian already had under another spelling. That author was not paused and the Book did not move. |
+| `ambiguous_author` | Two authors in the index carry the agreed name. |
+| `unknown_author`, `same_author` | The index does not show where the Book is now, or it is already under the agreed author. |
+| `source_unavailable` | The source search, the author lookup or one of LazyLibrarian's lists failed six times. The waits were 30 minutes, then double each time up to 12 hours. |
+
+To have the Keeper consider a Refile again, delete its row from `keeper_decisions` while the hub is stopped.
+
+One pass searches the source for two Books, sends at most five writes to LazyLibrarian and starts nothing new after
+60 seconds. It also stops starting work as soon as Want this or a request from the bookcase waits for
+LazyLibrarian, so an Admin never waits long for it. When work is left over the log says
+`keeper pass deferred work` with `reason=write_limit`, `reason=time_limit` or `reason=admin_waiting`, and the next
+pass continues. A whole Series asked for from the bookcase is sent one Book at a time, and polls and Keeper passes
+run between those Books.
+
+The Keeper decides nothing about a Wanted Format until Grimmory and Audiobookshelf have each loaded their catalogue
+in the last three hours. A Match the hub already has does not replace a fresh catalogue. It counts as a held copy
+only when both the wanted record and the library copy were matched on an identifier or a confirmation. The Keeper
+does not unqueue a Format against a Rejected pairing, or one an Admin asked for with Want this or from the
+bookcase, and it does not want again a Format an Admin let go with I'll find it myself. Ask for such a Format
+yourself, from the bookcase or with Want this. A Format the Keeper unqueued as held shows on the bookcase as here
+while the library still lists the copy.
+
 ### Needs attention
 
 Open **Needs attention** on Home as an Admin. Expand the group when it contains
@@ -184,7 +263,7 @@ investigate.
 
 | Hint | What to check |
 |---|---|
-| Wait limit or Failed | Open the Journey or the linked Service. Check how long the Format has been in its current stage or inspect the latest failed LazyLibrarian attempt. |
+| Wait limit or Failed | Open the Journey or the linked Service. Check how long the Format has been in its current stage or inspect the latest failed LazyLibrarian attempt. A Failed Journey that says the Keeper stopped trying was Wanted past `HUB_KEEPER_GIVE_UP_AFTER`. On the bookcase, use **Try again** or **I'll find it myself**. |
 | Match | Compare the possible copy with the Book in its Followed series. Check Hardcover IDs, ISBNs or ASINs, and title and author evidence. |
 | Stale, Unavailable, or Unreachable | Stale shows the most recent saved data and when it became stale. Unavailable means the hub has no successful snapshot to show. Unreachable comes from a Service tile's health probe. |
 | Refresh or Configuration | Read the named setting or failure. Check credentials and permissions on a refused sign-in, reachability for connection errors or timeouts, and the Service's status for a response it could not use. The hub retries after a rate limit. |

@@ -1,7 +1,7 @@
 # Book Hoard hub
 
 The hub serves Book Hoard as a single Go binary with SQLite and embedded pages.
-The Compose stack uses hub **0.15.2**. Local development requires Go 1.26 or newer.
+The Compose stack uses hub **0.16.0**. Local development requires Go 1.26 or newer.
 
 The hub trusts `X-authentik-username`, `X-authentik-email`, `X-authentik-name` and
 pipe-separated `X-authentik-groups` from the Authentik proxy. Pages and APIs require
@@ -173,6 +173,59 @@ evidence of a possible copy, such as the same Book name and author with conflict
 details. Stale or Unavailable Services also appear here. The page links to Books
 and the Services where Admins can investigate. On Home, Needs attention appears above Continue when it has items.
 
+### The Keeper
+
+The Keeper runs after each LazyLibrarian poll when `HUB_KEEPER_MODE` is `observe` or `act`. It records each decision
+once in the `keeper_decisions` table and logs one line for it. For each Wanted Format it takes these steps in order.
+
+1. `already_held`: the library holds the Format, so LazyLibrarian is told to stop looking (`unqueueBook`). A copy
+   counts when it shares an ISBN or ASIN, or has an equal title and a personal author in common. It also counts when
+   the title is equal, has three or more words and is not made only of collection words such as "Collected Stories",
+   the copy lists three or more contributors or Various, and the wanted record is filed under Various or one of those
+   contributors. A library title with a generic subtitle, as in "Title: An Anthology", equals the title alone. A
+   Match the hub already has counts only when the wanted record and the copy were both matched on a Hardcover ID, an
+   ISBN or ASIN, or a confirmation. The Keeper skips a copy with a Rejected pairing to the Book or a Confirmed match
+   to another Book, and it never unqueues a Format an Admin asked for with Want this or from the bookcase.
+2. `refile_author`, ebooks only: the ebook has been Wanted longer than `HUB_KEEPER_REFILE_AFTER` and LazyLibrarian's
+   history shows no Snatched or Processed attempt. The title needs two words and ten letters, otherwise the result is
+   `no_route` with `title_too_generic`. The Keeper searches the source for the title (`searchItem`) and reads the
+   author text in front of the title in each ebook result. A result with more words after the title is another Book.
+   Results count once for each name and size. One result under the record's author alone ends the Refile
+   (`current_author_listed`). Two results under exactly Various or Various authors choose Various. Otherwise two
+   results under the same personal name choose it when no other name has two. A lead that is the Book's Series, or
+   holds a title word or an uploader's tag, is no name. A personal name must be an author in LazyLibrarian's index,
+   compared without case, punctuation or word order, or one whose `findAuthorID` record has an author link ending in
+   the name (`author_unconfirmed` otherwise). An author LazyLibrarian has is used as it is. A new one is added without
+   Books and paused, and the Book moves (`moveBook`) and is searched for (`searchBook`) only after the index shows the
+   author Paused. If `addAuthor` reports an author it already had, the Refile stops with `author_exists` and that
+   author is left alone.
+3. `gave_up`: the Format has been Wanted longer than `HUB_KEEPER_GIVE_UP_AFTER`, the library does not hold it, and
+   for an ebook a Refile was tried or had no route. The Journey becomes Failed with the reason `not_found_anywhere`.
+   LazyLibrarian is not changed. A Format that is found, fails and becomes Wanted again starts a new wait.
+
+`fetch_next` is separate. When a Reader is more than 5% into a Book of a Followed series and has not finished it, the
+Keeper wants each Missing Format of the next Book in the Reading order, through the same path as Want this. It skips
+an Omnibus and asks once for a Book and Format. It does not want a Format the library catalogues hold, one it
+unqueued as `already_held`, or one an Admin let go with **I'll find it myself**.
+
+A Refile's detail tracks an author it adds: `adding=<name>` before `addAuthor`, `added=<id>` after it and
+`paused=<id>` once the index shows the author Paused. At the start of every pass, in every mode including `off`, the
+Keeper pauses each added author that is not confirmed as Paused. It finds an author whose ID never arrived by name,
+for up to a day. Each such pause logs one line and stores a `pause_author` row.
+
+A read a Refile needs can fail: the source search, the author lookup or one of LazyLibrarian's lists. The Refile is
+then `waiting` with `source_unavailable` and tries again after 30 minutes, doubling up to 12 hours. After six
+failures it is `no_route`. One pass searches the source for two Books, sends at most five writes to LazyLibrarian
+and starts nothing new after 60 seconds, or as soon as an Admin's request waits for LazyLibrarian. The rest waits
+for the next pass.
+
+An Admin answers the Keeper from the bookcase, in every Keeper mode. A Book the Keeper gave up on shows there as
+failed. **Try again** (`POST /case/retry`) queues and searches each Format still Wanted, clears the gave-up mark and
+restarts the wait before the Keeper may give up again. **I'll find it myself** (`POST /case/drop`) tells
+LazyLibrarian to stop, ends the Journey and settles the Keeper's `fetch_next` decision for the Format as
+`dismissed`. A Book asked for with `POST /case/get` or `/case/get-series` is an Admin's request, as Want this is.
+A Format the Keeper unqueued as `already_held` shows on the case as here while the library lists that copy.
+
 ## HTTP endpoints
 
 | Endpoint | Response |
@@ -181,7 +234,7 @@ and the Services where Admins can investigate. On Home, Needs attention appears 
 | `GET /api/case` | The bookcase read model: live shelves, their Books and the finished pile |
 | `GET /api/find?q=` | Admin search of Hardcover for a Series or Book to bring to the case |
 | `GET /covers/{book}` | A cover for a Book the hub knows, fetched once and kept beside the database |
-| `POST /case/get`, `/case/get-series`, `/case/retry`, `/case/drop` | Admin requests to LazyLibrarian from the case ([ADR 0016](../docs/adr/0016-the-bookcase-is-home.md)) |
+| `POST /case/get`, `/case/get-series`, `/case/retry`, `/case/drop` | Admin requests to LazyLibrarian from the case ([ADR 0016](../docs/adr/0016-the-bookcase-is-home.md)). Retry and drop also settle the Keeper's records ([ADR 0017](../docs/adr/0017-the-keeper-writes-to-lazylibrarian.md)) |
 | `GET /workshop` | The earlier Home with Service tiles, Journeys and Needs attention. Nothing links to it |
 | `GET /series/search` | Administrator search for a series to follow |
 | `GET /series/{id}`, `GET /series/{id}/books/{bookId}` | Reading order and book detail |
@@ -215,11 +268,12 @@ BookBridge progress checks.
 - `app/bookcase*.go`, `app/case.html` and `app/assets/case.*` are the bookcase: the read model, its routes and
   cover cache, the BL Catalog step, and the page. `scripts/bookcase-click-test.js` drives it in a headless browser.
 - `match` classifies file extensions and resolves Book identity for Followed
-  series, Journeys, Bookdrop and Syncthing.
+  series, Journeys, Bookdrop and Syncthing. It also holds the Keeper's rules for a
+  copy the library holds and for the author a source lists.
 - `poll` schedules refreshes, probes Service health, tracks snapshot freshness
   and runs the Bookdrop and Syncthing observers.
 - `store` owns SQLite and its transactions for snapshots, Followed series,
-  Matches, Read records and Journeys. The legacy `book_journeys.kind` column
+  Matches, Read records, Journeys and Keeper decisions. The legacy `book_journeys.kind` column
   stores Format and the persisted `inbox` stage labels Bookdrop for ebooks.
 
 ## Local checks and release
@@ -232,10 +286,10 @@ Expect a warning at startup and in the Admin’s Needs attention. In a deploymen
 leave `HUB_ALLOW_ANY_PEER` disabled and set the sign-in proxy’s address or CIDR.
 
 ```sh
-docker build --build-arg VERSION=0.15.2 -t library-hub:0.15.2 hub/
+docker build --build-arg VERSION=0.16.0 -t library-hub:0.16.0 hub/
 docker run -d --rm --name library-hub-smoke --read-only --cap-drop=ALL \
   --security-opt=no-new-privileges:true --tmpfs /tmp:rw,noexec,nosuid,nodev \
-  -e HUB_ALLOW_ANY_PEER=true -v /data -p 127.0.0.1:8080:8080 library-hub:0.15.2
+  -e HUB_ALLOW_ANY_PEER=true -v /data -p 127.0.0.1:8080:8080 library-hub:0.16.0
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/ # expect 401
 curl -fsS -H 'X-authentik-username: test-reader' http://127.0.0.1:8080/
 curl -fsS -H 'X-authentik-username: test-admin' \

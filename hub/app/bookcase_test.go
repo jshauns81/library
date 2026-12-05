@@ -218,6 +218,12 @@ func TestBookcaseActions(t *testing.T) {
 	if asked := view.Books["h104"]; asked.Ebook != caseLook || asked.Audio != caseLook {
 		t.Errorf("asked Book = %+v", asked)
 	}
+	// The request is an Admin's, which the Keeper leaves alone.
+	for _, format := range []string{"ebook", "audiobook"} {
+		if j, _ := testJourney(t, h.series.db, h.series.journeySource, "104", format); j.Origin != store.WantedByAdmin || j.Stage != store.StageWanted {
+			t.Errorf("asked %s Journey = %+v", format, j)
+		}
+	}
 
 	// The audiobook is here: only the ebook is asked for, under the record LazyLibrarian already has.
 	calls.seen = nil
@@ -249,6 +255,17 @@ func TestBookcaseActions(t *testing.T) {
 	}
 	if seen := calls.list(); !slices.Contains(seen, "unqueueBook lazy-105 eBook") || slices.ContainsFunc(seen, func(call string) bool { return strings.HasPrefix(call, "queueBook") }) {
 		t.Fatalf("drop saw %v", seen)
+	}
+	// The Keeper must never want by itself what an Admin let go.
+	decisions, err := h.series.db.KeeperDecisions(t.Context(), h.series.journeySource)
+	if err != nil || len(decisions) != 2 {
+		t.Errorf("decisions after a drop = %+v, %v", decisions, err)
+	}
+	for _, format := range []string{"ebook", "audiobook"} {
+		dropped := decisions[store.KeeperKey{BookID: "hardcover:105", Format: format, Action: keeperFetchNext}]
+		if dropped.Outcome != keeperDismissed || dropped.Mode != "admin" || dropped.Title == "" {
+			t.Errorf("%s decision after a drop = %+v", format, dropped)
+		}
 	}
 	if code := post("unknown", "test-admin", true, book("h105")); code != http.StatusNotFound {
 		t.Errorf("unknown action = %d", code)

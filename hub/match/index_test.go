@@ -108,5 +108,8 @@ func TestProvenanceRank(t *testing.T) {
 		if got := ProvenanceRank(provenance); got != want {
 			t.Errorf("ProvenanceRank(%q) = %d, want %d", provenance, got, want)
 		}
+		if StrongProvenance(provenance) != (want >= 4) {
+			t.Errorf("StrongProvenance(%q) = %v", provenance, want < 4)
+		}
 	}
 }

@@ -47,6 +47,24 @@ For LazyLibrarian that function asks `hub/store` to record the snapshot and its
 Journey changes in one SQLite transaction. The store also owns migrations,
 the series cache, Matches and Read records.
 
+The Keeper runs inside the LazyLibrarian poll, after the snapshot is saved and while the poll still holds the
+LazyLibrarian slot that Want this takes ([ADR 0017](adr/0017-the-keeper-writes-to-lazylibrarian.md)). For each Wanted
+Format it first asks whether the library holds a copy, using the Grimmory and Audiobookshelf catalogues from the last
+Match refresh and the Matches that rest on an identifier or a confirmation. It then considers a Refile for an ebook,
+and last whether to give up. A second step wants the next Book for a Reader who is part-way through a Book of a
+Followed series. Every decision is a row in the `keeper_decisions` table, keyed by Book, Format and action. In act
+mode the row is saved before the first write, so no action repeats after a restart. A pass begins by pausing any
+author an earlier Refile added and did not confirm as Paused, which it does in every mode. It sends at most five
+writes and starts nothing new after 60 seconds, or once an Admin's request waits for the slot.
+`book_journeys.origin` records whether an Admin or the Keeper queued a Journey.
+
+The bookcase's requests take the same slot and write the same records. A Book asked for from the case carries the
+Admin origin, as Want this does, so the Keeper never unqueues it. Try again clears the Keeper's gave-up mark and
+restarts its wait. I'll find it myself hides the Journey and settles the `fetch_next` decision, so the Keeper does
+not want the Format again. A whole Series asked for from the case takes the slot for one Book at a time, and the
+poll and the Keeper take their turn between Books. The case reads a Journey the Keeper gave up on as failed and a
+Format it unqueued as held as here.
+
 The Services normalize their wire data in `hub/adapters`. `hub/match` shares the
 extension table and Book identity rules across catalogue and Journey matching.
 The resolver prefers Hardcover ID, then ISBN or ASIN, then title with full
