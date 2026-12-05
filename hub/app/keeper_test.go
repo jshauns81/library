@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1492,6 +1493,10 @@ func fetchFixture(t *testing.T, mode string, fraction float64, finished bool) (*
 	t.Helper()
 	h, db, lazy, clock := setupKeeper(t, mode)
 	for _, entry := range []adapters.Series{testSeries(t, 17, "Oz"), testSeries(t, 19, "Oz Preview")} {
+		// The Keeper wants numbered novels only, so Books 102 and 105 become the second and third.
+		for i, position := range map[int]float64{2: 2, 3: 3, 4: 4} {
+			entry.Books[i].Position, entry.Books[i].Book.Category = &position, 1
+		}
 		if err := db.SaveSeries(t.Context(), entry, clock.now); err != nil {
 			t.Fatal(err)
 		}
@@ -1681,6 +1686,119 @@ func TestKeeperFetchNext(t *testing.T) {
 		// Book 105 follows 102 in the Reading order and neither Format is Owned.
 		assertWrites(t, lazy, "queueBook book-stories eBook", "queueBook book-stories AudioBook")
 	})
+}
+
+func TestKeeperNextNumberedBook(t *testing.T) {
+	type member struct {
+		id          int
+		position    float64
+		category    int
+		compilation bool
+		release     string
+	}
+	const unnumbered = -1
+	for name, tc := range map[string]struct {
+		members []member
+		current int
+		matched []int
+		want    int
+	}{
+		"a fractional companion between two novels is skipped": {
+			members: []member{{id: 1, position: 1, category: 1}, {id: 2, position: 1.5, category: 1}, {id: 3, position: 2, category: 1}},
+			current: 1, want: 3},
+		"a Reader in a fractional Book gets the next whole number": {
+			members: []member{{id: 1, position: 1, category: 1}, {id: 2, position: 1.5, category: 2}, {id: 3, position: 2, category: 1}},
+			current: 2, want: 3},
+		"an Omnibus is skipped": {
+			members: []member{{id: 1, position: 1, category: 1}, {id: 2, position: 2, category: 1, compilation: true}, {id: 3, position: 3, category: 1}},
+			current: 1, want: 3},
+		"a Novella and a short story are skipped": {
+			members: []member{{id: 1, position: 1, category: 1}, {id: 2, position: 2, category: 2}, {id: 3, position: 3, category: 3}, {id: 4, position: 4, category: 1}},
+			current: 1, want: 4},
+		"a next Book that is not released is not wanted": {
+			members: []member{{id: 1, position: 1, category: 1}, {id: 2, position: 2, category: 1, release: "2026-06-01"}, {id: 3, position: 3, category: 1}},
+			current: 1},
+		"a released next Book is wanted": {
+			members: []member{{id: 1, position: 1, category: 1}, {id: 2, position: 2, category: 1, release: "2025-06-01"}},
+			current: 1, want: 2},
+		"a Series without Positions is left alone": {
+			members: []member{{id: 1, position: unnumbered, category: 1}, {id: 2, position: unnumbered, category: 1}},
+			current: 1},
+		"a current Book without a Position is left alone": {
+			members: []member{{id: 1, position: unnumbered, category: 1}, {id: 2, position: 2, category: 1}},
+			current: 1},
+		"the last Book has no next": {
+			members: []member{{id: 1, position: 1, category: 1}, {id: 2, position: 2, category: 1}},
+			current: 2},
+		"the lowest later Position wins whatever the list order": {
+			members: []member{{id: 4, position: 4, category: 1}, {id: 1, position: 1, category: 1}, {id: 3, position: 3, category: 1}},
+			current: 1, want: 3},
+		"editions sharing a Position yield the first in Reading order": {
+			members: []member{{id: 1, position: 1, category: 1}, {id: 2, position: 2, category: 1}, {id: 3, position: 2, category: 1}},
+			current: 1, want: 2},
+		"editions sharing a Position yield the one with a Match": {
+			members: []member{{id: 1, position: 1, category: 1}, {id: 2, position: 2, category: 1}, {id: 3, position: 2, category: 1}},
+			current: 1, matched: []int{3}, want: 3},
+		"an edition that is not released gives way to one that is": {
+			members: []member{{id: 1, position: 1, category: 1}, {id: 2, position: 2, category: 1, release: "2026-06-01"}, {id: 3, position: 2, category: 1}},
+			current: 1, matched: []int{2}, want: 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := &keeperPass{now: journeyTestTime, matches: make(map[int][]store.BookMatch)}
+			for _, id := range tc.matched {
+				p.matches[id] = []store.BookMatch{{BookID: id, ItemID: "book-" + strconv.Itoa(id)}}
+			}
+			var books []adapters.SeriesBook
+			var current adapters.SeriesBook
+			for _, m := range tc.members {
+				entry := adapters.SeriesBook{Compilation: m.compilation,
+					Book: adapters.Book{ID: m.id, Title: "Tideway Chronicle " + strconv.Itoa(m.id), Category: m.category, ReleaseDate: m.release}}
+				if m.position != unnumbered {
+					entry.Position = &m.position
+				}
+				if m.id == tc.current {
+					current = entry
+				}
+				books = append(books, entry)
+			}
+			next, found := p.nextNumbered(books, current)
+			if found != (tc.want != 0) || next.Book.ID != tc.want {
+				t.Errorf("next after %d = %d, %v; want %d", tc.current, next.Book.ID, found, tc.want)
+			}
+		})
+	}
+}
+
+// A pass reaches past the picture book Hardcover lists between two novels.
+func TestKeeperFetchNextSkipsACompanion(t *testing.T) {
+	h, db, lazy, clock := setupKeeper(t, KeeperAct)
+	// Book 102 stays the short story at 1.5 and Book 104 is the novel at 3.
+	if err := db.SaveSeries(t.Context(), testSeries(t, 17, "Oz"), clock.now); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetFollowed(t.Context(), 17, true); err != nil {
+		t.Fatal(err)
+	}
+	for source, matches := range map[string][]store.BookMatch{
+		absID: {{BookID: 101, ItemID: "oz-audio", Audiobook: "owned", Provenance: "isbn_asin"}},
+		lazyLibrarianID: {
+			{BookID: 102, ItemID: "book-lion", Provenance: "hardcover_id"},
+			{BookID: 104, ItemID: "book-third", Provenance: "hardcover_id"},
+		},
+	} {
+		if err := db.ReplaceMatchResults(t.Context(), source, matches, nil, nil, time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.series.readingSnapshots = func() map[string]adapters.Data {
+		return map[string]adapters.Data{absID: {Readers: []adapters.Reader{{Username: "test-reader",
+			SeriesProgress: map[string]adapters.ReadPosition{"oz-audio": {Fraction: 0.3}}}}}}
+	}
+	h.series.keep(t.Context(), nil)
+	assertWrites(t, lazy, "queueBook book-third eBook", "queueBook book-third AudioBook")
+	if _, wanted := keeperDecisions(t, h)[store.KeeperKey{BookID: "hardcover:102", Format: "ebook", Action: keeperFetchNext}]; wanted {
+		t.Errorf("the Keeper wanted the companion: %+v", keeperDecisions(t, h))
+	}
 }
 
 // The LazyLibrarian poll is the Keeper's only scheduler.

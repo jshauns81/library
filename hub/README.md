@@ -1,7 +1,7 @@
 # Book Hoard hub
 
 The hub serves Book Hoard as a single Go binary with SQLite and embedded pages.
-The Compose stack uses hub **0.16.0**. Local development requires Go 1.26 or newer.
+The Compose stack uses hub **0.16.1**. Local development requires Go 1.26 or newer.
 
 The hub trusts `X-authentik-username`, `X-authentik-email`, `X-authentik-name` and
 pipe-separated `X-authentik-groups` from the Authentik proxy. Pages and APIs require
@@ -204,9 +204,13 @@ once in the `keeper_decisions` table and logs one line for it. For each Wanted F
    LazyLibrarian is not changed. A Format that is found, fails and becomes Wanted again starts a new wait.
 
 `fetch_next` is separate. When a Reader is more than 5% into a Book of a Followed series and has not finished it, the
-Keeper wants each Missing Format of the next Book in the Reading order, through the same path as Want this. It skips
-an Omnibus and asks once for a Book and Format. It does not want a Format the library catalogues hold, one it
-unqueued as `already_held`, or one an Admin let go with **I'll find it myself**.
+Keeper wants each Missing Format of the next numbered Book, through the same path as Want this. The next numbered
+Book is the novel at the lowest whole Position after the Reader's Book, so a Reader in Book 1 or in a Book at 1.5
+gets Book 2. An Omnibus, a Novella, a short story and a Book at a fractional Position are never the next Book. When
+several Books share that Position the Keeper takes one that already has a Match, or else the first in the Reading
+order. It wants nothing when the Reader's Book has no Position, when no later numbered novel exists or when that
+novel is not released yet. It asks once for a Book and Format. It does not want a Format the library catalogues hold,
+one it unqueued as `already_held`, or one an Admin let go with **I'll find it myself**.
 
 A Refile's detail tracks an author it adds: `adding=<name>` before `addAuthor`, `added=<id>` after it and
 `paused=<id>` once the index shows the author Paused. At the start of every pass, in every mode including `off`, the
@@ -286,10 +290,10 @@ Expect a warning at startup and in the Admin’s Needs attention. In a deploymen
 leave `HUB_ALLOW_ANY_PEER` disabled and set the sign-in proxy’s address or CIDR.
 
 ```sh
-docker build --build-arg VERSION=0.16.0 -t library-hub:0.16.0 hub/
+docker build --build-arg VERSION=0.16.1 -t library-hub:0.16.1 hub/
 docker run -d --rm --name library-hub-smoke --read-only --cap-drop=ALL \
   --security-opt=no-new-privileges:true --tmpfs /tmp:rw,noexec,nosuid,nodev \
-  -e HUB_ALLOW_ANY_PEER=true -v /data -p 127.0.0.1:8080:8080 library-hub:0.16.0
+  -e HUB_ALLOW_ANY_PEER=true -v /data -p 127.0.0.1:8080:8080 library-hub:0.16.1
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/ # expect 401
 curl -fsS -H 'X-authentik-username: test-reader' http://127.0.0.1:8080/
 curl -fsS -H 'X-authentik-username: test-admin' \

@@ -651,7 +651,7 @@ func (h *Server) caseGetSeries(ctx context.Context, seriesID int) error {
 	now := h.pageNow()
 	var ids []string
 	for _, member := range series.Books {
-		if member.Compilation || member.Book.Category == 2 || member.Book.Category == 3 || caseSoon(member.Book.ReleaseDate, now) != "" {
+		if !isSeriesNovel(member) || caseSoon(member.Book.ReleaseDate, now) != "" {
 			continue
 		}
 		ids = append(ids, caseHardcoverID(member.Book.ID))

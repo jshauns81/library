@@ -178,6 +178,8 @@ before they reach Audiobookshelf.
   refiles a Wanted ebook under the author the download source lists, gives up on a Format nothing finds and wants
   the next Book for a Reader who is in a Followed series. The bookcase shows a Book the Keeper gave up on as failed,
   and Try again and I'll find it myself there are the Admin's answers to the Keeper.
+- **0.16.1** makes the Keeper want the next numbered novel of a Series, so a companion Book listed between two
+  novels is no longer wanted in place of the next one.
 
 ## What's next
 
