@@ -91,12 +91,12 @@ func TestBookdropQueue(t *testing.T) {
 		t.Fatal("the Bookdrop observer should request the notification count")
 	}
 	clock.now = journeyTestTime.Add(limit)
-	home := get("/", "fixture-reader", "test-admins")
+	home := get(workshopPath, "fixture-reader", "test-admins")
 	if strings.Contains(home, title) || !strings.Contains(home, count) {
 		t.Fatal("at the wait limit, the tile should show the count without an attention item")
 	}
 	clock.now = clock.now.Add(time.Second)
-	home = get("/", "fixture-reader", "test-admins")
+	home = get(workshopPath, "fixture-reader", "test-admins")
 	if strings.Count(home, title) != 1 || !strings.Contains(home, count) ||
 		!strings.Contains(home, `href="https://read.example.org/bookdrop">Review in Grimmory`) {
 		t.Fatal("admin home should show one overdue queue item, its review link, and the tile count")
@@ -104,7 +104,7 @@ func TestBookdropQueue(t *testing.T) {
 	if services := get("/api/services", "fixture-reader", "test-admins"); !strings.Contains(services, `"label":"Pending in Bookdrop","value":3`) {
 		t.Fatal("admin services API should show the count")
 	}
-	for _, path := range []string{"/", "/api/services"} {
+	for _, path := range []string{workshopPath, "/api/services"} {
 		body := get(path, "fixture-reader", "")
 		if strings.Contains(body, title) || strings.Contains(body, "Pending in Bookdrop") {
 			t.Errorf("Bookdrop queue visible to a Reader at %s", path)
@@ -112,13 +112,13 @@ func TestBookdropQueue(t *testing.T) {
 	}
 	notificationUnavailable.Store(true)
 	refresh()
-	if home := get("/", "fixture-reader", "test-admins"); !strings.Contains(home, title) || !strings.Contains(home, count) {
+	if home := get(workshopPath, "fixture-reader", "test-admins"); !strings.Contains(home, title) || !strings.Contains(home, count) {
 		t.Fatal("pending file pages should supply the count when the notification endpoint is unavailable")
 	}
 	empty.Store(true)
 	notificationUnavailable.Store(false)
 	refresh()
-	if home := get("/", "fixture-reader", "test-admins"); strings.Contains(home, "waiting in Bookdrop") ||
+	if home := get(workshopPath, "fixture-reader", "test-admins"); strings.Contains(home, "waiting in Bookdrop") ||
 		!strings.Contains(home, "Pending in Bookdrop 0") {
 		t.Fatal("clearing the queue should remove the item and reset the tile count")
 	}
@@ -200,11 +200,11 @@ func TestJourneyObserversAndBookdropAttention(t *testing.T) {
 	for _, want := range []string{"Waiting in Bookdrop. Open Grimmory to review it.", reviewLink,
 		"Since <time datetime=\"" + bookdropAt.Format(time.RFC3339) + "\"",
 		"Syncthing is syncing folder audio-demo.", "Syncing<span>Passed</span>", "Bookdrop<span>Current</span>"} {
-		if !strings.Contains(get("/", true), want) {
+		if !strings.Contains(get(workshopPath, true), want) {
 			t.Errorf("admin home missing %q", want)
 		}
 	}
-	if strings.Contains(get("/", false), "audio-demo") || strings.Contains(get("/", true), "ambiguous-track.mp3") {
+	if strings.Contains(get(workshopPath, false), "audio-demo") || strings.Contains(get("/", true), "ambiguous-track.mp3") {
 		t.Fatal("raw transfer path or restricted folder was visible")
 	}
 	if timeline := get(acquisitionBookPath(j.BookKey), true); !strings.Contains(timeline, "Not observed · Audiobook inbox") ||
@@ -213,7 +213,7 @@ func TestJourneyObserversAndBookdropAttention(t *testing.T) {
 		t.Fatal("Book Page should show the effective Bookdrop timestamp, review link, and unobserved Audiobook inbox")
 	}
 	h.journeyLimits.bookdrop = 2 * time.Hour
-	if strings.Contains(get("/", true), "Waiting in Bookdrop") {
+	if strings.Contains(get(workshopPath, true), "Waiting in Bookdrop") {
 		t.Fatal("Bookdrop threshold ignored")
 	}
 	h.journeyLimits.bookdrop = 0
@@ -224,7 +224,7 @@ func TestJourneyObserversAndBookdropAttention(t *testing.T) {
 		if err := h.series.refreshBookdrop(t.Context(), clock); err == nil {
 			t.Fatal("expected an upstream failure")
 		}
-		if visible := strings.Contains(get("/", true), "Waiting in Bookdrop"); visible != (attempt < 3) {
+		if visible := strings.Contains(get(workshopPath, true), "Waiting in Bookdrop"); visible != (attempt < 3) {
 			t.Fatalf("Bookdrop wait warning visibility = %t after %d failures", visible, attempt)
 		}
 	}

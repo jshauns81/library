@@ -1,7 +1,7 @@
 # Book Hoard hub
 
 The hub serves Book Hoard as a single Go binary with SQLite and embedded pages.
-The Compose stack uses hub **0.14.2**. Local development requires Go 1.26 or newer.
+The Compose stack uses hub **0.15.0**. Local development requires Go 1.26 or newer.
 
 The hub trusts `X-authentik-username`, `X-authentik-email`, `X-authentik-name` and
 pipe-separated `X-authentik-groups` from the Authentik proxy. Pages and APIs require
@@ -177,7 +177,12 @@ and the Services where Admins can investigate. On Home, Needs attention appears 
 
 | Endpoint | Response |
 |---|---|
-| `GET /` | Server-rendered dashboard. The visible sections refresh roughly every 20 seconds |
+| `GET /` | The bookcase. The page redraws from `/api/case` every minute |
+| `GET /api/case` | The bookcase read model: live shelves, their Books and the finished pile |
+| `GET /api/find?q=` | Admin search of Hardcover for a Series or Book to bring to the case |
+| `GET /covers/{book}` | A cover for a Book the hub knows, fetched once and kept beside the database |
+| `POST /case/get`, `/case/get-series`, `/case/retry`, `/case/drop` | Admin requests to LazyLibrarian from the case ([ADR 0016](../docs/adr/0016-the-bookcase-is-home.md)) |
+| `GET /workshop` | The earlier Home with Service tiles, Journeys and Needs attention. Nothing links to it |
 | `GET /series/search` | Administrator search for a series to follow |
 | `GET /series/{id}`, `GET /series/{id}/books/{bookId}` | Reading order and book detail |
 | `GET /books/reading/{service}/{itemId}` | Visible library copy |
@@ -207,6 +212,8 @@ BookBridge progress checks.
   identity, the POST guard, and the view models and embedded assets.
 - `adapters` translates Service APIs into the hub's shared catalogue, progress
   and observation data.
+- `app/bookcase*.go`, `app/case.html` and `app/assets/case.*` are the bookcase: the read model, its routes and
+  cover cache, the BL Catalog step, and the page. `scripts/bookcase-click-test.js` drives it in a headless browser.
 - `match` classifies file extensions and resolves Book identity for Followed
   series, Journeys, Bookdrop and Syncthing.
 - `poll` schedules refreshes, probes Service health, tracks snapshot freshness
@@ -225,10 +232,10 @@ Expect a warning at startup and in the Admin’s Needs attention. In a deploymen
 leave `HUB_ALLOW_ANY_PEER` disabled and set the sign-in proxy’s address or CIDR.
 
 ```sh
-docker build --build-arg VERSION=0.14.2 -t library-hub:0.14.2 hub/
+docker build --build-arg VERSION=0.15.0 -t library-hub:0.15.0 hub/
 docker run -d --rm --name library-hub-smoke --read-only --cap-drop=ALL \
   --security-opt=no-new-privileges:true --tmpfs /tmp:rw,noexec,nosuid,nodev \
-  -e HUB_ALLOW_ANY_PEER=true -v /data -p 127.0.0.1:8080:8080 library-hub:0.14.2
+  -e HUB_ALLOW_ANY_PEER=true -v /data -p 127.0.0.1:8080:8080 library-hub:0.15.0
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/ # expect 401
 curl -fsS -H 'X-authentik-username: test-reader' http://127.0.0.1:8080/
 curl -fsS -H 'X-authentik-username: test-admin' \

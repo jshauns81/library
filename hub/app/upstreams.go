@@ -34,6 +34,8 @@ type Upstreams struct {
 	BookBridgeURL, BookBridgeProgressReaders   string
 	BookBridgeRemoteAuthHeader, HardcoverToken string
 	OllamaURL, OllamaModel, OllamaEmbedModel   string
+	BLCatalogURL                               string
+	LazyHardcoverIDs                           bool
 	LibraryInterval, DownloadInterval, Timeout time.Duration
 }
 
@@ -51,6 +53,7 @@ type upstreamClients struct {
 	grimmory  *adapters.Grimmory
 	lazy      *adapters.LazyLibrarian
 	bridge    *adapters.BookBridge
+	bl        *adapters.BLCatalog
 }
 
 func (u Upstreams) connect() upstreamClients {
@@ -97,6 +100,13 @@ func (u Upstreams) connect() upstreamClients {
 		add(bookBridgeID, sourceFingerprint(u.BookBridgeURL), u.DownloadInterval, source, err)
 		if err == nil {
 			clients.bridge = source
+		}
+	}
+	if u.BLCatalogURL != "" {
+		if source, err := adapters.NewBLCatalog(u.BLCatalogURL, u.Timeout); err == nil {
+			clients.bl = source
+		} else {
+			poll.LogFailure("configure BL Catalog", err)
 		}
 	}
 	return clients

@@ -155,6 +155,13 @@ _Avoid_: Bookdrop (for audiobooks)
 
 ## Page
 
+**Bookcase**:
+Home. One shelf for each live Series, one for live Books outside a Series, and the pile of finished Books.
+_Avoid_: Dashboard, feed
+
+**Live Series**:
+A Series with a Book being read, on its way, being looked for or failed, or an unfinished one touched in the last 120 days.
+
 **Continue**:
 The home section showing a Reader's own in-progress Books, one card per Book across both Formats, most recently
 active first.

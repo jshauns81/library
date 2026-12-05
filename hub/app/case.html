@@ -1,0 +1,28 @@
+{{define "case"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Book Hoard</title>
+<link rel="icon" href="{{asset "dragon-32.webp"}}" type="image/webp" sizes="32x32">
+<link rel="apple-touch-icon" href="{{asset "dragon-192.webp"}}">
+<link rel="preload" href="/assets/font-instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{asset "case.css"}}">
+<script src="{{asset "case.js"}}" defer></script>
+</head>
+<body>
+<main id="case" data-version="{{.Version}}" data-csrf="{{.CSRF}}" data-dragon="{{asset "dragon.webp"}}" data-case="{{.JSON}}">
+<noscript>
+<section id="plain">
+<img src="{{asset "dragon.webp"}}" alt="The dragon on his hoard" width="150">
+{{range .Reading}}<p><b>{{.Title}}</b>{{if .Listen}} <a href="{{.Listen}}" rel="noreferrer">Listen</a>{{end}}{{if .Read}} <a href="{{.Read}}" rel="noreferrer">Read</a>{{end}}</p>
+{{end}}
+</section>
+</noscript>
+</main>
+<div id="veil"></div>
+<section id="pull" role="dialog" aria-modal="true" aria-hidden="true"></section>
+</body>
+</html>
+{{end}}

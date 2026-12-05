@@ -407,7 +407,7 @@ func TestNeedsAttentionHealthHintsAndVersion(t *testing.T) {
 		"Set GRIMMORY_USERNAME and GRIMMORY_PASSWORD", "Check SYNCTHING_API_KEY",
 		"Hardcover is limiting requests (429)", "BOOKBRIDGE_REMOTE_AUTH_HEADER"}
 	for _, admin := range []bool{true, false} {
-		body := get("/", admin, http.StatusOK)
+		body := get(workshopPath, admin, http.StatusOK)
 		for _, hint := range hints {
 			if strings.Contains(body, hint) != admin {
 				t.Errorf("Admin = %v, unexpected visibility for %q", admin, hint)
@@ -417,7 +417,7 @@ func TestNeedsAttentionHealthHintsAndVersion(t *testing.T) {
 	h.allowAnyPeer = false
 	h.series.observerHealth.Record(poll.SyncthingObserver, nil)
 	h.series.observerHealth.Record(poll.BridgeObserver, adapters.Failure{Code: "bridge_web_auth_required"})
-	body := get("/", true, http.StatusOK)
+	body := get(workshopPath, true, http.StatusOK)
 	if strings.Contains(body, hints[0]) || strings.Contains(body, "Check SYNCTHING_API_KEY") ||
 		!strings.Contains(body, "BookBridge progress requires web login") {
 		t.Fatal("recovery or web login requirement was not reflected in Needs attention")

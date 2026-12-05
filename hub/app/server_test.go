@@ -122,7 +122,7 @@ func TestPageEscapesFieldsAndFiltersTiles(t *testing.T) {
 	}})
 	handler := &Server{configPath: path, title: "<Override>", adminGroup: "authentik Admins"}
 	for _, admin := range []bool{false, true} {
-		request := testRequest(http.MethodGet, "/", nil)
+		request := testRequest(http.MethodGet, workshopPath, nil)
 		request.Header.Set("X-authentik-username", "test-reader")
 		request.Header.Set("X-authentik-name", "<Reader>")
 		if admin {
@@ -193,8 +193,8 @@ func TestAssetCacheLifetimeFollowsVersion(t *testing.T) {
 }
 
 func TestPagesLinkVersionedAssets(t *testing.T) {
-	if len(assetVersions) != 4 {
-		t.Fatalf("expected four embedded assets, got %v", assetVersions)
+	if len(assetVersions) < 4 {
+		t.Fatalf("expected the embedded assets, got %v", assetVersions)
 	}
 	for path, version := range assetVersions {
 		if len(version) != 12 {
@@ -207,7 +207,9 @@ func TestPagesLinkVersionedAssets(t *testing.T) {
 	response := httptest.NewRecorder()
 	(&Server{}).renderPageError(response, reader{}, http.StatusNotFound)
 	body := response.Body.String()
-	for path, version := range assetVersions {
+	for _, name := range []string{"hoard.css", "hoard.js", "dragon-192.webp", "dragon-32.webp"} {
+		path := "/assets/" + name
+		version := assetVersions[path]
 		if !strings.Contains(body, path+"?v="+version) {
 			t.Errorf("page does not link %s at version %s", path, version)
 		}

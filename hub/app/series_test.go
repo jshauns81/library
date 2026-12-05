@@ -461,7 +461,7 @@ func TestSeriesReadingAndActions(t *testing.T) {
 	const book = "/series/17/books/102"
 	readerToken := h.csrfToken(reader{Username: username})
 	adminToken := h.csrfToken(reader{Username: "test-admin"})
-	assertPage(get("/", username, false),
+	assertPage(get(workshopPath, username, false),
 		[]string{"Continue"},
 		[]string{"Next in your series", "Synthetic Admin Tile", "Find a series", "Oz Preview"})
 	assertPage(get("/series/17", username, false),
@@ -506,7 +506,7 @@ func TestSeriesReadingAndActions(t *testing.T) {
 		t.Fatalf("duplicate request reached LazyLibrarian: %d", queued.Load())
 	}
 	assertPage(get(book, "test-admin", true), []string{"Audiobook: Wanted", "Audiobook · Wanted", "<li><span>Wanted</span>"}, []string{"No Journey recorded."})
-	if home := get("/", "test-admin", true).Body.String(); !strings.Contains(home, "journey-card") ||
+	if home := get(workshopPath, "test-admin", true).Body.String(); !strings.Contains(home, "journey-card") ||
 		!strings.Contains(home, "The Cowardly Lion and the Hungry Tiger") {
 		t.Fatal("queued Book is missing from On the way")
 	}

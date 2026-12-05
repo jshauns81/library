@@ -303,7 +303,7 @@ func TestJourneyPagesAndNeedsAttention(t *testing.T) {
 	}
 	const path = "/series/17/books/104"
 	external := acquisitionBookPath(store.JourneyBookKey(h.series.journeySource, fail.Book.ID))
-	adminHome := get("/", "test-admin", true)
+	adminHome := get(workshopPath, "test-admin", true)
 	body := adminHome.Body.String()
 	attentionIndex, continueIndex := strings.Index(body, `id="needs-attention"`), strings.Index(body, `id="continue"`)
 	if attentionIndex < 0 || continueIndex < 0 || attentionIndex >= continueIndex {
@@ -322,7 +322,7 @@ func TestJourneyPagesAndNeedsAttention(t *testing.T) {
 	assertBody(get(path, "test-reader", false),
 		[]string{"In progress · 45%", "Audiobook: Owned", ">Mark as read</a>", "https://audio.example.org/item/audio-104"},
 		[]string{"Wanted", "Downloading", "Journey timeline", "Syncing", "Want this", "2026-01-01T04:00:00Z"})
-	assertBody(get("/", "test-reader", false), nil,
+	assertBody(get(workshopPath, "test-reader", false), nil,
 		[]string{"id=\"on-the-way\"", "Needs attention", "Harbor of Lanterns", "staff.example.org", external, "Waiting for"})
 	assertBody(get(external, "test-admin", true), []string{"Journey timeline", "&lt;script&gt;external&lt;/script&gt;"}, nil)
 	for identity, want := range map[string]int{"test-reader": http.StatusNotFound, "": http.StatusUnauthorized} {
@@ -404,7 +404,7 @@ func TestActiveJourneysOnSeriesAndNextCards(t *testing.T) {
 		}
 		return out.Body.String()
 	}
-	home := get("/")
+	home := get(workshopPath)
 	for _, label := range []string{"Ebook: Wanted", "Audiobook: On the way", "Missing"} {
 		if strings.Contains(home, label) {
 			t.Errorf("Home shows acquisition badge %q", label)

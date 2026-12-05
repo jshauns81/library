@@ -27,7 +27,7 @@ func TestOnboarding(t *testing.T) {
 			if tc.hardcover {
 				h.series.source = &fixtureDirectory{}
 			}
-			req := testRequest(http.MethodGet, "/", nil)
+			req := testRequest(http.MethodGet, workshopPath, nil)
 			req.Header.Set("X-authentik-username", "test-reader")
 			if tc.admin {
 				req.Header.Set("X-authentik-groups", "test-admins")
@@ -80,7 +80,7 @@ func TestHomeRendersRelativeTimeFromClock(t *testing.T) {
 	h.poller = poll.New(&fakeClock{now: at.Add(2 * time.Minute)})
 	h.poller.Seed(absID, poll.Snapshot{UpdatedAt: at.UTC()})
 	w := httptest.NewRecorder()
-	req := testRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	req := testRequestWithContext(t.Context(), http.MethodGet, workshopPath, nil)
 	req.Header.Set("X-authentik-username", "test-reader")
 	req.Header.Set("X-authentik-groups", "test-admins")
 	h.ServeHTTP(w, req)

@@ -110,7 +110,7 @@ func TestContinueQuestionAnswersAndAdminUndo(t *testing.T) {
 		}
 	}
 
-	assertPage("reader-one", "/", false, http.StatusOK, "Audiobook · 42%", "Is this Spoken Harbor the audiobook of The Moth Gate?", "Pick another", second+"?confirm=match-yes")
+	assertPage("reader-one", workshopPath, false, http.StatusOK, "Audiobook · 42%", "Is this Spoken Harbor the audiobook of The Moth Gate?", "Pick another", second+"?confirm=match-yes")
 	assertPage("reader-one", first+"?confirm=match-no", false, http.StatusOK, "Reject this pairing?", h.csrfToken(reader{Username: "reader-one"}))
 	assertPage("reader-two", first+"?confirm=match-no", false, http.StatusNotFound)
 	assertPage("reader-admin", first+"?confirm=match-no", true, http.StatusOK, "Reject this pairing?")
@@ -121,7 +121,7 @@ func TestContinueQuestionAnswersAndAdminUndo(t *testing.T) {
 	post("reader-one", first, "match-no", false, http.StatusForbidden, "https://other.example.org", readerToken)
 	post("reader-one", first, "match-no", false, http.StatusSeeOther, origin, readerToken)
 	refresh()
-	body := assertPage("reader-one", "/", false, http.StatusOK, "Is this Spoken Harbor the audiobook of Cipher Tide?")
+	body := assertPage("reader-one", workshopPath, false, http.StatusOK, "Is this Spoken Harbor the audiobook of Cipher Tide?")
 	if strings.Contains(body, first+"?confirm=match-yes") {
 		t.Fatal("Rejected pairing was proposed after refresh")
 	}
@@ -243,7 +243,7 @@ func TestHomeMergesFormatsAndShowsUpNextArrivedAndComing(t *testing.T) {
 	}
 	home := func(admin bool, refresh bool) string {
 		t.Helper()
-		path := "/"
+		path := workshopPath
 		if refresh {
 			path += "?refresh=1"
 		}

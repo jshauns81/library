@@ -15,9 +15,11 @@ Book Hoard is a series-first family library hub for a self-hosted book stack. Re
 
 These screenshots use a synthetic household and book catalogue.
 
-| Home on a phone | Series Weave and Reading order |
+| The bookcase on a phone | Connected series and Reading order |
 |:---:|:---:|
-| ![Phone Home with Continue and Next in your series](docs/images/home.png) | ![Series page with crossing Series in the Weave and the Novels only filter](docs/images/series.png) |
+| ![Phone Home: the Book being read faces out on the top shelf, with the dragon on the finished pile above it](docs/images/home.png) | ![Series page with crossing Series in the Weave and the Novels only filter](docs/images/series.png) |
+
+![The whole bookcase on a desktop: every live Series on its own shelf, with the dragon and the empty shelf for search](docs/images/wall.png)
 
 ![Book page with the current Novella highlighted where two Series meet, with faint lines for nearby crossings](docs/images/book.png)
 
@@ -67,7 +69,9 @@ Defaults below are for the hub process. The supplied Compose stack defaults `HUB
 | `BOOKBRIDGE_URL` | Required for BookBridge | Empty | Direct BookBridge web URL on the private SSO network. |
 | `BOOKBRIDGE_PROGRESS_READERS` | Required for BookBridge progress | Empty | Comma-separated single sign-on usernames whose BookBridge positions the hub may read. |
 | `BOOKBRIDGE_REMOTE_AUTH_HEADER` | Optional | `X-authentik-username` | Identity header matching BookBridge's `REMOTE_AUTH_HEADER`. |
-| `HARDCOVER_TOKEN` | Required for Series search and refresh | Empty | Access token for the Hardcover catalogue. |
+| `HARDCOVER_TOKEN` | Required for search and Series refresh | Empty | Access token for the Hardcover catalogue. |
+| `BL_CATALOG_URL` | Optional | Empty | BL Catalog base URL. It names and orders Warhammer shelves and supplies their covers. |
+| `LAZYLIBRARIAN_BOOK_IDS` | Optional | Empty | Set to `hardcover` when LazyLibrarian names Books by Hardcover Book ID, so the bookcase can ask for a Book LazyLibrarian has no record of. |
 | `TZ` | Optional (container runtime) | `Etc/UTC` in `.env.example` | Hub time zone for timestamps rendered without JavaScript. |
 
 ## Security model

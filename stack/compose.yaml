@@ -87,7 +87,7 @@ services:
     restart: unless-stopped
 
   library-hub:
-    image: ghcr.io/jshauns81/library-hub:0.14.2   # pin the digest once the release workflow publishes it
+    image: ghcr.io/jshauns81/library-hub:0.15.0   # pin the digest once the release workflow publishes it
     container_name: library-hub
     read_only: true
     cap_drop: [ALL]
@@ -122,6 +122,8 @@ services:
       - BOOKBRIDGE_PROGRESS_READERS=${BOOKBRIDGE_PROGRESS_READERS:-}
       - BOOKBRIDGE_REMOTE_AUTH_HEADER=${BOOKBRIDGE_REMOTE_AUTH_HEADER:-X-authentik-username}
       - HARDCOVER_TOKEN=${HARDCOVER_TOKEN:-}
+      - BL_CATALOG_URL=${BL_CATALOG_URL:-}
+      - LAZYLIBRARIAN_BOOK_IDS=${LAZYLIBRARIAN_BOOK_IDS:-}
       - OLLAMA_URL=${OLLAMA_URL:-}
       - OLLAMA_MODEL=${OLLAMA_MODEL:-}
       - OLLAMA_EMBED_MODEL=${OLLAMA_EMBED_MODEL:-}

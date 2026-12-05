@@ -51,6 +51,7 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 		return nil, err
 	}
 	rand.Read(h.csrfKey[:])
+	h.covers = newCoverShelf(opts.DBPath, clients)
 	jobs := clients.jobs
 	for _, job := range jobs {
 		data, at, err := db.LoadSnapshot(startup, job.id, job.sourceKey)
@@ -86,6 +87,7 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 
 	runCtx, stop := context.WithCancel(ctx)
 	h.stop = stop
+	h.run = runCtx
 	h.workers.Go(func() { h.series.run(runCtx, clock, opts.Upstreams.LibraryInterval) })
 	if h.series.model != nil {
 		h.workers.Go(func() { h.series.runModel(runCtx) })
@@ -172,6 +174,9 @@ func (h *Server) EnabledSources() []string {
 }
 
 func (h *Server) Close() error {
+	h.closing.Lock()
+	h.closed = true
+	h.closing.Unlock()
 	h.stop()
 	h.workers.Wait()
 	return h.db.Close()

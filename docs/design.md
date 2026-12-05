@@ -64,6 +64,10 @@ Server-rendered `html/template` with a small amount of hand-written JavaScript, 
 frontend build step. Phone-first layout with light and dark palettes, 44 px controls and a reduced-motion loading
 indicator.
 
+Home is the bookcase (decided 2026-12-05, [ADR 0016](adr/0016-the-bookcase-is-home.md)): one shelf per live Series,
+the Book being read facing out, the finished pile under the dragon, and search as the empty shelf. The sections
+below describe the earlier Home, which stays at `/workshop`.
+
 Series first (decided 2026-11-28): the hub is built around the series the household follows. It never lists or
 reconciles the whole library; Grimmory and Audiobookshelf stay the places to browse thousands of books.
 
@@ -162,6 +166,9 @@ before they reach Audiobookshelf.
   has their memberships, and widens tap targets on Weave lines.
 - **0.14.2** links the stylesheet, script and icons with a content-hash version, so browsers and a CDN can keep them
   for a year while a release that changes a file changes its URL.
+- **0.15.0** makes Home the bookcase. Each live Series is a shelf, a Book's state is how it sits, and Admins can ask
+  for a Book or a whole Series, try a failed Book again or stop looking, all from the case. Search reaches every
+  Book Hardcover knows. BL Catalog names and orders Warhammer shelves. Covers come from the library Services.
 
 ## What's next
 

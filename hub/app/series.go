@@ -66,6 +66,14 @@ type seriesHub struct {
 	bridgeMutex      sync.RWMutex
 	bridgeCopies     map[string]map[string]adapters.ReadPosition
 	positions        map[string]map[int]adapters.ReadPosition
+
+	// The bookcase reads these; see bookcase_routes.go.
+	owned     ownedIndex
+	refreshes atomic.Int64
+	bl        *adapters.BLCatalog
+	// lazyHardcoverIDs says LazyLibrarian names Books by Hardcover Book ID,
+	// so a Book it has no record of yet can be added by that ID.
+	lazyHardcoverIDs bool
 }
 
 func newSeriesHub(ctx context.Context, db *store.Store, clients upstreamClients, clock poll.Clock) (*seriesHub, error) {
@@ -74,6 +82,8 @@ func newSeriesHub(ctx context.Context, db *store.Store, clients upstreamClients,
 		loads:    make(chan int, 8), loading: make(map[int]seriesLoad),
 		positions: make(map[string]map[int]adapters.ReadPosition), bridgeCopies: make(map[string]map[string]adapters.ReadPosition)}
 	u := clients.upstreams
+	h.bl = clients.bl
+	h.lazyHardcoverIDs = u.LazyHardcoverIDs
 	h.model = newModelService(u)
 	if h.model != nil {
 		health, err := db.ModelHealth(ctx, h.model.configKey)
@@ -355,6 +365,7 @@ func (h *seriesHub) refresh(ctx context.Context, observedAt func() time.Time, at
 		})
 	}
 	workers.Wait()
+	h.refreshes.Add(1)
 	var matchErr error
 	if failed.Load() {
 		matchErr = errors.New("could not refresh Matches")
@@ -384,6 +395,7 @@ func (h *seriesHub) refreshMatches(ctx context.Context, catalog seriesCatalog, i
 		if err := catalog.fetch(ctx, index, func(book adapters.CatalogBook) { entries = append(entries, book) }); err != nil {
 			return err
 		}
+		h.owned.note(catalog.id, entries)
 	}
 
 	// An answer may have been submitted while the Service catalogue was loading.

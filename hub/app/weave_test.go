@@ -175,7 +175,7 @@ func TestWeaveRenderingAndReaderVisibility(t *testing.T) {
 		t.Fatalf("Book response = %d", code)
 	}
 	for _, want := range []string{
-		"<svg ", "<title id=\"weave-title\"", "<desc id=\"weave-description\"", "Weave as a list",
+		"<svg ", "<title id=\"weave-title\"", "<desc id=\"weave-description\"", "Connected series as a list",
 		`aria-label="Paper &lt;script&gt; &amp; &#34;Pier&#34;, Read, Owned ebook, Novella, interchange"`,
 		"aria-current=\"page\"", "r=\"22\"", "Position 1.5", "Position 3.5", "Omnibus 1–3",
 		"Lantern Stories &lt;Lantern&gt;", `href="/series/4/books/9?weave=1"`, `href="/series/4?weave=1"`,

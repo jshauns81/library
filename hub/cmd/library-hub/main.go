@@ -110,6 +110,8 @@ func loadOptions() (app.Options, error) {
 			OllamaURL:                  os.Getenv("OLLAMA_URL"),
 			OllamaModel:                os.Getenv("OLLAMA_MODEL"),
 			OllamaEmbedModel:           os.Getenv("OLLAMA_EMBED_MODEL"),
+			BLCatalogURL:               os.Getenv("BL_CATALOG_URL"),
+			LazyHardcoverIDs:           strings.TrimSpace(os.Getenv("LAZYLIBRARIAN_BOOK_IDS")) == "hardcover",
 			LibraryInterval:            libraryInterval, DownloadInterval: downloadInterval, Timeout: timeout,
 		},
 	}, nil

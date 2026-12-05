@@ -148,12 +148,12 @@
 {{define "weave-fragment"}}
 {{with .Weave}}
 <section id="weave" class="weave panel" aria-labelledby="weave-heading">
-<h2 id="weave-heading" class="section-title">Weave</h2>
+<h2 id="weave-heading" class="section-title">Connected series</h2>
 {{if .Lines}}
 <ul class="weave-legend" role="list">
 {{range .Lines}}<li><a class="weave-line-{{.Color}}{{if .Branch}} weave-branch{{end}}" href="{{.URL}}"><span aria-hidden="true"></span>{{.Name}}</a></li>{{end}}
 </ul>
-<div class="weave-scroll" role="region" aria-label="Weave map" tabindex="0">
+<div class="weave-scroll" role="region" aria-label="Connected series map" tabindex="0">
 <svg xmlns="http://www.w3.org/2000/svg" width="{{.Width}}" height="{{.Height}}" viewBox="0 0 {{.Width}} {{.Height}}" role="group" aria-labelledby="weave-title" aria-describedby="weave-description">
   <title id="weave-title">Series and their Books</title>
   <desc id="weave-description">Follow a line from left to right in Reading order. Shared stops connect Series. Faint lines show nearby stops in crossing Series.</desc>
@@ -177,7 +177,7 @@
 </svg>
 </div>
 <details class="weave-list">
-<summary>Weave as a list</summary>
+<summary>Connected series as a list</summary>
 <ul role="list">
   {{range .Lines}}
   <li><h3><a href="{{.URL}}">{{.Name}}</a></h3>

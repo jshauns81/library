@@ -1,0 +1,798 @@
+package app
+
+import (
+	"cmp"
+	"context"
+	"hash/crc32"
+	"maps"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jshauns81/library/hub/adapters"
+	"github.com/jshauns81/library/hub/match"
+	"github.com/jshauns81/library/hub/poll"
+	"github.com/jshauns81/library/hub/store"
+)
+
+// The bookcase is the whole Home page: one shelf per live Series, one shelf
+// for live Books outside a Series, and the pile of finished Books. This file
+// builds that read model from the hub's existing records. It writes nothing.
+
+const (
+	// A Series leaves the case when nothing in it has been touched for this long.
+	caseQuietAfter = 120 * 24 * time.Hour
+	// A Book outside a Series stays on the case this long after it arrives.
+	caseArrivedFor = 14 * 24 * time.Hour
+	// The page receives at most this many finished Books; the count is exact.
+	casePileLimit = 600
+	// A request made from the case shows as being looked for until
+	// LazyLibrarian's own list catches up.
+	caseAskedFor = 15 * time.Minute
+	// Try again quiets the failure mark for this long.
+	caseRetriedFor = 6 * time.Hour
+
+	caseLooseShelf = "loose"
+)
+
+// Format states as the page draws them.
+const (
+	caseHave   = "have"
+	caseLook   = "look"
+	caseComing = "dl"
+	caseNone   = "no"
+)
+
+type caseBook struct {
+	ID       string    `json:"id"`
+	Title    string    `json:"title"`
+	Spine    string    `json:"st"`
+	Author   string    `json:"author,omitempty"`
+	Num      string    `json:"num,omitempty"`
+	Of       int       `json:"of,omitempty"`
+	Pages    int       `json:"pages,omitempty"`
+	Small    bool      `json:"small,omitempty"`
+	Cover    string    `json:"cover,omitempty"`
+	Ebook    string    `json:"e"`
+	Audio    string    `json:"a"`
+	Stage    int       `json:"dl,omitempty"`
+	Reading  int       `json:"reading,omitempty"`
+	Finished bool      `json:"finished,omitempty"`
+	Soon     string    `json:"soon,omitempty"`
+	Listen   string    `json:"listen,omitempty"`
+	Read     string    `json:"read,omitempty"`
+	Fail     string    `json:"fail,omitempty"`
+	Ask      *caseAsk  `json:"ask,omitempty"`
+	Offer    bool      `json:"offer,omitempty"`
+	Series   string    `json:"series,omitempty"`
+	Variety  int       `json:"v"`
+	Last     time.Time `json:"last,omitzero"`
+	// Lead is the Format the Reader last used: "a" or "e".
+	Lead string `json:"lead,omitempty"`
+}
+
+type caseAsk struct {
+	Say string `json:"say"`
+	URL string `json:"url"`
+}
+
+type caseShelf struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name,omitempty"`
+	Style     int       `json:"style"`
+	Books     []string  `json:"books"`
+	Visit     bool      `json:"visit,omitempty"`
+	Connected string    `json:"connected,omitempty"`
+	Last      time.Time `json:"-"`
+}
+
+type caseFinished struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Style int    `json:"style"`
+	V     int    `json:"v"`
+}
+
+type caseView struct {
+	Books     map[string]*caseBook `json:"books"`
+	Shelves   []caseShelf          `json:"shelves"`
+	Current   string               `json:"current,omitempty"`
+	Pile      []caseFinished       `json:"pile"`
+	PileTotal int                  `json:"pileTotal"`
+	Down      []string             `json:"down,omitempty"`
+	Admin     bool                 `json:"admin,omitempty"`
+	Find      bool                 `json:"find,omitempty"`
+}
+
+// caseMemory holds the short-lived effects of case actions that the Services
+// have not reported back yet. It is deliberately not persisted: LazyLibrarian
+// remains the record of what is being looked for.
+type caseMemory struct {
+	mutex    sync.Mutex
+	asked    map[string]time.Time
+	retried  map[string]time.Time
+	visitors map[int]adapters.CatalogBook
+	bl       blShelves
+	// shown lists the copies standing on a case without a Hardcover Book.
+	shown map[string]bool
+}
+
+func (m *caseMemory) mark(set *map[string]time.Time, id string, at time.Time) {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+	if *set == nil {
+		*set = make(map[string]time.Time)
+	}
+	(*set)[id] = at
+}
+
+func (m *caseMemory) recent(set *map[string]time.Time, id string, now time.Time, keep time.Duration) bool {
+	m.mutex.Lock()
+	defer m.mutex.Unlock()
+	at, found := (*set)[id]
+	if found && now.Sub(at) > keep {
+		delete(*set, id)
+		return false
+	}
+	return found
+}
+
+func (m *caseMemory) wasAsked(id string, now time.Time) bool {
+	return m.recent(&m.asked, id, now, caseAskedFor)
+}
+
+func (m *caseMemory) wasRetried(id string, now time.Time) bool {
+	return m.recent(&m.retried, id, now, caseRetriedFor)
+}
+
+// caseTitle is a title as the case prints it: without edition decoration and
+// with a typographic apostrophe.
+func caseTitle(raw string) string {
+	title := match.CleanTitle(raw, "")
+	if title == "" {
+		title = strings.TrimSpace(raw)
+	}
+	// A trailing bracket names an edition or a setting, never the Book.
+	if open := strings.LastIndex(title, " ("); open > 0 && strings.HasSuffix(title, ")") {
+		title = strings.TrimSpace(title[:open])
+	}
+	return strings.ReplaceAll(title, "'", "’")
+}
+
+func caseHardcoverID(id int) string { return "h" + strconv.Itoa(id) }
+func caseLazyID(id string) string   { return "l" + id }
+func caseCopyID(key copyKey) string { return "c" + key.source + ":" + key.id }
+
+func caseVariety(text string) int { return int(crc32.ChecksumIEEE([]byte(text)) % 97) }
+
+// caseStyles is the number of spine designs the page carries for Series.
+const caseStyles = 8
+
+func caseStyle(seriesID int) int {
+	return int(crc32.ChecksumIEEE([]byte(strconv.Itoa(seriesID))) % caseStyles)
+}
+
+// spineTitle shortens a title for a spine on its own Series shelf: the shelf
+// already carries the Series name.
+func spineTitle(title, series string) string {
+	title = strings.TrimSpace(title)
+	if series == "" {
+		return title
+	}
+	lower, name := strings.ToLower(title), strings.ToLower(series)
+	if rest, found := strings.CutPrefix(lower, name+" and the "); found && rest != "" {
+		return "The " + title[len(title)-len(rest):]
+	}
+	for _, separator := range []string{": ", " - ", " – "} {
+		prefix, rest, found := strings.Cut(title, separator)
+		if !found || strings.TrimSpace(rest) == "" {
+			continue
+		}
+		if seriesMentions(name, prefix) {
+			return strings.TrimSpace(rest)
+		}
+		if seriesMentions(name, rest) && len(prefix) > 3 {
+			return strings.TrimSpace(prefix)
+		}
+	}
+	return title
+}
+
+// seriesMentions reports whether every word of part appears in the Series name.
+func seriesMentions(series, part string) bool {
+	words := strings.FieldsFunc(strings.ToLower(part), func(r rune) bool {
+		return !(r >= 'a' && r <= 'z') && !(r >= '0' && r <= '9') && r != '\''
+	})
+	if len(words) == 0 {
+		return false
+	}
+	for _, word := range words {
+		if !strings.Contains(series, word) {
+			return false
+		}
+	}
+	return true
+}
+
+func caseNumber(member adapters.SeriesBook) string {
+	if member.Position == nil || *member.Position <= 0 {
+		return ""
+	}
+	return strconv.FormatFloat(*member.Position, 'f', -1, 64)
+}
+
+func caseFormat(value string) string {
+	switch value {
+	case "owned":
+		return caseHave
+	case "transit":
+		return caseComing
+	case "wanted":
+		return caseLook
+	}
+	return caseNone
+}
+
+// caseStage places a format on its way as a rough share of the trip, since no
+// Service reports a download percentage.
+func caseStage(journeys []store.Journey) int {
+	best := 0
+	for _, j := range journeys {
+		if j.Hidden {
+			continue
+		}
+		switch j.Stage {
+		case store.StageDownloading:
+			best = max(best, 35)
+		case store.StageSyncing:
+			best = max(best, 65)
+		case store.StageBookdrop:
+			best = max(best, 88)
+		}
+	}
+	return best
+}
+
+var caseDayWords = []string{"", "a day", "two days", "three days", "four days", "five days", "six days", "a week",
+	"eight days", "nine days", "ten days", "eleven days", "twelve days", "thirteen days", "two weeks"}
+
+func caseWaited(since, now time.Time) string {
+	days := int(now.Sub(since).Hours()/24 + 0.5)
+	switch {
+	case days < 1:
+		return ""
+	case days < len(caseDayWords):
+		return " after " + caseDayWords[days]
+	case days < 60:
+		return " after " + strconv.Itoa(days/7) + " weeks"
+	}
+	return " after " + strconv.Itoa(days/30) + " months"
+}
+
+// caseFailure is the one sentence shown for a Book the hub gave up on, or ""
+// when nothing has failed.
+func (h *Server) caseFailure(title string, journeys []store.Journey, ebook, audio string, now time.Time) string {
+	var worst *store.Journey
+	for i := range journeys {
+		j := &journeys[i]
+		if j.Hidden || j.Stage == store.StageLibrary || j.Stage == store.StageBookdrop {
+			continue
+		}
+		if (j.Failed || h.journeyLimits.stuck(*j, now)) && (worst == nil || j.Since.Before(worst.Since)) {
+			worst = j
+		}
+	}
+	if worst == nil {
+		return ""
+	}
+	what := title
+	if worst.Format == "audiobook" && ebook == caseHave {
+		what = "the audiobook of " + title
+	} else if worst.Format == "ebook" && audio == caseHave {
+		what = "the ebook of " + title
+	}
+	if worst.Stage == store.StageWanted {
+		return "Couldn’t find " + what + caseWaited(worst.Since, now) + "."
+	}
+	return "Couldn’t get " + what + caseWaited(worst.Since, now) + "."
+}
+
+func caseSoon(release string, now time.Time) string {
+	at, err := time.Parse(time.DateOnly, release)
+	if err != nil || !at.After(now) {
+		return ""
+	}
+	if at.Sub(now) < 200*24*time.Hour {
+		return at.Format("2 Jan")
+	}
+	return strconv.Itoa(at.Year())
+}
+
+// formatLinks returns where to listen to and read a Book from its owned copies.
+func formatLinks(copies []store.BookMatch, services []service) (listen, read string) {
+	find := func(format string, order ...string) string {
+		for _, source := range order {
+			for _, tile := range services {
+				if tile.ID != source {
+					continue
+				}
+				for _, item := range copies {
+					if item.Source == source && store.Availability([]store.BookMatch{item}, format) == "owned" {
+						if link := itemLink(tile, item.ItemID); link != "" {
+							return link
+						}
+					}
+				}
+			}
+		}
+		return ""
+	}
+	return find("audiobook", absID, grimmoryID), find("ebook", grimmoryID, absID)
+}
+
+type caseBuilder struct {
+	h     *Server
+	ctx   context.Context
+	now   time.Time
+	admin bool
+	// visiting marks a shelf brought by a search: its Books may belong to a
+	// Series the hub does not follow, so ownership comes from the title index.
+	visiting bool
+	services []service
+	reader   seriesReader
+	view     caseView
+	reading  map[int]continueCard
+}
+
+func (b *caseBuilder) member(series store.CachedSeries, member adapters.SeriesBook, of int) *caseBook {
+	id := member.Book.ID
+	key := caseHardcoverID(id)
+	name := caseSeriesName(series.Name)
+	book := &caseBook{ID: key, Title: caseTitle(member.Book.Title), Author: strings.Join(memberAuthors(member, series.SeriesInfo), ", "),
+		Num: caseNumber(member), Of: of, Pages: member.Book.Pages, Small: member.Book.Category == 2 || member.Book.Category == 3,
+		Series: strconv.Itoa(series.ID), Variety: caseVariety(member.Book.Title)}
+	if book.Title == "" {
+		book.Title = member.Book.Title
+	}
+	book.Spine = spineTitle(book.Title, name)
+	b.fill(book, id)
+	if book.Ebook != caseHave && book.Audio != caseHave {
+		book.Soon = caseSoon(member.Book.ReleaseDate, b.now)
+	}
+	return book
+}
+
+// fill sets everything that depends on the Reader and the Services for a
+// Hardcover Book.
+func (b *caseBuilder) fill(book *caseBook, id int) {
+	matches, journeys := b.reader.matches[id], b.reader.journeys[id]
+	if b.visiting && len(matches) == 0 && b.h.series != nil {
+		matches = b.h.series.owned.find(book.Title, strings.Split(book.Author, ", "))
+	}
+	book.Ebook = caseFormat(journeyAvailability(matches, journeys, "ebook"))
+	book.Audio = caseFormat(journeyAvailability(matches, journeys, "audiobook"))
+	book.Stage = caseStage(journeys)
+	book.Listen, book.Read = formatLinks(matches, b.services)
+	book.Cover = "/covers/" + book.ID
+	position := b.reader.position(id)
+	book.Finished, book.Last = position.Finished, position.At
+	if card, reading := b.reading[id]; reading && !position.Finished {
+		book.Reading = max(1, card.Main.Percent)
+		book.Last = card.At
+		book.Lead = "e"
+		if card.Main.Kind == "Audiobook" {
+			book.Lead = "a"
+		}
+		if card.Main.Kind == "Audiobook" && book.Listen == "" {
+			book.Listen = card.Main.URL
+		} else if card.Main.Kind != "Audiobook" && book.Read == "" {
+			book.Read = card.Main.URL
+		}
+		if book.Listen != "" {
+			book.Audio = caseHave
+		}
+		if book.Read != "" {
+			book.Ebook = caseHave
+		}
+	}
+	if b.admin {
+		if !b.h.shelf.wasRetried(book.ID, b.now) {
+			book.Fail = b.h.caseFailure(book.Title, journeys, book.Ebook, book.Audio, b.now)
+		}
+		if b.h.shelf.wasAsked(book.ID, b.now) {
+			if book.Ebook == caseNone {
+				book.Ebook = caseLook
+			}
+			if book.Audio == caseNone {
+				book.Audio = caseLook
+			}
+		}
+	}
+}
+
+func (book *caseBook) arriving() bool {
+	return book.Ebook == caseLook || book.Ebook == caseComing || book.Audio == caseLook || book.Audio == caseComing
+}
+
+// caseSeriesName is the Series name as a shelf label: the shortest form that
+// still names it.
+func caseSeriesName(name string) string {
+	name = strings.TrimSpace(name)
+	if first, _, found := strings.Cut(name, ": "); found && len(first) > 3 {
+		name = first
+	}
+	return name
+}
+
+// caseSeriesLength is the highest whole number a novel of the Series carries.
+func caseSeriesLength(series store.CachedSeries) int {
+	of := 0
+	for _, member := range series.Books {
+		if !member.Compilation && member.Position != nil && *member.Position == float64(int(*member.Position)) {
+			of = max(of, int(*member.Position))
+		}
+	}
+	return of
+}
+
+func (h *Server) bookcase(r *http.Request, cfg config, who reader, services []service) (caseView, error) {
+	ctx := r.Context()
+	b := caseBuilder{h: h, ctx: ctx, now: h.pageNow(), services: services, reading: make(map[int]continueCard),
+		view: caseView{Books: make(map[string]*caseBook), Shelves: []caseShelf{}, Pile: []caseFinished{}}}
+	copies := h.personalCopies(cfg, who, services)
+	if h.series == nil {
+		b.loose(buildContinue(copies, seriesReader{}, nil, nil, services), nil, nil, nil)
+		return b.finish(nil), nil
+	}
+	var err error
+	if b.reader, err = h.newSeriesReader(ctx, cfg, who); err != nil {
+		return b.view, err
+	}
+	followed, err := h.series.db.Followed(ctx)
+	if err != nil {
+		return b.view, err
+	}
+	directory, err := h.series.db.ReadingBooks(ctx)
+	if err != nil {
+		return b.view, err
+	}
+	proposals, err := h.series.db.MatchProposals(ctx)
+	if err != nil {
+		return b.view, err
+	}
+	b.admin = who.Admin && strings.TrimSpace(who.Username) != ""
+	b.view.Admin = b.admin
+	b.view.Find = b.admin && h.series.source != nil
+	var journeys []store.Journey
+	canonical := map[string]int{}
+	if b.admin && h.series.journeySource != "" {
+		if journeys, canonical, err = h.series.bookJourneys(ctx, followed); err != nil {
+			return b.view, err
+		}
+		b.reader.journeys = make(map[int][]store.Journey)
+		for _, j := range journeys {
+			if id := canonical[j.ID]; id != 0 {
+				b.reader.journeys[id] = append(b.reader.journeys[id], j)
+			}
+		}
+	}
+	titles := titlesByBook(followed, directory)
+	cards := buildContinue(copies, b.reader, titles, proposals, services)
+	for _, card := range cards {
+		if card.BookID != 0 {
+			b.reading[card.BookID] = card
+		}
+	}
+
+	shelved := make(map[int]bool)
+	for _, series := range followed {
+		shelf := caseShelf{ID: strconv.Itoa(series.ID), Name: caseSeriesName(series.Name), Style: caseStyle(series.ID)}
+		of := caseSeriesLength(series)
+		live, unfinished := false, false
+		var members []*caseBook
+		for _, member := range series.Books {
+			if _, reading := b.reading[member.Book.ID]; member.Compilation && !reading {
+				continue
+			}
+			book := b.member(series, member, of)
+			members = append(members, book)
+			if book.Last.After(shelf.Last) {
+				shelf.Last = book.Last
+			}
+			live = live || book.Reading > 0 || book.Fail != "" || (book.Soon == "" && book.arriving())
+			unfinished = unfinished || (!book.Finished && book.Soon == "")
+		}
+		if !live && !(unfinished && !shelf.Last.IsZero() && b.now.Sub(shelf.Last) < caseQuietAfter) {
+			continue
+		}
+		if b.admin {
+			shelf.Connected = weaveURL(seriesPath(series.ID), true) + "#weave"
+		}
+		for _, book := range members {
+			// A Book in two live Series stands on the first; the page keys Books by ID.
+			if _, exists := b.view.Books[book.ID]; exists {
+				continue
+			}
+			b.view.Books[book.ID] = book
+			shelf.Books = append(shelf.Books, book.ID)
+		}
+		for _, member := range series.Books {
+			shelved[member.Book.ID] = true
+		}
+		b.view.Shelves = append(b.view.Shelves, shelf)
+	}
+	b.loose(cards, journeys, canonical, shelved)
+	b.directory(directory, shelved)
+	b.blackLibrary()
+	return b.finish(followed), nil
+}
+
+// directory fills in Books being read that Hardcover knows but no live shelf holds.
+func (b *caseBuilder) directory(directory map[int]adapters.Book, shelved map[int]bool) {
+	loose := b.shelf(caseLooseShelf)
+	ids := slices.Sorted(maps.Keys(b.reading))
+	slices.SortStableFunc(ids, func(x, y int) int { return b.reading[y].At.Compare(b.reading[x].At) })
+	for _, id := range ids {
+		card := b.reading[id]
+		if shelved[id] {
+			continue
+		}
+		key := caseHardcoverID(id)
+		if _, exists := b.view.Books[key]; exists {
+			continue
+		}
+		book := &caseBook{ID: key, Title: caseTitle(card.Title), Author: card.Author, Variety: caseVariety(card.Title)}
+		if entry, found := directory[id]; found {
+			book.Pages = entry.Pages
+		}
+		book.Spine = book.Title
+		b.fill(book, id)
+		b.view.Books[key] = book
+		loose.Books = append(loose.Books, key)
+	}
+}
+
+func (b *caseBuilder) shelf(id string) *caseShelf {
+	for i := range b.view.Shelves {
+		if b.view.Shelves[i].ID == id {
+			return &b.view.Shelves[i]
+		}
+	}
+	b.view.Shelves = append(b.view.Shelves, caseShelf{ID: id, Style: -1})
+	return &b.view.Shelves[len(b.view.Shelves)-1]
+}
+
+// loose stands up the live Books that belong to no live Series: copies being
+// read that the hub has not tied to a Hardcover Book, and Books on their way.
+func (b *caseBuilder) loose(cards []continueCard, journeys []store.Journey, canonical map[string]int, shelved map[int]bool) {
+	var ids []string
+	for _, card := range cards {
+		if card.BookID != 0 || card.Main == nil {
+			continue
+		}
+		key := caseCopyID(card.Main.Key)
+		b.h.shelf.show(key)
+		book := &caseBook{ID: key, Title: caseTitle(card.Title), Author: card.Author, Reading: max(1, card.Main.Percent),
+			Ebook: caseNone, Audio: caseNone, Variety: caseVariety(card.Title), Last: card.At, Cover: "/covers/" + key, Lead: "e"}
+		if card.Main.Kind == "Audiobook" {
+			book.Lead = "a"
+		}
+		if book.Title == "" {
+			book.Title = card.Title
+		}
+		book.Spine = book.Title
+		for _, copy := range []*readingCopy{card.Main, card.Other} {
+			if copy == nil || copy.URL == "" {
+				continue
+			}
+			if copy.Kind == "Audiobook" {
+				book.Listen, book.Audio = copy.URL, caseHave
+			} else {
+				book.Read, book.Ebook = copy.URL, caseHave
+			}
+		}
+		if q := card.Question; q != nil && len(q.Candidates) > 0 {
+			candidate := q.Candidates[0]
+			path, _, _ := strings.Cut(candidate.Yes, "?")
+			what := "the ebook"
+			if q.Format == "audiobook" {
+				what = "the audiobook"
+			}
+			book.Ask = &caseAsk{Say: "Is this " + what + " of " + candidate.Title + "?", URL: path}
+		}
+		b.view.Books[key] = book
+		ids = append(ids, key)
+	}
+
+	grouped := make(map[string][]store.Journey)
+	var order []string
+	for _, j := range journeys {
+		if j.Hidden || canonical[j.ID] != 0 && shelved[canonical[j.ID]] {
+			continue
+		}
+		if _, seen := grouped[j.BookKey]; !seen {
+			order = append(order, j.BookKey)
+		}
+		grouped[j.BookKey] = append(grouped[j.BookKey], j)
+	}
+	var links map[string][]store.BookMatch
+	for _, bookKey := range order {
+		group := grouped[bookKey]
+		first := group[0]
+		active := false
+		var latest time.Time
+		for _, j := range group {
+			active = active || j.Stage != store.StageLibrary
+			if j.Since.After(latest) {
+				latest = j.Since
+			}
+		}
+		if !active && b.now.Sub(latest) > caseArrivedFor {
+			continue
+		}
+		key := caseLazyID(first.Book.ID)
+		if id := canonical[first.ID]; id != 0 {
+			key = caseHardcoverID(id)
+		}
+		if _, exists := b.view.Books[key]; exists {
+			continue
+		}
+		title := caseTitle(first.Book.Title)
+		if title == "" {
+			title = first.Book.Title
+		}
+		if strings.TrimSpace(title) == "" {
+			continue
+		}
+		book := &caseBook{ID: key, Title: title, Spine: title, Author: strings.Join(first.Book.Authors, ", "), Pages: first.Book.Pages,
+			Ebook: caseNone, Audio: caseNone, Variety: caseVariety(title), Last: latest, Cover: "/covers/" + key}
+		for _, format := range []string{"ebook", "audiobook"} {
+			state := caseNone
+			for _, j := range group {
+				if j.Format != format {
+					continue
+				}
+				switch j.Stage {
+				case store.StageLibrary:
+					state = caseHave
+				case store.StageWanted:
+					state = caseLook
+				default:
+					state = caseComing
+				}
+			}
+			if format == "ebook" {
+				book.Ebook = state
+			} else {
+				book.Audio = state
+			}
+		}
+		book.Stage = caseStage(group)
+		if book.Ebook == caseHave || book.Audio == caseHave {
+			if links == nil && b.h.series != nil {
+				links, _ = b.h.series.db.JourneyLinksByBook(b.ctx, b.h.series.journeySource)
+			}
+			book.Listen, book.Read = formatLinks(links[bookKey], b.services)
+		}
+		if b.admin && !b.h.shelf.wasRetried(key, b.now) {
+			book.Fail = b.h.caseFailure(title, group, book.Ebook, book.Audio, b.now)
+		}
+		b.view.Books[key] = book
+		ids = append(ids, key)
+	}
+	if len(ids) == 0 {
+		return
+	}
+	// Failures first, then what is being read, then by how recently anything moved.
+	rank := func(book *caseBook) int {
+		switch {
+		case book.Fail != "":
+			return 0
+		case book.Reading > 0:
+			return 1
+		case book.arriving():
+			return 2
+		}
+		return 3
+	}
+	slices.SortStableFunc(ids, func(x, y string) int {
+		a, c := b.view.Books[x], b.view.Books[y]
+		if order := cmp.Compare(rank(a), rank(c)); order != 0 {
+			return order
+		}
+		return c.Last.Compare(a.Last)
+	})
+	shelf := b.shelf(caseLooseShelf)
+	shelf.Books = append(shelf.Books, ids...)
+}
+
+// finish orders the shelves, picks the Book the Reader is in and stacks the
+// finished pile.
+func (b *caseBuilder) finish(followed []store.CachedSeries) caseView {
+	view := &b.view
+	var newest time.Time
+	for _, book := range view.Books {
+		if book.Reading > 0 && (view.Current == "" || book.Last.After(newest)) {
+			view.Current, newest = book.ID, book.Last
+		}
+	}
+	shelves := view.Shelves[:0]
+	for _, shelf := range view.Shelves {
+		if len(shelf.Books) > 0 {
+			shelves = append(shelves, shelf)
+		}
+	}
+	view.Shelves = shelves
+	holds := func(shelf caseShelf) bool { return view.Current != "" && slices.Contains(shelf.Books, view.Current) }
+	slices.SortStableFunc(view.Shelves, func(x, y caseShelf) int {
+		switch {
+		case holds(x) != holds(y):
+			if holds(x) {
+				return -1
+			}
+			return 1
+		case (x.ID == caseLooseShelf) != (y.ID == caseLooseShelf):
+			if x.ID == caseLooseShelf {
+				return 1
+			}
+			return -1
+		}
+		return cmp.Or(y.Last.Compare(x.Last), strings.Compare(x.ID, y.ID))
+	})
+
+	type finished struct {
+		caseFinished
+		at time.Time
+	}
+	var pile []finished
+	seen := make(map[int]bool)
+	for _, series := range followed {
+		for _, member := range series.Books {
+			id := member.Book.ID
+			if seen[id] || member.Compilation {
+				continue
+			}
+			if position := b.reader.position(id); position.Finished {
+				seen[id] = true
+				title := caseTitle(member.Book.Title)
+				pile = append(pile, finished{caseFinished{caseHardcoverID(id), spineTitle(title, caseSeriesName(series.Name)),
+					caseStyle(series.ID), caseVariety(member.Book.Title)}, position.At})
+			}
+		}
+	}
+	slices.SortStableFunc(pile, func(x, y finished) int { return y.at.Compare(x.at) })
+	view.PileTotal = len(pile)
+	for _, entry := range pile[:min(len(pile), casePileLimit)] {
+		view.Pile = append(view.Pile, entry.caseFinished)
+	}
+	return *view
+}
+
+// caseDown names the Services that are not answering, for the one small
+// indicator the case shows Admins.
+func caseDown(tiles []dashboardTile) []string {
+	var down []string
+	for _, tile := range tiles {
+		switch tile.State {
+		case "Unavailable", "Stale", "Unreachable":
+			down = append(down, tile.Name)
+		}
+	}
+	return down
+}
+
+func (h *Server) serveCase(w http.ResponseWriter, r *http.Request, cfg config, who reader, services []service) (caseView, bool) {
+	view, err := h.bookcase(r, cfg, who, services)
+	if err != nil {
+		poll.LogFailure("build the bookcase", err)
+		http.Error(w, "could not load the bookcase", http.StatusServiceUnavailable)
+		return view, false
+	}
+	if view.Admin {
+		view.Down = caseDown(h.dashboardTiles(who, services))
+	}
+	return view, true
+}

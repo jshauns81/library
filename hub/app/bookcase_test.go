@@ -1,0 +1,485 @@
+package app
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jshauns81/library/hub/adapters"
+	"github.com/jshauns81/library/hub/poll"
+	"github.com/jshauns81/library/hub/store"
+)
+
+// caseFixture follows the synthetic Oz Series with one audiobook owned, one
+// ebook on its way and one Book LazyLibrarian is looking for.
+func caseFixture(t *testing.T) (*Server, *store.Store) {
+	t.Helper()
+	h, db := setupSeries(t)
+	entry := testSeries(t, 17, "Oz")
+	h.series.source = &fixtureDirectory{result: entry}
+	if err := db.SaveSeries(t.Context(), entry, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetFollowed(t.Context(), entry.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	for source, matches := range map[string][]store.BookMatch{
+		absID: {{BookID: 101, ItemID: "oz-audio", Audiobook: "owned", Provenance: "isbn_asin"}},
+		lazyLibrarianID: {
+			{BookID: 102, ItemID: "lazy-102", Ebook: "transit", Provenance: "hardcover_id"},
+			{BookID: 105, ItemID: "lazy-105", Ebook: "wanted", Provenance: "hardcover_id"},
+		},
+	} {
+		if err := db.ReplaceMatchResults(t.Context(), source, matches, nil, nil, time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return h, db
+}
+
+func caseRequest(t *testing.T, h *Server, method, path, username string, admin bool, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	var req *http.Request
+	if method == http.MethodPost {
+		form.Set("csrf", h.csrfToken(reader{Username: username}))
+		req = testRequest(method, "https://hub.example.org"+path, strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", "https://hub.example.org")
+		req.Header.Set("X-Forwarded-Proto", "https")
+	} else {
+		req = testRequest(method, "https://hub.example.org"+path, nil)
+	}
+	req.Header.Set("X-authentik-username", username)
+	if admin {
+		req.Header.Set("X-authentik-groups", "test-admins")
+	}
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	return res
+}
+
+func caseModel(t *testing.T, h *Server, username string, admin bool) caseView {
+	t.Helper()
+	res := caseRequest(t, h, http.MethodGet, "/api/case", username, admin, nil)
+	if res.Code != http.StatusOK {
+		t.Fatalf("/api/case = %d %s", res.Code, res.Body)
+	}
+	var view caseView
+	if err := json.Unmarshal(res.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	return view
+}
+
+func TestBookcaseStandsLiveSeriesOnShelves(t *testing.T) {
+	h, _ := caseFixture(t)
+	view := caseModel(t, h, "test-admin", true)
+	if !view.Admin || !view.Find || len(view.Shelves) != 1 {
+		t.Fatalf("view = admin %v find %v shelves %+v", view.Admin, view.Find, view.Shelves)
+	}
+	shelf := view.Shelves[0]
+	if shelf.ID != "17" || shelf.Name != "Oz" || !slices.Equal(shelf.Books, []string{"h101", "h102", "h105", "h104"}) {
+		t.Fatalf("shelf = %+v", shelf)
+	}
+	for id, want := range map[string][2]string{
+		"h101": {caseNone, caseHave}, "h102": {caseComing, caseNone}, "h105": {caseLook, caseNone}, "h104": {caseNone, caseNone},
+	} {
+		book := view.Books[id]
+		if book == nil || book.Ebook != want[0] || book.Audio != want[1] {
+			t.Errorf("%s = %+v, want ebook %s audiobook %s", id, book, want[0], want[1])
+		}
+	}
+	first := view.Books["h101"]
+	if first.Num != "1" || first.Of != 3 || first.Listen != "https://books.example.org/item/oz-audio" || first.Read != "" ||
+		first.Cover != "/covers/h101" || first.Author != "L. Frank Baum" {
+		t.Errorf("first Book = %+v", first)
+	}
+	if small := view.Books["h105"]; !small.Small || small.Num != "2.5" {
+		t.Errorf("short work = %+v", small)
+	}
+
+	page := caseRequest(t, h, http.MethodGet, "/", "test-admin", true, nil)
+	body := page.Body.String()
+	if page.Code != http.StatusOK || !strings.Contains(body, `id="case"`) || !strings.Contains(body, "/assets/case.js?v=") ||
+		strings.Contains(body, "<img src=x>") || !strings.Contains(body, `\u003cimg src=x\u003e`) {
+		t.Fatalf("Home = %d, escaped title present %v", page.Code, strings.Contains(body, `\u003cimg src=x\u003e`))
+	}
+	if policy := page.Header().Get("Content-Security-Policy"); !strings.Contains(policy, "font-src 'self'") || strings.Contains(policy, "unsafe") {
+		t.Errorf("policy = %q", policy)
+	}
+
+	// A Reader sees the same shelf without anything only an Admin may do.
+	reader := caseModel(t, h, "test-reader", false)
+	if reader.Admin || reader.Find || len(reader.Down) != 0 || len(reader.Shelves) != 1 || reader.Shelves[0].Connected != "" {
+		t.Fatalf("Reader view = %+v", reader)
+	}
+	if res := caseRequest(t, h, http.MethodGet, "/api/find?q=wizard", "test-reader", false, nil); res.Code != http.StatusNotFound {
+		t.Errorf("Reader search = %d", res.Code)
+	}
+}
+
+func TestBookcaseLeavesQuietSeriesOffTheCase(t *testing.T) {
+	h, db := caseFixture(t)
+	if err := db.ReplaceMatchResults(t.Context(), lazyLibrarianID, nil, nil, nil, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if view := caseModel(t, h, "test-admin", true); len(view.Shelves) != 0 {
+		t.Fatalf("a Series with nothing read and nothing arriving stood on the case: %+v", view.Shelves)
+	}
+	h.series.positions = map[string]map[int]adapters.ReadPosition{"test-admin": {101: {Fraction: 1, Finished: true, At: time.Now().Add(-24 * time.Hour)}}}
+	view := caseModel(t, h, "test-admin", true)
+	if len(view.Shelves) != 1 || view.PileTotal != 1 || view.Pile[0].ID != "h101" || !view.Books["h101"].Finished {
+		t.Fatalf("recently read Series = %+v pile %+v", view.Shelves, view.Pile)
+	}
+	h.series.positions["test-admin"] = map[int]adapters.ReadPosition{101: {Fraction: 1, Finished: true, At: time.Now().Add(-caseQuietAfter - time.Hour)}}
+	if view := caseModel(t, h, "test-admin", true); len(view.Shelves) != 0 || view.PileTotal != 1 {
+		t.Fatalf("a Series untouched for months stayed: %+v", view.Shelves)
+	}
+}
+
+type lazyCalls struct {
+	mutex sync.Mutex
+	seen  []string
+}
+
+func (c *lazyCalls) list() []string {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	return slices.Clone(c.seen)
+}
+
+func lazyFixture(t *testing.T, h *Server) *lazyCalls {
+	t.Helper()
+	calls := &lazyCalls{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query()
+		calls.mutex.Lock()
+		calls.seen = append(calls.seen, strings.TrimSuffix(query.Get("cmd")+" "+query.Get("id")+" "+query.Get("type"), " "))
+		calls.mutex.Unlock()
+		fmt.Fprint(w, "OK")
+	}))
+	t.Cleanup(server.Close)
+	var err error
+	if h.series.lazy, err = adapters.NewLazyLibrarian(server.URL, "test-key", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	h.series.journeySource = sourceFingerprint(server.URL)
+	return calls
+}
+
+func TestBookcaseActions(t *testing.T) {
+	h, _ := caseFixture(t)
+	calls := lazyFixture(t, h)
+	post := func(action, username string, admin bool, form url.Values) int {
+		t.Helper()
+		return caseRequest(t, h, http.MethodPost, "/case/"+action, username, admin, form).Code
+	}
+	book := func(id string) url.Values { return url.Values{"book": {id}} }
+
+	if code := post("get", "test-reader", false, book("h104")); code != http.StatusForbidden {
+		t.Errorf("Reader request = %d", code)
+	}
+	if code := caseRequest(t, h, http.MethodGet, "/case/get", "test-admin", true, nil).Code; code != http.StatusNotFound {
+		t.Errorf("GET of an action = %d", code)
+	}
+	for _, bad := range []string{"", "h", "x104", "h10/4", "ccopy:1", "h0"} {
+		if code := post("get", "test-admin", true, book(bad)); code != http.StatusBadRequest && code != http.StatusNotFound {
+			t.Errorf("book %q = %d", bad, code)
+		}
+	}
+	// LazyLibrarian has no record of Book 104, and nothing says its IDs are Hardcover's.
+	if code := post("get", "test-admin", true, book("h104")); code != http.StatusBadGateway {
+		t.Errorf("request without a LazyLibrarian record = %d", code)
+	}
+	if seen := calls.list(); len(seen) != 0 {
+		t.Fatalf("rejected requests reached LazyLibrarian: %v", seen)
+	}
+
+	h.series.lazyHardcoverIDs = true
+	if code := post("get", "test-admin", true, book("h104")); code != http.StatusNoContent {
+		t.Fatalf("request = %d", code)
+	}
+	want := []string{"addBook 104", "queueBook 104 eBook", "searchBook 104 eBook", "queueBook 104 AudioBook", "searchBook 104 AudioBook"}
+	if seen := calls.list(); !slices.Equal(seen, want) {
+		t.Fatalf("LazyLibrarian saw %v, want %v", seen, want)
+	}
+	view := caseModel(t, h, "test-admin", true)
+	if asked := view.Books["h104"]; asked.Ebook != caseLook || asked.Audio != caseLook {
+		t.Errorf("asked Book = %+v", asked)
+	}
+
+	// The audiobook is here: only the ebook is asked for, under the record LazyLibrarian already has.
+	calls.seen = nil
+	if code := post("get", "test-admin", true, book("h105")); code != http.StatusNoContent {
+		t.Fatalf("request for the other Format = %d", code)
+	}
+	if seen := calls.list(); !slices.Equal(seen, []string{"queueBook lazy-105 AudioBook", "searchBook lazy-105 AudioBook"}) {
+		t.Fatalf("LazyLibrarian saw %v", seen)
+	}
+
+	// Try again searches what is still being looked for and leaves a download in flight alone.
+	calls.seen = nil
+	if code := post("retry", "test-admin", true, book("h102")); code != http.StatusNoContent {
+		t.Fatalf("retry of a download = %d", code)
+	}
+	if seen := calls.list(); len(seen) != 0 {
+		t.Fatalf("retry re-queued a Format already downloading: %v", seen)
+	}
+	if code := post("retry", "test-admin", true, book("h105")); code != http.StatusNoContent {
+		t.Fatalf("retry = %d", code)
+	}
+	if seen := calls.list(); !slices.Contains(seen, "queueBook lazy-105 eBook") || !slices.Contains(seen, "searchBook lazy-105 eBook") {
+		t.Fatalf("retry saw %v", seen)
+	}
+
+	calls.seen = nil
+	if code := post("drop", "test-admin", true, book("h105")); code != http.StatusNoContent {
+		t.Fatalf("drop = %d", code)
+	}
+	if seen := calls.list(); !slices.Contains(seen, "unqueueBook lazy-105 eBook") || slices.ContainsFunc(seen, func(call string) bool { return strings.HasPrefix(call, "queueBook") }) {
+		t.Fatalf("drop saw %v", seen)
+	}
+	if code := post("unknown", "test-admin", true, book("h105")); code != http.StatusNotFound {
+		t.Errorf("unknown action = %d", code)
+	}
+}
+
+func TestBookcaseAsksForAWholeSeries(t *testing.T) {
+	h, db := caseFixture(t)
+	calls := lazyFixture(t, h)
+	h.series.lazyHardcoverIDs = true
+	if err := db.SetFollowed(t.Context(), 17, false); err != nil {
+		t.Fatal(err)
+	}
+	if code := caseRequest(t, h, http.MethodPost, "/case/get-series", "test-admin", true, url.Values{"series": {"17"}}).Code; code != http.StatusNoContent {
+		t.Fatalf("get-series = %d", code)
+	}
+	if followed, err := db.Follows(t.Context(), 17); err != nil || !followed {
+		t.Fatalf("Series followed = %v, %v", followed, err)
+	}
+	// The requests wait for the next library refresh, so owned Books are known first.
+	if seen := calls.list(); len(seen) != 0 {
+		t.Fatalf("asked before the refresh: %v", seen)
+	}
+	h.series.refreshes.Add(1)
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) && !slices.Contains(calls.list(), "searchBook 104 AudioBook") {
+		time.Sleep(20 * time.Millisecond)
+	}
+	h.workers.Wait()
+	seen := calls.list()
+	for _, want := range []string{"addBook 104", "queueBook 104 eBook", "queueBook 104 AudioBook", "queueBook 101 eBook"} {
+		if !slices.Contains(seen, want) {
+			t.Errorf("LazyLibrarian did not see %q in %v", want, seen)
+		}
+	}
+	for _, call := range seen {
+		// 101's audiobook is owned, 102 is a novella and 105 a short story.
+		if call == "queueBook 101 AudioBook" || strings.Contains(call, " 102") || strings.Contains(call, " 105") || strings.Contains(call, " 103") {
+			t.Errorf("LazyLibrarian saw %q", call)
+		}
+	}
+}
+
+func testPNG(t *testing.T, width, height int) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	if err := png.Encode(&out, image.NewRGBA(image.Rect(0, 0, width, height))); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+func TestCoversAreFetchedOnceAndOnlyForKnownBooks(t *testing.T) {
+	h, _ := caseFixture(t)
+	var fetched int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fetched++
+		if r.URL.Path != "/api/items/oz-audio/cover" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.Write(testPNG(t, 600, 1200))
+	}))
+	abs, err := adapters.NewAudiobookshelf(upstream.URL, "test-token", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.covers = newCoverShelf(filepath.Join(t.TempDir(), "hub.db"), upstreamClients{abs: abs})
+
+	get := func(path, username string) *httptest.ResponseRecorder {
+		return caseRequest(t, h, http.MethodGet, path, username, false, nil)
+	}
+	first := get("/covers/h101", "test-reader")
+	if first.Code != http.StatusOK || first.Header().Get("Content-Type") != "image/jpeg" || !strings.Contains(first.Header().Get("Cache-Control"), "private") {
+		t.Fatalf("cover = %d %v", first.Code, first.Header())
+	}
+	if config, _, err := image.DecodeConfig(bytes.NewReader(first.Body.Bytes())); err != nil || config.Height != coverHeight || config.Width != coverHeight/2 {
+		t.Fatalf("cover size = %+v, %v", config, err)
+	}
+	upstream.Close()
+	if again := get("/covers/h101", "test-reader"); again.Code != http.StatusOK || !bytes.Equal(again.Body.Bytes(), first.Body.Bytes()) || fetched != 1 {
+		t.Fatalf("cached cover = %d after %d fetches", again.Code, fetched)
+	}
+	for _, path := range []string{"/covers/h999", "/covers/cabs:other-item", "/covers/h10x", "/covers/..%2Fhub.db", "/covers/"} {
+		if res := get(path, "test-reader"); res.Code != http.StatusNotFound {
+			t.Errorf("%s = %d", path, res.Code)
+		}
+	}
+	if fetched != 1 {
+		t.Errorf("unknown Books reached a Service: %d fetches", fetched)
+	}
+	if res := get("/covers/h101", ""); res.Code != http.StatusUnauthorized {
+		t.Errorf("signed-out cover = %d", res.Code)
+	}
+}
+
+func TestShrinkCoverRefusesWhatItCannotServe(t *testing.T) {
+	if shrinkCover([]byte("<html>not an image</html>")) != nil {
+		t.Error("kept a body that is not an image")
+	}
+	small := testPNG(t, 300, 450)
+	if got := shrinkCover(small); !bytes.Equal(got, small) {
+		t.Error("re-encoded a cover that was already small")
+	}
+	if shrinkCover(testPNG(t, 4000, 4000)) != nil {
+		t.Error("decoded an image past the pixel limit")
+	}
+	for _, address := range []string{"http://assets.hardcover.app/a.jpg", "https://hardcover.app.example.org/a.jpg", "https://example.org/a.jpg"} {
+		if u, err := url.Parse(address); err != nil || hardcoverImageHost(u) {
+			t.Errorf("%s was accepted as a Hardcover image host", address)
+		}
+	}
+}
+
+func TestFindBringsASeriesToVisit(t *testing.T) {
+	h, db := caseFixture(t)
+	if err := db.SetFollowed(t.Context(), 17, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ReplaceMatchResults(t.Context(), absID, nil, nil, nil, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	// The library holds a copy the hub never matched: Oz is not followed.
+	h.series.owned.note(absID, []adapters.CatalogBook{
+		{ID: "loose-oz", Title: "The Wonderful Wizard of Oz (Unabridged)", Authors: []string{"L. Frank Baum"}, Audiobook: "owned"},
+		{ID: "other", Title: "The Wonderful Wizard of Oz", Authors: []string{"Someone Else"}, Ebook: "owned"},
+	})
+	res := caseRequest(t, h, http.MethodGet, "/api/find?q=the+oz", "test-admin", true, nil)
+	if res.Code != http.StatusOK {
+		t.Fatalf("find = %d %s", res.Code, res.Body)
+	}
+	var found findResult
+	if err := json.Unmarshal(res.Body.Bytes(), &found); err != nil {
+		t.Fatal(err)
+	}
+	if found.Shelf == nil || !found.Shelf.Visit || found.Shelf.Name != "Oz" || !slices.Equal(found.Shelf.Books, []string{"h101", "h102", "h105", "h104"}) {
+		t.Fatalf("visiting shelf = %+v", found.Shelf)
+	}
+	if owned := found.Books["h101"]; owned.Audio != caseHave || owned.Ebook != caseNone || owned.Listen == "" {
+		t.Errorf("owned Book on a visiting shelf = %+v", owned)
+	}
+	if missing := found.Books["h104"]; missing.Audio != caseNone || missing.Ebook != caseNone {
+		t.Errorf("missing Book = %+v", missing)
+	}
+	if res := caseRequest(t, h, http.MethodGet, "/api/find?q=oz", "test-admin", true, nil); res.Code != http.StatusNotFound {
+		t.Errorf("a two-letter query searched the catalogue: %d", res.Code)
+	}
+	if _, ok := bestSeries("!!!", []adapters.SeriesInfo{{ID: 1, Name: "Oz"}}); ok {
+		t.Error("a query with no words chose a Series")
+	}
+}
+
+func blFixture(t *testing.T) *adapters.BLCatalog {
+	t.Helper()
+	works := map[string]string{
+		"Storm Gate":  `{"work":{"id":"w_storm","title":{"value":"Storm Gate"},"type":{"value":"novel"},"authors":[{"name":"Ada Example","role":"author"}],"series":[{"id":9,"name":"Warhammer 40,000","position":null},{"id":4,"name":"The Synthetic Crusade","position":2.0}],"identifiers":[],"cover":null}}`,
+		"Iron Tide":   `{"work":{"id":"w_iron","title":{"value":"Iron Tide"},"type":{"value":"novel"},"authors":[],"series":[{"id":4,"name":"The Synthetic Crusade","position":1.0}],"identifiers":[],"cover":null}}`,
+		"Lone Lander": `{"work":{"id":"w_lone","title":{"value":"Lone Lander"},"type":{"value":"novel"},"authors":[],"series":[{"id":9,"name":"Warhammer 40,000","position":null}],"identifiers":[],"cover":null}}`,
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if title := r.URL.Query().Get("title"); r.URL.Path == "/v1/search" {
+			if _, known := works[title]; known {
+				fmt.Fprintf(w, `{"results":[{"id":%q,"title":%q,"type":"novel","authors":[],"score":1.0}]}`, title, title)
+			} else {
+				fmt.Fprint(w, `{"results":[{"id":"w_other","title":"Something Else","type":"novel","authors":[],"score":0.4}]}`)
+			}
+			return
+		}
+		if body, known := works[strings.TrimPrefix(r.URL.Path, "/v1/work/")]; known {
+			fmt.Fprint(w, body)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(server.Close)
+	catalog, err := adapters.NewBLCatalog(server.URL, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return catalog
+}
+
+func TestBLCatalogPlacesLooseBooksOnTheirSeries(t *testing.T) {
+	catalog := blFixture(t)
+	now := time.Now()
+	place := blLookup(t.Context(), catalog, blWant{title: "Storm Gate", author: "Ada Example"}, now)
+	if place.Series != 4 || place.Name != "The Synthetic Crusade" || place.Position != 2 || place.Work != "w_storm" {
+		t.Fatalf("place = %+v", place)
+	}
+	if lone := blLookup(t.Context(), catalog, blWant{title: "Lone Lander"}, now); lone.Series != 0 || lone.Work != "w_lone" {
+		t.Fatalf("a Book only on a catch-all shelf got a Series: %+v", lone)
+	}
+	if unknown := blLookup(t.Context(), catalog, blWant{title: "Not In The Catalogue"}, now); unknown.Work != "" || unknown.Series != 0 {
+		t.Fatalf("unknown Book = %+v", unknown)
+	}
+
+	h := &Server{series: &seriesHub{clock: poll.WallClock{}, bl: catalog}}
+	book := func(id, title, num string) *caseBook {
+		return &caseBook{ID: id, Title: title, Spine: title, Num: num, Ebook: caseHave, Audio: caseNone, Of: 2}
+	}
+	b := caseBuilder{h: h, ctx: t.Context(), now: now, view: caseView{Books: map[string]*caseBook{
+		"h1": book("h1", "Iron Tide", "1"), "h2": book("h2", "Storm Gate", "5"),
+		"l7": book("l7", "Third Wave", ""), "l8": book("l8", "Lone Lander", ""), "l9": book("l9", "Storm Gate", ""),
+	}, Shelves: []caseShelf{
+		{ID: "30", Name: "Der synthetische Kreuzzug", Books: []string{"h2", "h1"}},
+		{ID: caseLooseShelf, Style: -1, Books: []string{"l7", "l8", "l9"}},
+	}}}
+	b.view.Books["l9"].Ebook, b.view.Books["l9"].Audio, b.view.Books["l9"].Fail = caseNone, caseLook, "Couldn’t find the audiobook of Storm Gate."
+	for title, known := range map[string]blPlace{
+		"Iron Tide": {Series: 4, Name: "The Synthetic Crusade", Position: 1, Work: "w_iron"}, "Storm Gate": {Series: 4, Name: "The Synthetic Crusade", Position: 2, Work: "w_storm"},
+		"Third Wave": {Series: 4, Name: "The Synthetic Crusade", Position: 3, Work: "w_third"}, "Lone Lander": {Work: "w_lone"},
+	} {
+		known.until = now.Add(time.Hour)
+		h.shelf.bl.keep(blKey(title, ""), known)
+	}
+	b.blackLibrary()
+	shelf := b.view.Shelves[0]
+	if shelf.Name != "The Synthetic Crusade" || !slices.Equal(shelf.Books, []string{"h1", "h2", "l7"}) {
+		t.Fatalf("shelf = %+v", shelf)
+	}
+	if loose := b.view.Shelves[1]; !slices.Equal(loose.Books, []string{"l8"}) {
+		t.Fatalf("loose shelf = %+v", loose.Books)
+	}
+	if held := b.view.Books["h2"]; held.Num != "2" || held.Audio != caseLook || held.Fail == "" || held.Of != 0 {
+		t.Errorf("the copy that is here lost what its stray was waiting for: %+v", held)
+	}
+	if _, kept := b.view.Books["l9"]; kept {
+		t.Error("one Book stands twice")
+	}
+	if third := b.view.Books["l7"]; third.Num != "3" || third.Series != "30" {
+		t.Errorf("moved Book = %+v", third)
+	}
+}

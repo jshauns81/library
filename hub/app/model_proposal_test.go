@@ -195,7 +195,7 @@ func TestModelProposalOrdersQuestionCachesAndRecordsAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	refresh()
-	page := readingRequest(t, h, "reader-one", "/", "", false, "", "")
+	page := readingRequest(t, h, "reader-one", workshopPath, "", false, "", "")
 	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "Is this Spoken Harbor the audiobook of Cipher Tide?") ||
 		strings.Contains(page.Body.String(), "Export Proposals") {
 		t.Fatalf("Reader did not get the model's pick first: %d", page.Code)
@@ -218,7 +218,7 @@ func TestModelProposalOrdersQuestionCachesAndRecordsAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	refresh()
-	page = readingRequest(t, h, "reader-one", "/", "", false, "", "")
+	page = readingRequest(t, h, "reader-one", workshopPath, "", false, "", "")
 	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "Is this Spoken Harbor the audiobook of The Moth Gate?") ||
 		strings.Contains(page.Body.String(), "/matches/abs/copy-one/32") {
 		t.Fatalf("malformed answer did not fall back to the remaining rule question: %d", page.Code)
@@ -270,7 +270,7 @@ func TestModelOutageRestoresRuleQuestionAfterOneDay(t *testing.T) {
 	if proposals, err := db.MatchProposals(t.Context()); err != nil || len(proposals) != 0 {
 		t.Fatalf("outage produced a question too soon: %+v, %v", proposals, err)
 	}
-	admin := readingRequest(t, h, "reader-admin", "/", "", true, "", "")
+	admin := readingRequest(t, h, "reader-admin", workshopPath, "", true, "", "")
 	body := admin.Body.String()
 	if admin.Code != http.StatusOK || !strings.Contains(body, "service-ollama") ||
 		!strings.Contains(body, "Unavailable") || !strings.Contains(body, testProposalExport) {
@@ -283,7 +283,7 @@ func TestModelOutageRestoresRuleQuestionAfterOneDay(t *testing.T) {
 	if err != nil || slices.ContainsFunc(attention, func(item attentionItem) bool { return item.Title == "Ollama" }) {
 		t.Fatalf("Ollama appeared in Needs attention: %+v, %v", attention, err)
 	}
-	readerPage := readingRequest(t, h, "reader-one", "/", "", false, "", "")
+	readerPage := readingRequest(t, h, "reader-one", workshopPath, "", false, "", "")
 	if readerPage.Code != http.StatusOK || strings.Contains(readerPage.Body.String(), "Ollama") ||
 		strings.Contains(readerPage.Body.String(), "Is this Spoken Harbor") {
 		t.Fatalf("Reader saw the outage or a premature question: %d", readerPage.Code)

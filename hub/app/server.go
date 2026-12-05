@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	pathpkg "path"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,9 @@ var pageHTML string
 
 //go:embed series.html
 var seriesHTML string
+
+//go:embed case.html
+var caseHTML string
 
 //go:embed assets/*
 var assets embed.FS
@@ -65,9 +69,9 @@ func assetURL(name string) (string, error) {
 	return path + "?v=" + version, nil
 }
 
-const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
-var page = template.Must(template.Must(template.New("hub").Funcs(template.FuncMap{
+var page = template.Must(template.Must(template.Must(template.New("hub").Funcs(template.FuncMap{
 	"asset":      assetURL,
 	"stageLabel": stageLabel,
 	"pageTime":   formatPageTime,
@@ -82,7 +86,7 @@ var page = template.Must(template.Must(template.New("hub").Funcs(template.FuncMa
 	"actionLinks":       actionLinks,
 	"dialogFormats":     func() formatChoices { return formatChoices{QueueEbook: true, QueueAudio: true, Dialog: true} },
 	"collapseCompleted": collapseCompleted,
-}).Parse(pageHTML)).Parse(seriesHTML))
+}).Parse(pageHTML)).Parse(seriesHTML)).Parse(caseHTML))
 
 type Server struct {
 	configPath    string
@@ -97,8 +101,13 @@ type Server struct {
 	intervals     map[string]time.Duration
 	series        *seriesHub
 	journeyLimits journeyLimits
+	shelf         caseMemory
+	covers        *coverShelf
 	csrfKey       [32]byte
 	stop          context.CancelFunc
+	run           context.Context
+	closing       sync.Mutex
+	closed        bool
 	workers       sync.WaitGroup
 }
 
@@ -149,20 +158,23 @@ func (h *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveSeries(w, r, who)
 		return
 	}
+	if strings.HasPrefix(path, "/case/") {
+		h.serveCaseAction(w, r, who)
+		return
+	}
 	if r.Method != http.MethodGet {
 		send(w, http.StatusNotImplemented, "text/plain", []byte("unsupported method"))
 		return
 	}
+	if strings.HasPrefix(path, "/assets/") {
+		serveAsset(w, r, path)
+		return
+	}
+	if strings.HasPrefix(path, "/covers/") {
+		h.serveCover(w, r, who)
+		return
+	}
 	switch path {
-	case "/assets/dragon-32.webp", "/assets/dragon-192.webp":
-		serveAsset(w, r, path, "image/webp")
-		return
-	case "/assets/hoard.css":
-		serveAsset(w, r, path, "text/css; charset=utf-8")
-		return
-	case "/assets/hoard.js":
-		serveAsset(w, r, path, "text/javascript; charset=utf-8")
-		return
 	case "/api/proposals/export":
 		if !who.Admin || h.series == nil {
 			send(w, http.StatusNotFound, "text/plain", []byte("not found"))
@@ -180,7 +192,7 @@ func (h *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/healthz":
 		send(w, http.StatusOK, "text/plain", []byte("ok"))
 		return
-	case "/", "/api/status", "/api/continue", "/api/services":
+	case "/", workshopPath, "/api/status", "/api/continue", "/api/services", "/api/case", "/api/find":
 	default:
 		if strings.HasPrefix(path, "/api/") {
 			send(w, http.StatusNotFound, "text/plain", []byte("not found"))
@@ -218,10 +230,22 @@ func (h *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sendJSON(w, struct {
 			Services []dashboardTile `json:"services"`
 		}{h.dashboardTiles(who, services)})
-	default:
+	case "/api/case":
+		if view, ok := h.serveCase(w, r, cfg, who, services); ok {
+			sendJSON(w, view)
+		}
+	case "/api/find":
+		h.serveFind(w, r, cfg, who, services)
+	case workshopPath:
 		h.render(w, r, cfg, who, services)
+	default:
+		h.renderCase(w, r, cfg, who, services)
 	}
 }
+
+// workshopPath serves the page that was Home before the bookcase. Nothing
+// links to it; it stays as the place to read Service and Journey detail.
+const workshopPath = "/workshop"
 
 func (h *Server) render(w http.ResponseWriter, r *http.Request, cfg config, who reader, services []service) {
 	title := h.title
@@ -307,10 +331,23 @@ func executeTemplate(w http.ResponseWriter, code int, name string, data any) err
 	return nil
 }
 
+// assetTypes lists the media types the hub serves from its embedded assets.
+var assetTypes = map[string]string{
+	".css":   "text/css; charset=utf-8",
+	".js":    "text/javascript; charset=utf-8",
+	".webp":  "image/webp",
+	".woff2": "font/woff2",
+}
+
 // serveAsset sends an embedded asset. Only a request carrying the asset's
 // current version may be cached long-term; unversioned or stale-version URLs
 // keep the short lifetime so they pick up a new release.
-func serveAsset(w http.ResponseWriter, r *http.Request, path, contentType string) {
+func serveAsset(w http.ResponseWriter, r *http.Request, path string) {
+	contentType := assetTypes[pathpkg.Ext(path)]
+	if _, known := assetVersions[path]; !known || contentType == "" {
+		send(w, http.StatusNotFound, "text/plain", []byte("not found"))
+		return
+	}
 	data, err := assets.ReadFile(strings.TrimPrefix(path, "/"))
 	if err != nil {
 		http.Error(w, "asset unavailable", http.StatusInternalServerError)
