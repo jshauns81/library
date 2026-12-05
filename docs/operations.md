@@ -95,7 +95,7 @@ Run `docker logs library-hub 2>&1 | grep 'library-hub started'` and compare the
 version with the footer. With all sources configured, the line looks like this.
 
 ```text
-library-hub started version="0.15.1" port=8080 db_path="/data/hub.db" sources="abs, grimmory, lazylibrarian, bridge, Bookdrop, Syncthing, Hardcover, BookBridge progress, Ollama" trusted_proxies=restricted
+library-hub started version="0.15.2" port=8080 db_path="/data/hub.db" sources="abs, grimmory, lazylibrarian, bridge, Bookdrop, Syncthing, Hardcover, BookBridge progress, Ollama" trusted_proxies=restricted
 ```
 
 The source list shows which jobs were enabled. Check **Needs attention** to see

@@ -29,6 +29,21 @@ type SeriesInfo struct {
 	Author      struct {
 		Name string `json:"name"`
 	} `json:"author"`
+	// Top holds the Series' most read Book when a search asked for it.
+	Top []struct {
+		Book struct {
+			UsersCount int `json:"users_count"`
+		} `json:"book"`
+	} `json:"top,omitempty"`
+}
+
+// Readers is how many readers the Series' most read Book has, when known. It
+// tells apart Series that share a name.
+func (s SeriesInfo) Readers() int {
+	if len(s.Top) == 0 {
+		return 0
+	}
+	return s.Top[0].Book.UsersCount
 }
 
 type SeriesBook struct {
@@ -124,6 +139,7 @@ const searchSeriesQuery = `query FindSeries($query: String!) {
 const seriesByIDQuery = `query SeriesByID($ids: [Int!]!) {
   series(where: {id: {_in: $ids}, canonical_id: {_is_null: true}, books_count: {_gt: 0}}) {
     id name author { name }
+    top: book_series(order_by: [{book: {users_count: desc_nulls_last}}], limit: 1) { book { users_count } }
   }
 }`
 

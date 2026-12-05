@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/jshauns81/library/hub/adapters"
 	"github.com/jshauns81/library/hub/poll"
@@ -89,15 +90,29 @@ func (s *blShelves) keep(key string, place blPlace) {
 // blOwnSeries picks the Series a work belongs to, skipping the catch-all
 // shelves every Warhammer Book also sits on.
 func blOwnSeries(series []adapters.BLSeries) (adapters.BLSeries, bool) {
+	var best adapters.BLSeries
+	rank := -1
 	for _, entry := range series {
 		name := strings.ToLower(entry.Name)
 		if entry.ID == 0 || name == "" || strings.HasPrefix(name, "warhammer") || strings.HasPrefix(name, "the black library") ||
 			strings.HasPrefix(name, "black library") || strings.HasPrefix(name, "age of sigmar") || strings.Contains(name, "reading order") {
 			continue
 		}
-		return entry, true
+		// The catalogue also files a work under the Series of its translated
+		// editions, in no fixed order. A name in plain English letters and a
+		// numbered place win, so every Book of a Series names the same one.
+		score := 0
+		if !strings.ContainsFunc(entry.Name, func(r rune) bool { return r > unicode.MaxASCII }) {
+			score += 2
+		}
+		if entry.Position != nil {
+			score++
+		}
+		if score > rank || score == rank && entry.ID > best.ID {
+			best, rank = entry, score
+		}
 	}
-	return adapters.BLSeries{}, false
+	return best, rank >= 0
 }
 
 // blLookup asks BL Catalog where one Book stands.

@@ -171,6 +171,8 @@ before they reach Audiobookshelf.
   Book Hardcover knows. BL Catalog names and orders Warhammer shelves. Covers come from the library Services.
 - **0.15.1** finds a Series through Hardcover's search index. Hardcover began refusing the pattern query the hub
   used before, so the empty shelf could not bring a Series to visit.
+- **0.15.2** picks the widely read Series when several share a name, and always names a Warhammer shelf by its
+  English Series when BL Catalog also lists a translated one.
 
 ## What's next
 

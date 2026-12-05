@@ -212,7 +212,7 @@ func TestHardcoverSearchKeepsTheRankedOrder(t *testing.T) {
 		case strings.Contains(payload.Query, `query_type: "Series"`):
 			fmt.Fprint(w, `{"data":{"search":{"ids":["18","17",44]}}}`)
 		default:
-			fmt.Fprint(w, `{"data":{"series":[{"id":17,"name":"Oz","author":{"name":"L. Frank Baum"}},{"id":18,"name":"Land of Oz"}]}}`)
+			fmt.Fprint(w, `{"data":{"series":[{"id":17,"name":"Oz","author":{"name":"L. Frank Baum"},"top":[{"book":{"users_count":90}}]},{"id":18,"name":"Land of Oz","top":[]}]}}`)
 		}
 	}))
 	defer upstream.Close()
@@ -221,7 +221,7 @@ func TestHardcoverSearchKeepsTheRankedOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	found, err := adapter.Search(t.Context(), "oz")
-	if err != nil || len(found) != 2 || found[0].ID != 18 || found[1].ID != 17 || found[1].Author.Name != "L. Frank Baum" {
+	if err != nil || len(found) != 2 || found[0].ID != 18 || found[1].ID != 17 || found[1].Author.Name != "L. Frank Baum" || found[1].Readers() != 90 || found[0].Readers() != 0 {
 		t.Fatalf("Search = %+v, %v", found, err)
 	}
 }

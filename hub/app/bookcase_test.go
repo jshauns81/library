@@ -483,3 +483,36 @@ func TestBLCatalogPlacesLooseBooksOnTheirSeries(t *testing.T) {
 		t.Errorf("moved Book = %+v", third)
 	}
 }
+
+func TestBLOwnSeriesNamesTheSameSeriesWhateverTheOrder(t *testing.T) {
+	two, nine := 2.0, 9.0
+	english := adapters.BLSeries{ID: 40, Name: "The Example Wars", Position: &two}
+	translated := adapters.BLSeries{ID: 12, Name: "Die Beispielkriege – Erzählung", Position: &two}
+	everything := adapters.BLSeries{ID: 7, Name: "Warhammer 40,000"}
+	order := adapters.BLSeries{ID: 41, Name: "The Example Wars - recommended reading order", Position: &nine}
+	for _, listed := range [][]adapters.BLSeries{
+		{english, translated, order, everything},
+		{everything, translated, order, english},
+	} {
+		if got, found := blOwnSeries(listed); !found || got.ID != english.ID {
+			t.Fatalf("blOwnSeries = %+v, %v", got, found)
+		}
+	}
+	if _, found := blOwnSeries([]adapters.BLSeries{everything, order}); found {
+		t.Fatal("a catch-all shelf was taken for a Series")
+	}
+}
+
+func TestBestSeriesPrefersTheWidelyReadOfTwoWithOneName(t *testing.T) {
+	var obscure, read adapters.SeriesInfo
+	if err := json.Unmarshal([]byte(`{"id":5,"name":"The Example","top":[{"book":{"users_count":3}}]}`), &obscure); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`{"id":9,"name":"The Example","top":[{"book":{"users_count":4000}}]}`), &read); err != nil {
+		t.Fatal(err)
+	}
+	longer := adapters.SeriesInfo{ID: 11, Name: "The Example Companion"}
+	if got, ok := bestSeries("example", []adapters.SeriesInfo{obscure, longer, read}); !ok || got.ID != 9 {
+		t.Fatalf("bestSeries = %+v, %v", got, ok)
+	}
+}

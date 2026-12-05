@@ -903,7 +903,8 @@ func bestSeries(query string, candidates []adapters.SeriesInfo) (adapters.Series
 		case strings.Contains(name, want) && len(want) >= 4:
 			score = 1
 		}
-		if score > rank {
+		// Series that share a name are told apart by how widely they are read.
+		if score > rank || score > 0 && score == rank && candidate.Readers() > best.Readers() {
 			best, rank = candidate, score
 		}
 	}
