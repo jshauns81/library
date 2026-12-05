@@ -145,6 +145,9 @@ func TestBookcaseSeriesRequestSharesTheSlotWithTheKeeper(t *testing.T) {
 	h.series.source = &fixtureDirectory{result: testSeries(t, 17, "Oz")}
 	h.series.lazyHardcoverIDs = true
 	lazy.delay = 2 * time.Millisecond
+	// The Keeper wants the Reader's next Book before the case asks for the Series,
+	// so whose want it is does not depend on which of them reaches it first.
+	h.series.keep(t.Context(), nil)
 	if code := caseRequest(t, h, http.MethodPost, "/case/get-series", "test-admin", true, url.Values{"series": {"17"}}).Code; code != http.StatusNoContent {
 		t.Fatalf("get-series = %d", code)
 	}
