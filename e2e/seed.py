@@ -1,0 +1,367 @@
+#!/usr/bin/env python3
+"""Seed the Book Hoard e2e stack. TEST ONLY; safe to run again.
+
+It makes the synthetic Books (content.py), copies them into the Services'
+volumes, and then sets every Service up through its own API: accounts,
+libraries, listening and reading progress. Last, it writes the hub's
+environment and tiles under .generated/, which Git ignores.
+
+Reader names are invented. Passwords come from .generated/credentials.env,
+which up.sh fills with random values.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+import content
+
+HERE = Path(__file__).resolve().parent
+GEN = HERE / ".generated"
+PROJECT = "bookhoard-e2e"
+
+# Invented names. The sign-on stand-in (sso/nginx.conf) uses the same four.
+ADMIN, READER_ONE = "admin-reader", "reader-one"
+JOIN_LATER = ["reader-two", "young-reader"]  # no Service accounts yet, on purpose
+ADMIN_GROUP = "e2e admins"
+SSO_PROXY = "203.0.113.2"  # the stand-in's fixed address in compose.yaml (TEST-NET-3)
+
+
+def log(message: str) -> None:
+    print(f"seed: {message}", flush=True)
+
+
+def load_env(path: Path) -> dict[str, str]:
+    values = {}
+    if path.exists():
+        for line in path.read_text().splitlines():
+            if line and not line.startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                values[key] = value
+    return values
+
+
+class Http:
+    """A small JSON client. A non-2xx answer raises unless it is in `accept`."""
+
+    def __init__(self, base: str, token: str = ""):
+        self.base, self.token = base.rstrip("/"), token
+
+    def call(self, method: str, path: str, body=None, *, form=None, accept=(), raw=False):
+        headers = {"Accept": "application/json"}
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        if form is not None:
+            data = urllib.parse.urlencode(form).encode()
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        request = urllib.request.Request(self.base + path, data=data, method=method, headers=headers)
+        try:
+            with _OPENER.open(request, timeout=60) as response:
+                status, payload = response.status, response.read()
+        except urllib.error.HTTPError as error:
+            status, payload = error.code, error.read()
+            if status not in accept and not 300 <= status < 400:
+                raise RuntimeError(f"{method} {path} answered {status}: {payload[:300]!r}") from None
+        if raw:
+            return status, payload
+        try:
+            return status, json.loads(payload) if payload else None
+        except ValueError:
+            return status, payload.decode(errors="replace")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def wait_for(what: str, check, seconds: int = 240):
+    deadline = time.monotonic() + seconds
+    last = None
+    while time.monotonic() < deadline:
+        try:
+            result = check()
+            if result:
+                return result
+        except Exception as error:  # the Service may still be starting
+            last = error
+        time.sleep(2)
+    raise SystemExit(f"seed: gave up waiting for {what} ({last})")
+
+
+def docker(*args: str, check: bool = True) -> str:
+    done = subprocess.run(["docker", *args], capture_output=True, text=True)
+    if check and done.returncode:
+        raise SystemExit(f"seed: docker {' '.join(args[:3])} failed: {done.stderr.strip()}")
+    return done.stdout
+
+
+def container(service: str) -> str:
+    found = docker("ps", "-q", "--filter", f"label=com.docker.compose.project={PROJECT}",
+                   "--filter", f"label=com.docker.compose.service={service}").split()
+    if not found:
+        raise SystemExit(f"seed: the {service} container is not running; start the stack with ./up.sh")
+    return found[0]
+
+
+def copy_books(service: str, kind: str, libraries: dict, books: list, built: dict, owner: str | None = None) -> int:
+    """Copy each Book folder the volume does not hold yet. Existing files are
+    never rewritten, so a Service sees no change on a second run."""
+    box = container(service)
+    copied = 0
+    for key, (_, root) in libraries.items():
+        docker("exec", "-u", "0", box, "mkdir", "-p", root)
+        have = set(docker("exec", box, "sh", "-c", f"cd '{root}' && find . -mindepth 1 -type d").splitlines())
+        for book in (b for b in books if b.library == key):
+            if f"./{book.folder}" in have:
+                continue
+            target = f"{root}/{book.folder}"
+            docker("exec", "-u", "0", box, "mkdir", "-p", target)
+            docker("cp", f"{built[book.key]}/.", f"{box}:{target}")
+            copied += 1
+        if owner:
+            docker("exec", "-u", "0", box, "chown", "-R", owner, root)
+    log(f"{service}: copied {copied} new {kind} folders")
+    return copied
+
+
+# --- Audiobookshelf ---------------------------------------------------------
+
+def seed_audiobookshelf(base: str, creds: dict, built: dict, old_token: str) -> str:
+    anon = Http(base)
+    status = wait_for("Audiobookshelf", lambda: anon.call("GET", "/status")[1])
+    if not status.get("isInit"):
+        anon.call("POST", "/init", {"newRoot": {"username": "root", "password": creds["E2E_ABS_ROOT_PASSWORD"]}})
+        log("audiobookshelf: created the root account")
+
+    def login(username: str, password: str) -> Http:
+        _, session = anon.call("POST", "/login", {"username": username, "password": password})
+        return Http(base, session["user"].get("accessToken") or session["user"]["token"])
+
+    root = login("root", creds["E2E_ABS_ROOT_PASSWORD"])
+    copy_books("audiobookshelf", "audiobook", content.AUDIO_LIBRARIES, content.AUDIOBOOKS, built)
+
+    libraries = {lib["name"]: lib for lib in root.call("GET", "/api/libraries")[1]["libraries"]}
+    ids = {}
+    for key, (name, folder) in content.AUDIO_LIBRARIES.items():
+        if name not in libraries:
+            _, libraries[name] = root.call("POST", "/api/libraries", {
+                "name": name, "folders": [{"fullPath": folder}], "mediaType": "book",
+                "icon": "audiobookshelf", "provider": "audible"})
+            log(f"audiobookshelf: created library {name!r}")
+        ids[key] = libraries[name]["id"]
+
+    def items(key: str) -> list:
+        return root.call("GET", f"/api/libraries/{ids[key]}/items?limit=0")[1]["results"]
+
+    for key in ids:
+        want = sum(1 for b in content.AUDIOBOOKS if b.library == key)
+        if len(items(key)) < want:
+            root.call("POST", f"/api/libraries/{ids[key]}/scan")
+        wait_for(f"Audiobookshelf to scan {want} Books into {key}", lambda: len(items(key)) >= want)
+    by_title = {item["media"]["metadata"]["title"]: item for key in ids for item in items(key)}
+
+    users = {user["username"]: user for user in root.call("GET", "/api/users")[1]["users"]}
+    wanted = {
+        ADMIN: {"type": "admin", "password": creds["E2E_ABS_ADMIN_PASSWORD"]},
+        # The existing Reader opens their Personal library and nothing else.
+        READER_ONE: {"type": "user", "password": creds["E2E_ABS_READER_ONE_PASSWORD"],
+                     "librariesAccessible": [ids["reader-one"]],
+                     "permissions": {"download": True, "update": False, "delete": False, "upload": False,
+                                     "accessAllLibraries": False, "accessAllTags": True,
+                                     "accessExplicitContent": True, "selectedTagsNotAccessible": False}},
+    }
+    for username, spec in wanted.items():
+        if username not in users:
+            root.call("POST", "/api/users", {"username": username, "email": f"{username}@example.org",
+                                              "isActive": True, **spec})
+            log(f"audiobookshelf: created {spec['type']} {username}")
+
+    # Listening progress, written by each Reader as themselves and only once.
+    progress = {
+        ADMIN: [("Ember Ledger", 1.0), ("Glass Tide", 0.55), ("Rivet and Rope", 0.2)],
+        READER_ONE: [("The Spice Road Door", 1.0), ("Cinnamon Ash", 0.4), ("Ink Before Dawn", 0.15)],
+    }
+    for username, entries in progress.items():
+        reader = login(username, wanted[username]["password"])
+        have = {p["libraryItemId"] for p in reader.call("GET", "/api/me")[1].get("mediaProgress", [])}
+        for title, fraction in entries:
+            item = by_title[title]
+            if item["id"] in have:
+                continue
+            duration = item["media"].get("duration") or content.CHAPTER_SECONDS * 3
+            reader.call("PATCH", f"/api/me/progress/{item['id']}", {
+                "duration": duration, "currentTime": duration * fraction, "progress": fraction,
+                "isFinished": fraction >= 1})
+        log(f"audiobookshelf: {username} has progress on {len(entries)} Books")
+
+    # The hub reads with an API key that belongs to root. The key is shown only
+    # when it is made, so keep the one in hub.env while it still works.
+    if old_token and Http(base, old_token).call("GET", "/api/libraries", accept=(401, 403))[0] == 200:
+        return old_token
+    root_id = root.call("GET", "/api/me")[1]["id"]
+    for key in root.call("GET", "/api/api-keys")[1].get("apiKeys", []):
+        if key["name"] == "book-hoard-e2e":
+            root.call("DELETE", f"/api/api-keys/{key['id']}")
+    _, made = root.call("POST", "/api/api-keys", {"name": "book-hoard-e2e", "userId": root_id, "isActive": True})
+    log("audiobookshelf: made an API key for the hub")
+    return made["apiKey"]["apiKey"]
+
+
+# --- Grimmory ---------------------------------------------------------------
+
+def seed_grimmory(base: str, creds: dict, built: dict) -> None:
+    anon = Http(base)
+    wait_for("Grimmory", lambda: anon.call("GET", "/api/v1/healthcheck")[0] == 200)
+    admin_login = {"username": "e2e-admin", "password": creds["E2E_GRIMMORY_ADMIN_PASSWORD"]}
+    if not anon.call("GET", "/api/v1/setup/status")[1].get("data"):
+        anon.call("POST", "/api/v1/setup", {**admin_login, "name": "E2E Admin", "email": "e2e-admin@example.org"})
+        log("grimmory: created the admin account")
+
+    def login(body: dict) -> Http:
+        return Http(base, anon.call("POST", "/api/v1/auth/login", body)[1]["accessToken"])
+
+    admin = login(admin_login)
+    copy_books("grimmory", "ebook", content.EBOOK_LIBRARIES, content.EBOOKS, built, owner="1000:1000")
+
+    libraries = {lib["name"]: lib for lib in admin.call("GET", "/api/v1/libraries")[1]}
+    ids = {}
+    for key, (name, folder) in content.EBOOK_LIBRARIES.items():
+        if name not in libraries:
+            _, libraries[name] = admin.call("POST", "/api/v1/libraries", {
+                "name": name, "icon": "book", "iconType": "LUCIDE", "paths": [{"path": folder}], "watch": False})
+            log(f"grimmory: created library {name!r}")
+        ids[key] = libraries[name]["id"]
+
+    def books(key: str) -> list:
+        return admin.call("GET", f"/api/v1/libraries/{ids[key]}/book")[1]
+
+    for key in ids:
+        want = sum(1 for b in content.EBOOKS if b.library == key)
+        if len(books(key)) < want:
+            admin.call("PUT", f"/api/v1/libraries/{ids[key]}/refresh")
+        wait_for(f"Grimmory to scan {want} Books into {key}", lambda: len(books(key)) >= want)
+
+    users = {user["username"] for user in admin.call("GET", "/api/v1/users")[1]}
+    accounts = {
+        # The hub's Service account reads every library and changes nothing.
+        "hub-reader": ("Book Hoard hub", creds["E2E_GRIMMORY_HUB_PASSWORD"], list(ids.values())),
+        READER_ONE: ("Reader One", creds["E2E_GRIMMORY_READER_ONE_PASSWORD"], [ids["reader-one"]]),
+    }
+    for username, (name, password, selected) in accounts.items():
+        if username not in users:
+            admin.call("POST", "/api/v1/auth/register", {
+                "username": username, "password": password, "name": name, "email": f"{username}@example.org",
+                "permissionDownload": True, "permissionAccessOpds": True, "selectedLibraries": selected})
+            log(f"grimmory: created {username}")
+
+    reader = login({"username": READER_ONE, "password": creds["E2E_GRIMMORY_READER_ONE_PASSWORD"]})
+    mine = {b["metadata"]["title"]: b for b in reader.call("GET", f"/api/v1/libraries/{ids['reader-one']}/book")[1]}
+    book = mine["A Map of Warm Rooms"]
+    if not (book.get("epubProgress") or {}).get("percentage"):
+        reader.call("POST", "/api/v1/books/progress", {
+            "bookId": book["id"], "epubProgress": {"cfi": "epubcfi(/6/4!/4/2/1:0)", "percentage": 30.0}}, accept=(204,))
+        log("grimmory: reader-one is part-way through one ebook")
+
+
+# --- BookBridge -------------------------------------------------------------
+
+def seed_bookbridge(base: str, creds: dict) -> None:
+    """BookBridge answers its health check only after first-run setup. The
+    stack leaves its integrations idle: no Audiobookshelf link, no models."""
+    bridge = Http(base)
+
+    def health():
+        return bridge.call("GET", "/healthcheck", accept=(503,), raw=True)
+
+    # Before setup the check answers 302 to a browser and 503 to a JSON client.
+    status, body = wait_for("BookBridge", health)
+    if status != 200:
+        password = creds["E2E_BRIDGE_PASSWORD"]
+        bridge.call("POST", "/setup", form={"username": "e2e-admin", "password": password,
+                                            "confirm_password": password})
+        log("bookbridge: finished first-run setup")
+        status, body = health()
+    if status != 200 or body.strip() != b"OK":
+        raise SystemExit(f"seed: BookBridge health check answered {status}")
+
+
+# --- the hub's settings -----------------------------------------------------
+
+def write_hub_settings(ports: dict, creds: dict, abs_token: str) -> None:
+    env = {
+        "TZ": "Etc/UTC",
+        "HUB_TITLE": "Book Hoard e2e",
+        "HUB_ADMIN_GROUP": ADMIN_GROUP,
+        "HUB_TRUSTED_PROXIES": f"{SSO_PROXY}/32",
+        "HUB_ALLOW_ANY_PEER": "false",
+        "HUB_LIBRARY_INTERVAL": "1m",
+        "HUB_DOWNLOAD_INTERVAL": "30s",
+        "ABS_URL": "http://audiobookshelf:80",
+        "ABS_TOKEN": abs_token,
+        "GRIMMORY_URL": "http://grimmory:6060",
+        "GRIMMORY_USERNAME": "hub-reader",
+        "GRIMMORY_PASSWORD": creds["E2E_GRIMMORY_HUB_PASSWORD"],
+        "BOOKBRIDGE_URL": "http://bookbridge:5757",
+        # LazyLibrarian, Hardcover and Ollama stay unset: the hub runs without them.
+    }
+    text = "# Generated by e2e/seed.py. TEST ONLY: these values open nothing but the e2e stack.\n"
+    text += "".join(f"{key}={value}\n" for key, value in env.items())
+    target = GEN / "hub.env"
+    if not target.exists() or target.read_text() != text:
+        target.touch(mode=0o600)
+        target.write_text(text)
+
+    def tile(ident, name, blurb, port, health, admin=False):
+        url = f"http://127.0.0.1:{port}/"
+        return {"id": ident, "name": name, "blurb": blurb, "url": url, "lan": url, "health": health, "admin": admin}
+
+    services = {"title": "Book Hoard e2e", "services": [
+        tile("abs", "Audiobookshelf", "Audiobooks", ports["abs"], "http://audiobookshelf:80/healthcheck"),
+        tile("grimmory", "Grimmory", "Ebook library and reader", ports["grimmory"],
+             "http://grimmory:6060/api/v1/healthcheck"),
+        tile("bridge", "BookBridge", "Sync audiobook and ebook progress", ports["bridge"],
+             "http://bookbridge:5757/healthcheck", admin=True),
+    ]}
+    text = json.dumps(services, indent=2) + "\n"
+    target = GEN / "services.json"
+    if not target.exists() or target.read_text() != text:
+        target.write_text(text)
+    target.chmod(0o644)  # the hub runs as another user and must read its tiles
+
+
+def main() -> None:
+    creds = load_env(GEN / "credentials.env")
+    if not creds:
+        raise SystemExit("seed: no .generated/credentials.env; start the stack with ./up.sh")
+    ports = {"abs": os.environ.get("E2E_ABS_PORT", "18378"),
+             "grimmory": os.environ.get("E2E_GRIMMORY_PORT", "18060"),
+             "bridge": os.environ.get("E2E_BRIDGE_PORT", "18081")}
+    log("making synthetic Books (ffmpeg); the first run takes about half a minute")
+    built = content.build(GEN / "media")
+    old_token = load_env(GEN / "hub.env").get("ABS_TOKEN", "")
+    abs_token = seed_audiobookshelf(f"http://127.0.0.1:{ports['abs']}", creds, built, old_token)
+    seed_grimmory(f"http://127.0.0.1:{ports['grimmory']}", creds, built)
+    seed_bookbridge(f"http://127.0.0.1:{ports['bridge']}", creds)
+    write_hub_settings(ports, creds, abs_token)
+    log(f"done. Readers: {ADMIN} (Admin), {READER_ONE} (existing), {', '.join(JOIN_LATER)} (no Service accounts)")
+
+
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+    main()
