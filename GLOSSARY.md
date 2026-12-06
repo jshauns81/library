@@ -13,6 +13,24 @@ _Avoid_: User, account, member
 A Reader in the admin group, who can see acquisition state and act on it.
 _Avoid_: Owner, superuser
 
+**Join request**:
+A person's request to become a Reader, made on the sign-on's public page and waiting for an Admin.
+_Avoid_: Sign-up (as a noun for the record), registration, invite
+
+**Approve**:
+An Admin accepting a Join request. It makes the person a Reader and sets them up in every Service.
+_Avoid_: Activate, provision (in page text)
+
+**Personal library**:
+A Reader's own library: one folder and one library in Grimmory and in Audiobookshelf that hold their own Books. It
+starts empty unless the Reader already had one.
+_Avoid_: Slice, quota, user library
+
+**Shared**:
+A Book, Series or whole library an Admin lets a Reader open. A Book a Reader asked for is Shared with them when it
+arrives.
+_Avoid_: Granted, visible to
+
 ## Services
 
 **Service**:
@@ -89,8 +107,13 @@ _Avoid_: Compilation, box set, anthology
 ## Book state
 
 **Owned**:
-A Format of a Book that is in the household library.
+A Format of a Book that is in the household library. On a Reader's bookcase a Book is here when it is Owned in their
+Personal library or Shared with them.
 _Avoid_: Have, in library, available
+
+**Saved**:
+A Format of a Book kept on a Reader's device by the app, so it opens without a connection.
+_Avoid_: Downloaded (the page says Save for offline), cached
 
 **Wanted**:
 A Format of a Book that LazyLibrarian has been asked to find.
@@ -252,3 +275,13 @@ _Avoid_: Dismiss (in page text), cancel, delete
 **Follow**:
 An Admin adding a Series to the Followed series.
 _Avoid_: Subscribe, watch, track
+
+**Listen**:
+A Reader playing a Book's audiobook in the app's own player, from Audiobookshelf or from a Saved copy.
+
+**Read** (the action):
+A Reader opening a Book's ebook in the app's own reader.
+
+**Save for offline**:
+A Reader keeping a Format of a Book on their device. **Remove** frees the space.
+_Avoid_: Download, sync, cache
