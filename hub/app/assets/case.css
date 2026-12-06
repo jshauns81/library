@@ -171,8 +171,19 @@ svg{display:block}
 .art{position:absolute;inset:0;z-index:2;width:100%;height:100%;object-fit:cover;display:block;opacity:0;transition:opacity .28s ease;filter:brightness(var(--dim))}
 .art.ok{opacity:1}
 .art.had{transition:none}
-.face .mark{z-index:4;position:absolute;top:-2px;left:0;height:4px;width:var(--p);background:var(--gold);border-radius:1px;pointer-events:none}
-.face .mark::after{content:"";position:absolute;right:-5px;top:-11px;width:11px;height:30px;background:var(--gold);clip-path:polygon(0 0,100% 0,100% 100%,50% 78%,0 100%);filter:drop-shadow(0 1px 1px var(--shade))}
+/* the Reader's place: a three-quarter ring around the number. The dark disc is the same in both themes so the gold
+   arc and the number hold their contrast over any cover */
+.gauge{position:absolute;z-index:4;right:7px;bottom:7px;width:44px;height:44px;border-radius:50%;background:rgba(22,20,27,.88);box-shadow:0 2px 6px -1px var(--shade);display:grid;place-items:center;pointer-events:none;color:#fff}
+.gauge svg{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke-width:3.4;stroke-linecap:round}
+.gauge .g-tr{stroke:rgba(255,255,255,.24)}
+.gauge .g-ar{stroke:var(--gold)}
+.gauge{font-size:13px}.face.big .gauge,.p-cv .gauge{font-size:17px}
+.gauge b{position:relative;font:600 1em/1 var(--ui);letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.gauge b i{font-style:normal;font-size:.62em;margin-left:.5px;opacity:.82}
+.sp.at{padding-bottom:calc(min(var(--w),36px) + 3px)}
+.gauge.full b{font-size:.86em;letter-spacing:-.03em}.gauge.full b i{display:none}
+.sp .gauge{left:50%;right:auto;bottom:4px;width:min(calc(var(--w) - 4px),34px);height:min(calc(var(--w) - 4px),34px);margin-left:calc(min(calc(var(--w) - 4px),34px)/-2)}
+.sp .gauge{font-size:10px}.sp .gauge b i{display:none}
 .face .tabs{position:absolute;left:100%;bottom:14px;display:flex;flex-direction:column;gap:5px}
 .tab{width:46px;height:46px;border-radius:0 8px 8px 0;background:var(--case);color:var(--quiet);display:flex;align-items:center;justify-content:center;gap:9px;box-shadow:0 2px 4px -1px var(--shade)}
 .tab.on{background:var(--gold);color:var(--gold-ink)}
@@ -198,7 +209,7 @@ svg{display:block}
 .tall .rest.pre:empty{display:none}
 .face.big{height:auto;width:min(calc(352px*var(--ar)),62vw);margin:0 0 0 3px;transform:translateY(7px)}
 .face.big .cv{box-shadow:0 16px 22px -8px var(--shade),0 2px 3px var(--shade)}
-.face.big .mark{height:5px}.face.big .mark::after{width:14px;height:38px;right:-7px;top:-12px}
+.face.big .gauge{width:58px;height:58px;right:10px;bottom:12px}
 .tall .side{flex:none;align-self:stretch;display:flex;flex-direction:column;justify-content:space-between;min-width:84px}
 .now{padding-top:56px}
 .now h1,.now p{display:none}
@@ -292,7 +303,7 @@ svg{display:block}
 #pull.on{opacity:1;pointer-events:auto;transform:none}
 .p-top{display:flex;gap:16px;align-items:flex-end}
 .p-cv{flex:none;width:126px;aspect-ratio:var(--ar);margin-top:-40px;border-radius:2px 3px 3px 2px;overflow:hidden;box-shadow:0 10px 18px -6px rgba(0,0,0,.5);background:var(--c);position:relative}
-.p-cv .mark{position:absolute;top:0;left:0;height:4px;width:var(--p);background:var(--gold)}
+.p-cv .gauge{width:50px;height:50px;right:7px;bottom:7px}
 .p-id{min-width:0;padding-bottom:2px}
 .p-id h2{margin:0 0 6px;font:400 22px/1.08 var(--serif);text-wrap:balance;letter-spacing:-.005em}
 .p-id p{margin:0;font-size:14px;line-height:1.35;color:var(--quiet)}
@@ -382,7 +393,7 @@ svg{display:block}
   /* the book he is in */
   .bay.tall{container-type:size}
   .face.big{height:86%;width:auto;margin-left:10px;transform:translateY(9px)}
-  .face.big .mark{height:6px}.face.big .mark::after{width:15px;height:40px;right:-7px;top:-14px}
+  .face.big .gauge{width:64px;height:64px;right:12px;bottom:14px}.face.big .gauge{font-size:19px}
   .tall .rest{height:calc(46% - 12px)}
   .tall .rest.post{margin-left:14px}
   .tall .side{min-width:250px}
