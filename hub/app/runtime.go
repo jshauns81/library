@@ -91,6 +91,8 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 	h.stop = stop
 	h.run = runCtx
 	h.workers.Go(func() { h.series.run(runCtx, clock, opts.Upstreams.LibraryInterval) })
+	h.workers.Go(func() { h.keepCoversWarm(runCtx, clock) })
+	h.workers.Go(func() { h.reportHealth(runCtx, healthEvery) })
 	if h.series.model != nil {
 		h.workers.Go(func() { h.series.runModel(runCtx) })
 	}

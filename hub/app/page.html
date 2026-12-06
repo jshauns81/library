@@ -36,6 +36,18 @@
 <main aria-labelledby="home-title">
 <h1 id="home-title" class="visually-hidden">Home</h1>
 {{if .Admin}}{{template "attention" .}}{{end}}
+{{if .ShowAdmin}}{{with .Health}}
+<section id="hub-health" aria-labelledby="health-title">
+<h2 id="health-title" class="section-title">Hub health <span class="tag">Admin</span></h2>
+<div class="panel{{if not .OK}} stale{{end}}">
+{{if .Covers.CheckedAt.IsZero}}<p class="detail">Covers have not been checked yet. The first check runs when the hub starts.</p>
+{{else if not .Covers.Wanted}}<p class="detail">No Books are matched yet, so no covers were checked.</p>
+{{else}}<p class="detail">Covers: {{.Covers.Kept}} of {{.Covers.Wanted}} Books have one.{{if .Covers.None}} {{.Covers.None}} have no Book cover anywhere, so theirs is drawn.{{end}}</p>
+{{if .Covers.Later}}<p class="detail"><strong>{{.Covers.Later}} could not be fetched</strong> ({{.Covers.ReasonList}}). The hub tries again by itself.</p>{{end}}{{end}}
+{{if .Stale}}<p class="detail"><strong>Not answering:</strong> {{range $i, $s := .Stale}}{{if $i}}, {{end}}{{$s}}{{end}}.</p>{{else}}<p class="detail">Every source answered its last check.</p>{{end}}
+</div>
+</section>
+{{end}}{{end}}
 
 <section id="continue" aria-labelledby="continue-title" data-refresh="{{.RefreshMillis}}">
 <h2 id="continue-title" class="section-title">Continue</h2>

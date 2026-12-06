@@ -106,6 +106,32 @@ gets one picture per size, scheme and browser.
 One message is ignored: while WebKit takes a picture, Playwright adds a stylesheet of its own and the hub's
 `style-src 'self'` policy refuses it. The page does not log that message when it loads.
 
+## Checking a running hub
+
+The test stack holds a handful of invented Books, so it cannot show a fault that needs a real library. Two checks
+look at a hub that is running for real.
+
+**The hub's own report.** The hub fetches the cover of every Book the household holds, and after each pass writes one
+`health` line to its log: how many covers it keeps, how many no source has, how many it could not fetch and why, and
+which sources did not answer. An Admin sees the same on the Workshop page and at `/api/health`. After a release:
+
+```sh
+docker logs library-hub 2>&1 | scripts/live-check.sh 1.2.3
+```
+
+It exits 0 when healthy, 1 with the fault named, and 2 when the hub has started and not reported yet.
+
+**The page as a Reader sees it.** `shots.js` takes the same pictures and makes the same measurements against a
+running hub, signed in as one Reader:
+
+```sh
+LIVE_URL=https://hub.example.org LIVE_STATE=/private/state.json e2e/shots.sh
+```
+
+`LIVE_STATE` is a Playwright storage state holding that Reader's signed-in session. It is a credential: keep it
+outside the repository, and use a Reader account made for this check, never a person's own. Pictures go to
+`e2e/out/live/`, which Git ignores, and each run prints how many Books facing out show a real cover.
+
 ## The sharing trial
 
 [`sharing-trial.md`](sharing-trial.md) records how Audiobookshelf and Grimmory can let a Reader open their Personal

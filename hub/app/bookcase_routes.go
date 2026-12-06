@@ -90,6 +90,10 @@ type coverShelf struct {
 	slots    chan struct{}
 	mutex    sync.Mutex
 	missing  map[string]time.Time
+	// tally counts cover lookups by outcome since the hub started.
+	tally map[string]int
+	// health is the result of the last pass over the household's covers.
+	health coverHealth
 }
 
 func newCoverShelf(dbPath string, clients upstreamClients) *coverShelf {
@@ -395,45 +399,58 @@ func (h *Server) serveCover(w http.ResponseWriter, r *http.Request, who reader) 
 		send(w, http.StatusNotFound, "text/plain", []byte("not found"))
 		return
 	}
-	sendCover := func(data []byte) {
+	allowTime(w, 30*time.Second)
+	data, outcome := h.obtainCover(r.Context(), id)
+	switch outcome {
+	case coverKept:
 		w.Header().Set("Cache-Control", coverCache)
 		send(w, http.StatusOK, http.DetectContentType(data), data)
-	}
-	if data := h.covers.load(id); data != nil {
-		sendCover(data)
-		return
-	}
-	now := h.pageNow()
-	missing := func() {
+	case coverNone:
 		w.Header().Set("Cache-Control", "private, max-age=600")
 		send(w, http.StatusNotFound, "text/plain", []byte("not found"))
-	}
-	// later answers for a cover that could not be looked up this time. Nothing
-	// keeps the answer, so the next request looks again.
-	later := func(reason string) {
-		log.Printf("cover id=%q outcome=later reason=%s", id, reason)
+	default:
+		// The cover could not be looked up this time. Nothing keeps the
+		// answer, so the next request looks again.
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Retry-After", "5")
 		send(w, http.StatusServiceUnavailable, "text/plain", []byte("not yet"))
 	}
-	if h.covers.knownMissing(id, now) {
-		missing()
-		return
+}
+
+// The two settled outcomes of looking for a cover. Any other outcome names
+// why the lookup could not be made this time.
+const (
+	coverKept = "kept"
+	coverNone = "none"
+)
+
+// obtainCover returns a Book's cover from beside the database, or fetches and
+// keeps it. The outcome is coverKept with the image, coverNone when every
+// source answered that it has none, or the reason the lookup failed.
+func (h *Server) obtainCover(ctx context.Context, id string) ([]byte, string) {
+	if data := h.covers.load(id); data != nil {
+		return data, coverKept
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	now := h.pageNow()
+	if h.covers.knownMissing(id, now) {
+		return nil, coverNone
+	}
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	allowTime(w, 30*time.Second)
+	later := func(reason string) ([]byte, string) {
+		log.Printf("cover id=%q outcome=later reason=%s", id, reason)
+		h.covers.count(reason)
+		return nil, reason
+	}
 	select {
 	case h.covers.slots <- struct{}{}:
 		defer func() { <-h.covers.slots }()
 	case <-ctx.Done():
-		// Waiting for a turn says nothing about the cover: the page asks again.
-		later("busy")
-		return
+		// Waiting for a turn says nothing about the cover.
+		return later("busy")
 	}
 	if data := h.covers.load(id); data != nil {
-		sendCover(data)
-		return
+		return data, coverKept
 	}
 	failed := ""
 	for _, fetch := range h.coverCandidates(ctx, id) {
@@ -448,20 +465,20 @@ func (h *Server) serveCover(w http.ResponseWriter, r *http.Request, who reader) 
 			continue
 		}
 		h.covers.save(id, data)
-		sendCover(data)
-		return
+		h.covers.count(coverKept)
+		return data, coverKept
 	}
 	// A Service that did not answer may have the cover next time.
 	if ctx.Err() != nil {
 		failed = "timeout"
 	}
 	if failed != "" {
-		later(failed)
-		return
+		return later(failed)
 	}
-	log.Printf("cover id=%q outcome=missing", id)
+	log.Printf("cover id=%q outcome=none", id)
+	h.covers.count(coverNone)
 	h.covers.markMissing(id, now)
-	missing()
+	return nil, coverNone
 }
 
 // coverFailure names why a source did not answer, for the log. It never

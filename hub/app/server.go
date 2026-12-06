@@ -189,6 +189,15 @@ func (h *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", `attachment; filename="book-hoard-proposals.json"`)
 		sendJSON(w, proposals)
 		return
+	case "/api/health":
+		// Counts and reasons only, and only for an Admin.
+		if !who.Admin {
+			send(w, http.StatusNotFound, "text/plain", []byte("not found"))
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		sendJSON(w, h.health())
+		return
 	case "/healthz":
 		send(w, http.StatusOK, "text/plain", []byte("ok"))
 		return
@@ -303,6 +312,7 @@ func (h *Server) render(w http.ResponseWriter, r *http.Request, cfg config, who 
 		SeriesSearch     bool
 		SeriesError      bool
 		RefreshMillis    int64
+		Health           hubHealth
 	}{
 		pageIdentity: pageIdentity{Title: title, Name: who.Name, CacheSeconds: int(poll.ProbeInterval / time.Second), Version: h.version},
 		Now:          h.pageNow(),
@@ -311,6 +321,7 @@ func (h *Server) render(w http.ResponseWriter, r *http.Request, cfg config, who 
 		Journeys: journeys, SyncingFolders: syncingFolders, Attention: attention, AcquisitionError: acquisitionErr != nil,
 		SeriesSearch: who.Admin && strings.TrimSpace(who.Username) != "" && h.series != nil && h.series.source != nil,
 		SeriesError:  seriesErr != nil, RefreshMillis: poll.ProbeInterval.Milliseconds(),
+		Health: h.health(),
 	}
 	renderTemplate(w, http.StatusOK, "hub", pageData)
 }

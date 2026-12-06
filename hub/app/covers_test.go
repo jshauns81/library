@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
@@ -425,4 +426,55 @@ func TestACoverThatCouldNotBeLookedUpIsAskedForAgain(t *testing.T) {
 			t.Errorf("cover = %d once Grimmory answers, want it shown", res.Code)
 		}
 	})
+}
+
+// The hub fetches the household's covers itself and reports where they
+// stand, so a cover that cannot be fetched shows without a page being opened.
+func TestTheHubReportsOnItsCovers(t *testing.T) {
+	h, services := coverFixture(t)
+	working := h.covers.grimmory
+	stopped := httptest.NewServer(http.NotFoundHandler())
+	stopped.Close()
+	var err error
+	if h.covers.grimmory, err = adapters.NewGrimmory(stopped.URL, "fixture-user", "fixture-password", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	health, err := h.warmCovers(t.Context(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only Book 101 is held in Grimmory; the other Books have no cover anywhere.
+	if health.Wanted < 1 || health.Later != 1 || health.Kept != 0 || health.Reasons["connection_error"] != 1 {
+		t.Fatalf("with Grimmory down: %+v, want one cover waiting on a connection", health)
+	}
+	line := healthLine("1.2.3", health, []string{"grimmory"})
+	for _, want := range []string{`version="1.2.3"`, fmt.Sprintf("covers_wanted=%d", health.Wanted), "covers_kept=0", fmt.Sprintf("covers_later=%d", health.Later), `stale="grimmory"`} {
+		if !strings.Contains(line, want) {
+			t.Errorf("health line %q lacks %s", line, want)
+		}
+	}
+
+	h.covers.grimmory, services.grimmory = working, testPNG(t, 400, 600)
+	if health, err = h.warmCovers(t.Context(), 0); err != nil {
+		t.Fatal(err)
+	}
+	if health.Kept != 1 || health.Later != 0 || health.Kept+health.None != health.Wanted {
+		t.Errorf("with Grimmory back: %+v, want no cover waiting", health)
+	}
+	if entries, _ := os.ReadDir(h.covers.dir); len(entries) != health.Kept {
+		t.Errorf("%d covers kept beside the database, want %d", len(entries), health.Kept)
+	}
+
+	h.covers.health = health
+	if res := caseRequest(t, h, http.MethodGet, "/api/health", "test-reader", false, nil); res.Code != http.StatusNotFound {
+		t.Errorf("a Reader got %d from /api/health, want 404", res.Code)
+	}
+	res := caseRequest(t, h, http.MethodGet, "/api/health", "test-admin", true, nil)
+	var answer hubHealth
+	if err := json.Unmarshal(res.Body.Bytes(), &answer); res.Code != http.StatusOK || err != nil {
+		t.Fatalf("an Admin got %d from /api/health: %v", res.Code, err)
+	}
+	if !answer.OK || answer.Covers.Kept != health.Kept || answer.Lookups[coverKept] != health.Kept {
+		t.Errorf("health = %+v, want it to report the %d covers kept", answer, health.Kept)
+	}
 }

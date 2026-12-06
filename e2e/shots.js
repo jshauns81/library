@@ -15,6 +15,11 @@
 //   PLAYWRIGHT=/path/to/node_modules/playwright-core node e2e/shots.js
 //
 // Optional: BROWSERS=chromium,webkit  READERS=reader-one  OUT=/some/dir
+//
+// Against a running hub instead of the test stack (see e2e/README.md):
+//   LIVE_URL=https://hub.example.org LIVE_STATE=/private/state.json node e2e/shots.js
+// LIVE_STATE is a Playwright storage state holding one signed-in Reader's
+// session. It is a credential: keep it outside the repository.
 // The ports follow e2e/compose.yaml; E2E_*_PORT overrides them as it does there.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -108,6 +113,11 @@ const readers = [
   { name: 'young-reader', about: 'signed in, no Service accounts', url: origin(port('E2E_YOUNG_READER_PORT', 18104)), steps: ['home'] },
 ];
 
+// A running hub is looked at as the one Reader whose session LIVE_STATE holds.
+const live = process.env.LIVE_URL
+  ? [{ name: 'live-reader', about: 'a Reader of the running hub', url: process.env.LIVE_URL.replace(/\/+$/, ''), steps: ['home'] }]
+  : null;
+
 const sizes = {
   phone: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
   desktop: { viewport: { width: 1440, height: 900 } },
@@ -129,7 +139,8 @@ async function main() {
   const out = path.resolve(process.env.OUT || path.join(__dirname, 'out'));
   const browsers = (process.env.BROWSERS || 'chromium,webkit').split(',').map((b) => b.trim()).filter(Boolean);
   const only = (process.env.READERS || '').split(',').map((r) => r.trim()).filter(Boolean);
-  const chosen = readers.filter((r) => !only.length || only.includes(r.name));
+  const chosen = live || readers.filter((r) => !only.length || only.includes(r.name));
+  const session = live && process.env.LIVE_STATE ? { storageState: process.env.LIVE_STATE } : {};
   const problems = [];
   let pictures = 0;
 
@@ -138,7 +149,7 @@ async function main() {
     const browser = await playwright[name].launch(name === 'chromium' ? { args: ['--no-sandbox'] } : {});
     for (const reader of chosen) for (const [size, device] of Object.entries(sizes)) for (const scheme of schemes) {
       // isMobile is a Chromium and WebKit option; Firefox would reject it.
-      const context = await browser.newContext({ ...device, colorScheme: scheme });
+      const context = await browser.newContext({ ...device, colorScheme: scheme, ...session });
       const page = await context.newPage();
       page.setDefaultTimeout(10000);
       const where = `${name}/${reader.name}/${size}/${scheme}`;
@@ -167,6 +178,12 @@ async function main() {
           const file = path.join(out, name, `${reader.name}-${step}-${size}-${scheme}.png`);
           fs.mkdirSync(path.dirname(file), { recursive: true });
           for (const what of await page.evaluate(measure, { COVER, WIDEST, expect: step === 'home' ? reader.expect : '' })) note(`${step}: ${what}`);
+          if (live && !await page.locator('#case').count()) note(`${step}: the bookcase is not there; the session in LIVE_STATE is probably signed out`);
+          // on a running hub, say how many Books facing out still show the cover the page drew
+          if (live) {
+            const [drawn, faces] = await page.evaluate(() => { const f = [...document.querySelectorAll('.face .cv')]; return [f.filter((c) => !c.querySelector('img.art.ok')).length, f.length]; });
+            console.log(`INFO ${where}: ${faces - drawn} of ${faces} Books facing out show a real cover`);
+          }
           picturing = true;
           await page.screenshot({ path: file, fullPage: true });
           picturing = false;
