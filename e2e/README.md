@@ -1,0 +1,112 @@
+# End-to-end test stack
+
+A self-contained copy of the book stack for testing Book Hoard on one machine. It runs the Service images pinned in
+[`stack/compose.yaml`](../stack/compose.yaml) (Audiobookshelf, Grimmory with MariaDB, BookBridge) beside a hub built
+from [`hub/`](../hub), fills them with synthetic Books and lets you open Home as each seeded Reader.
+
+**Test only.** The sign-on stand-in signs anyone in as any Reader with no password. Every port binds to loopback.
+Never deploy this directory, and never point it at a real library.
+
+## What it starts
+
+Compose project `bookhoard-e2e`, with its own networks and named volumes, so it cannot collide with another stack.
+
+| Port (loopback) | What |
+|---|---|
+| 18101 | Book Hoard as `admin-reader`, an Admin |
+| 18102 | Book Hoard as `reader-one`, the existing Reader with accounts and progress in both Services |
+| 18103 | Book Hoard as `reader-two`, signed in but with no Service accounts yet |
+| 18104 | Book Hoard as `young-reader`, signed in but with no Service accounts yet |
+| 18378 | Audiobookshelf 2.38.0 |
+| 18060 | Grimmory 3.5.1 |
+| 18081 | BookBridge 7.14.0 |
+
+Set `E2E_ADMIN_PORT`, `E2E_READER_ONE_PORT`, `E2E_READER_TWO_PORT`, `E2E_YOUNG_READER_PORT`, `E2E_ABS_PORT`,
+`E2E_GRIMMORY_PORT` or `E2E_BRIDGE_PORT` to move a port.
+
+Not started: LazyLibrarian, Hardcover, Ollama, Syncthing. The hub runs without them. Without Hardcover it has no
+Series data, so Home shows the Books a Reader is part-way through and no Series shelves. The hub's Hardcover address
+is fixed in the code, so a stand-in cannot be configured from the environment.
+
+BookBridge starts healthy after its first-run setup, which the seed completes. Its integrations stay idle: it is not
+linked to Audiobookshelf or Grimmory, and transcription never runs because it has no Books to align.
+
+Grimmory runs with `API_DOCS_ENABLED=true` here (the deployment has it off) so the sharing trial can read the API
+description at `/api/openapi.json`.
+
+## Run it
+
+Needs Docker with Compose v2, `ffmpeg` with the `flite` and `drawtext` filters, Python 3.10 or newer, `curl`, and
+the DejaVu fonts.
+
+```sh
+e2e/up.sh                # start the Services, seed them, build and start the hub
+e2e/seed.py              # seed again; changes nothing that is already there
+e2e/shots.sh             # screenshots in Chromium and WebKit, into e2e/out/
+e2e/down.sh              # stop; keeps volumes and credentials
+e2e/down.sh --volumes    # stop and delete volumes, credentials and synthetic Books
+```
+
+`up.sh` prints the hub's startup line. Expect `sources="abs, grimmory, bridge"` and `trusted_proxies=restricted`.
+
+## The sign-on stand-in
+
+[`sso/nginx.conf`](sso/nginx.conf) replaces the single sign-on proxy. It listens on one port per Reader and adds
+`X-authentik-username`, `-name`, `-email` and `-groups` for that Reader to every request. It is the only address
+the hub trusts (`HUB_TRUSTED_PROXIES`); the hub publishes no port, and a request from any other container gets 403.
+`admin-reader` is in the group `e2e admins`, which the generated hub environment names as `HUB_ADMIN_GROUP`.
+
+It is unsafe by design. It has no login, so reaching a port is being that Reader.
+
+## What the seed makes
+
+[`content.py`](content.py) invents every title, author and Series and makes the files at seed time; no binary is
+committed. Audiobooks are three one-minute chapters of a synthetic voice naming the chapter over a quiet tone, with
+title, author, Series and sequence tags and a cover. Some are a single `.m4b` with chapter markers and some are one
+`.mp3` per chapter. Ebooks are EPUB 3 files of filler prose with Series metadata.
+
+[`seed.py`](seed.py) then uses each Service's own API:
+
+- **Audiobookshelf**: the `root` account, three libraries (Household audiobooks with 12 Books, Admin Reader's
+  audiobooks with 4, Reader One's audiobooks with 12 across three Series), the users `admin-reader` (admin) and
+  `reader-one` (who opens only their own library), listening progress for both, and an API key for the hub.
+- **Grimmory**: the admin `e2e-admin`, two libraries (Household ebooks, Reader One's ebooks, 6 Books each), the hub's
+  Service account `hub-reader` and the local user `reader-one` with one ebook part-read.
+- **BookBridge**: first-run setup only.
+
+`reader-two` and `young-reader` get no Service accounts. They stand for Readers who join later.
+
+Generated files live in `e2e/.generated/`, which Git ignores:
+
+| File | Holds |
+|---|---|
+| `credentials.env` | random passwords for this stack, each starting `e2e-test-only-` |
+| `hub.env` | the hub's environment: Service URLs, the Audiobookshelf key, the Grimmory Service account, the trusted proxy address and the admin group |
+| `services.json` | the hub's Service tiles, pointing at the loopback ports |
+| `media/` | the synthetic Books |
+
+To sign in to a Service by hand, read the password from `credentials.env`. For example, Audiobookshelf's `root`
+uses `E2E_ABS_ROOT_PASSWORD` and Grimmory's `e2e-admin` uses `E2E_GRIMMORY_ADMIN_PASSWORD`.
+
+## Screenshots
+
+`shots.sh` runs [`shots.js`](shots.js) inside the pinned Playwright image, which carries the system libraries WebKit
+needs. For each Reader it loads Home at phone size (390x844, touch) and desktop size (1440x900), in light and dark,
+in Chromium and in WebKit. It fails on a console error, a script error, or a request that fails or answers 400 or
+above. Pictures land in `e2e/out/<browser>/<reader>-<step>-<size>-<scheme>.png`.
+
+```sh
+BROWSERS=webkit READERS=reader-one e2e/shots.sh    # one browser, one Reader
+PLAYWRIGHT=/path/to/node_modules/playwright-core BROWSERS=chromium node e2e/shots.js   # on the host
+```
+
+To picture another page, add a function to `steps` in `shots.js` and name it in a Reader's `steps` list. Each step
+gets one picture per size, scheme and browser.
+
+One message is ignored: while WebKit takes a picture, Playwright adds a stylesheet of its own and the hub's
+`style-src 'self'` policy refuses it. The page does not log that message when it loads.
+
+## The sharing trial
+
+[`sharing-trial.md`](sharing-trial.md) records how Audiobookshelf and Grimmory can let a Reader open their Personal
+library plus Books Shared from another library. The scripts under [`trial/`](trial) repeat it against this stack.
