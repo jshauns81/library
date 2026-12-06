@@ -98,7 +98,7 @@ func (a *Audiobookshelf) libraryItems(ctx context.Context) ([]Item, []Count, err
 			Total   *int      `json:"total"`
 			Results []absItem `json:"results"`
 		}
-		query := "?limit=" + strconv.Itoa(recentLimit) + "&sort=addedAt&desc=1&minified=1"
+		query := "?limit=" + strconv.Itoa(RecentLimit) + "&sort=addedAt&desc=1&minified=1"
 		if library.MediaType != "book" {
 			query = "?limit=1&minified=1"
 		}
@@ -124,13 +124,14 @@ func (a *Audiobookshelf) libraryItems(ctx context.Context) ([]Item, []Count, err
 				}
 				recent = append(recent, Item{
 					ID: entry.ID, Title: entry.Media.Metadata.Title, Author: entry.Media.Metadata.AuthorName,
-					Kind: kind, Time: time.UnixMilli(entry.AddedAt).UTC(),
+					Kind: kind, Time: time.UnixMilli(entry.AddedAt).UTC(), Library: library.ID,
 				})
 			}
 		}
 	}
+	// Every library keeps its newest Books: which of them one Reader is shown
+	// depends on the libraries that Reader's account can open.
 	sortItems(recent)
-	recent = recent[:min(len(recent), recentLimit)]
 	counts := []Count{{Label: "Books", Value: bookCount}}
 	if hasPodcasts {
 		counts = append(counts, Count{Label: "Podcasts", Value: podcastCount})
@@ -159,6 +160,11 @@ func (a *Audiobookshelf) readers(ctx context.Context) ([]Reader, error) {
 			Email    string `json:"email"`
 			Active   bool   `json:"isActive"`
 			Locked   bool   `json:"isLocked"`
+			// What Audiobookshelf itself checks before it opens a library.
+			Permissions struct {
+				AllLibraries bool `json:"accessAllLibraries"`
+			} `json:"permissions"`
+			Libraries []string `json:"librariesAccessible"`
 		} `json:"users"`
 	}
 	if err := a.json(ctx, http.MethodGet, "/api/users", a.token, nil, &accounts); err != nil {
@@ -188,7 +194,13 @@ func (a *Audiobookshelf) readers(ctx context.Context) ([]Reader, error) {
 		if detail.MediaProgress == nil {
 			return nil, invalidResponse()
 		}
-		reader := Reader{Username: user.Username, Email: user.Email, SeriesProgress: make(map[string]ReadPosition)}
+		reader := Reader{Username: user.Username, Email: user.Email, SeriesProgress: make(map[string]ReadPosition),
+			AllLibraries: user.Permissions.AllLibraries}
+		for _, library := range user.Libraries {
+			if validABSID(library) {
+				reader.Libraries = append(reader.Libraries, library)
+			}
+		}
 		for _, progress := range detail.MediaProgress {
 			if progress.EpisodeID != "" || progress.MediaItemType != "book" || !validABSID(progress.LibraryItemID) {
 				continue

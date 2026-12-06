@@ -147,7 +147,7 @@ func (h *Server) serveReadingBook(w http.ResponseWriter, r *http.Request, who re
 		return
 	}
 	services := visibleServices(cfg.Services, who)
-	for _, section := range h.homeRecents(h.continueSections(cfg, who, services), who, services, nil).Recent {
+	for _, section := range h.homeRecents(cfg, h.continueSections(cfg, who, services), who, services, nil).Recent {
 		if section.BookURL == readingBookPath(source, id) {
 			book := seriesBookView{Title: section.Title, Author: section.Author, Kind: "Book"}
 			if section.URL != "" {

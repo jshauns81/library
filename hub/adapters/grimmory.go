@@ -60,7 +60,7 @@ func (g *Grimmory) Fetch(ctx context.Context) (Data, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, g.timeout)
 	defer cancel()
-	query := url.Values{"size": {strconv.Itoa(recentLimit)}, "sort": {"-addedOn"}}
+	query := url.Values{"size": {strconv.Itoa(RecentLimit)}, "sort": {"-addedOn"}}
 	var page grimmoryPage
 	return page.data(g.fetchPage(ctx, query, &page))
 }

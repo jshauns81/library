@@ -370,7 +370,7 @@ func comingBooks(followed []store.CachedSeries, reader seriesReader, titles map[
 	return coming
 }
 
-func (h *Server) homeRecents(sections []continueSection, who reader, services []service, links map[string]string) continueShelf {
+func (h *Server) homeRecents(cfg config, sections []continueSection, who reader, services []service, links map[string]string) continueShelf {
 	for i := range sections {
 		section := &sections[i]
 		if section.Mode != "continue" {
@@ -380,7 +380,9 @@ func (h *Server) homeRecents(sections []continueSection, who reader, services []
 		section.Mode, section.Items = "recent", nil
 		for _, service := range services {
 			if service.ID == section.ID {
-				for _, item := range snapshot.Data.Recent {
+				account := matchReader(snapshot.Data.Readers, who, cfg.IdentityMappings[section.ID])
+				for _, item := range recentFor(section.ID, snapshot.Data.Recent, account, who) {
+					item.Library = ""
 					section.Items = append(section.Items, dashboardItem{Item: item, URL: itemLink(service, item.ID), Service: service.Name, BookURL: readingBookPath(section.ID, item.ID)})
 				}
 				break

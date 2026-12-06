@@ -66,13 +66,15 @@ func (h *Server) continueSections(cfg config, who reader, services []service) []
 			continue
 		}
 		section := continueSection{ID: tile.ID, Name: tile.Name, Mode: "recent", freshness: snapshotFreshness(value)}
-		items := value.Data.Recent
-		if reader := matchReader(value.Data.Readers, who, cfg.IdentityMappings[tile.ID]); reader != nil && len(reader.Items) > 0 {
+		account := matchReader(value.Data.Readers, who, cfg.IdentityMappings[tile.ID])
+		items := recentFor(tile.ID, value.Data.Recent, account, who)
+		if account != nil && len(account.Items) > 0 {
 			section.Mode = "continue"
-			items = reader.Items
+			items = account.Items
 		}
 		section.Items = make([]dashboardItem, 0, len(items))
 		for _, item := range items {
+			item.Library = ""
 			entry := dashboardItem{Item: item, URL: itemLink(tile, item.ID), Service: tile.Name}
 			if strings.TrimSpace(who.Username) != "" {
 				entry.BookURL = readingBookPath(section.ID, item.ID)
@@ -85,6 +87,34 @@ func (h *Server) continueSections(cfg config, who reader, services []service) []
 		sections = append(sections, section)
 	}
 	return sections
+}
+
+// recentFor returns the recently added Books of a Service that one Reader may
+// be shown. The hub reads each Service with an account that opens every
+// library, so what that account sees is never passed on as it is.
+//
+// Audiobookshelf tells the hub which libraries each of its accounts can open:
+// a Reader is shown Books from those libraries, and a Reader with no account
+// there is shown none. Grimmory tells its Service account nothing about other
+// accounts, so its recently added Books are shown to Admins only.
+func recentFor(serviceID string, recent []adapters.Item, account *adapters.Reader, who reader) []adapters.Item {
+	var shown []adapters.Item
+	switch serviceID {
+	case absID:
+		if account == nil {
+			return nil
+		}
+		for _, item := range recent {
+			if account.AllLibraries || item.Library != "" && slices.Contains(account.Libraries, item.Library) {
+				shown = append(shown, item)
+			}
+		}
+	case grimmoryID:
+		if who.Admin {
+			shown = slices.Clone(recent)
+		}
+	}
+	return shown[:min(len(shown), adapters.RecentLimit)]
 }
 
 func itemLink(tile service, id string) string {

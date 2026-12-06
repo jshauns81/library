@@ -13,7 +13,8 @@ import (
 	"time"
 )
 
-const recentLimit = 6
+// RecentLimit is how many recently added Books a Service shows one Reader.
+const RecentLimit = 6
 
 type Item struct {
 	ID       string    `json:"id"`
@@ -22,6 +23,9 @@ type Item struct {
 	Kind     string    `json:"kind"`
 	Time     time.Time `json:"time"`
 	Progress *float64  `json:"progress,omitempty"`
+	// Library is the Service library that holds a recently added Book. The
+	// hub uses it to decide who may be shown the Book and never sends it on.
+	Library string `json:"library,omitempty"`
 }
 
 type Reader struct {
@@ -29,6 +33,10 @@ type Reader struct {
 	Email          string                  `json:"email,omitempty"`
 	Items          []Item                  `json:"items,omitempty"`
 	SeriesProgress map[string]ReadPosition `json:"series_progress,omitempty"`
+	// AllLibraries and Libraries say which Service libraries the account can
+	// open. An account with neither is shown no recently added Books.
+	AllLibraries bool     `json:"all_libraries,omitempty"`
+	Libraries    []string `json:"libraries,omitempty"`
 }
 
 type ReadPosition struct {

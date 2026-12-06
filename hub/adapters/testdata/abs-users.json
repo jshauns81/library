@@ -1,7 +1,9 @@
 {
   "users": [
-    {"id": "alpha", "username": "test-alpha", "email": "alpha@example.org", "isActive": true, "token": "fixture-ignored"},
-    {"id": "bravo", "username": "test-bravo", "isActive": true},
+    {"id": "alpha", "username": "test-alpha", "email": "alpha@example.org", "isActive": true, "token": "fixture-ignored",
+     "permissions": {"accessAllLibraries": false}, "librariesAccessible": ["spoken", "not a library id"]},
+    {"id": "bravo", "username": "test-bravo", "isActive": true,
+     "permissions": {"accessAllLibraries": true}, "librariesAccessible": []},
     {"id": "inactive", "username": "test-inactive", "isActive": false},
     {"id": "locked", "username": "test-locked", "isActive": true, "isLocked": true}
   ]

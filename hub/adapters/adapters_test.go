@@ -83,6 +83,15 @@ func TestAudiobookshelf(t *testing.T) {
 	if position := data.Readers[0].SeriesProgress["poems-audio"]; !position.Finished || position.Fraction != .77 {
 		t.Errorf("unexpected finished audiobook: %+v", position)
 	}
+	// Each recently added Book carries its library, and each account the
+	// libraries it can open, so the hub can filter for one Reader.
+	if data.Recent[0].Library != "spoken" || data.Recent[1].Library != "audio" {
+		t.Errorf("recent Books lost their libraries: %+v", data.Recent)
+	}
+	alpha, bravo := data.Readers[0], data.Readers[1]
+	if alpha.AllLibraries || !slices.Equal(alpha.Libraries, []string{"spoken"}) || !bravo.AllLibraries || len(bravo.Libraries) != 0 {
+		t.Errorf("unexpected library access: %+v, %+v", alpha, bravo)
+	}
 }
 
 func TestGrimmory(t *testing.T) {

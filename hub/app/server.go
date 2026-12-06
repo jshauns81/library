@@ -306,7 +306,7 @@ func (h *Server) render(w http.ResponseWriter, r *http.Request, cfg config, who 
 	}{
 		pageIdentity: pageIdentity{Title: title, Name: who.Name, CacheSeconds: int(poll.ProbeInterval / time.Second), Version: h.version},
 		Now:          h.pageNow(),
-		Admin:        admin, ShowAdmin: who.Admin, Continue: h.homeRecents(continueReading, who, services, links), Services: tiles, Next: next,
+		Admin:        admin, ShowAdmin: who.Admin, Continue: h.homeRecents(cfg, continueReading, who, services, links), Services: tiles, Next: next,
 		Cards: cards, Arrived: arrived, Coming: coming, CSRF: h.csrfToken(who),
 		Journeys: journeys, SyncingFolders: syncingFolders, Attention: attention, AcquisitionError: acquisitionErr != nil,
 		SeriesSearch: who.Admin && strings.TrimSpace(who.Username) != "" && h.series != nil && h.series.source != nil,

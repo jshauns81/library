@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -93,12 +94,17 @@ func TestDashboardFiltersSectionsAndEscapesProgress(t *testing.T) {
 		abs.Items[0].Progress == nil || *abs.Items[0].Progress != fraction {
 		t.Errorf("unexpected ABS continue section: %+v", abs)
 	}
-	if grimmory.Mode != "recent" || len(grimmory.Items) != 1 ||
-		grimmory.Items[0].URL != "https://read.example.org/book/12" {
+	// Grimmory's recently added Books are for Admins: its Service account
+	// cannot learn which libraries another account opens.
+	if grimmory.Mode != "recent" || len(grimmory.Items) != 0 || strings.Contains(personal, "The Secret Garden") {
 		t.Errorf("unexpected Grimmory continue section: %+v", grimmory)
 	}
+	if admin := call("/api/continue", "alpha@example.org", "hub-admins"); !strings.Contains(admin, `"url":"https://read.example.org/book/12"`) {
+		t.Errorf("an Admin is not shown Grimmory's recent Books: %s", admin)
+	}
+	// A Reader with no Audiobookshelf account is shown none of its Books.
 	fallback := call("/api/continue", "unknown@example.org", "")
-	if !strings.Contains(fallback, "Treasure Island") || strings.Contains(fallback, "other-progress") {
+	if strings.Contains(fallback, "Treasure Island") || strings.Contains(fallback, "other-progress") || strings.Contains(fallback, "The Secret Garden") {
 		t.Errorf("unexpected fallback: %s", fallback)
 	}
 
@@ -155,7 +161,10 @@ func TestOpenServesSavedDataWhileUpstreamRefreshRuns(t *testing.T) {
 	db := testDB(t, opts.DBPath)
 	saved := poll.Snapshot{
 		UpdatedAt: time.Now().UTC(),
-		Data:      adapters.Data{Recent: []adapters.Item{{ID: "island", Title: "Treasure Island"}}},
+		Data: adapters.Data{
+			Recent:  []adapters.Item{{ID: "island", Title: "Treasure Island", Library: "lib-shared"}},
+			Readers: []adapters.Reader{{Username: "test-reader", Libraries: []string{"lib-shared"}}},
+		},
 	}
 	job := opts.Upstreams.connect().jobs[0]
 	if err := db.SaveSnapshot(t.Context(), job.id, job.sourceKey, saved.Data, saved.UpdatedAt); err != nil {
@@ -176,7 +185,8 @@ func TestOpenServesSavedDataWhileUpstreamRefreshRuns(t *testing.T) {
 	req.Header.Set("X-authentik-username", "test-reader")
 	handler.ServeHTTP(w, req)
 	body := w.Body.String()
-	if w.Code != http.StatusOK || !strings.Contains(body, "Treasure Island") || !strings.Contains(body, "stale_since") {
+	// The saved snapshot keeps each Book's library and each account's access.
+	if w.Code != http.StatusOK || !strings.Contains(body, "Treasure Island") || !strings.Contains(body, "stale_since") || strings.Contains(body, "lib-shared") {
 		t.Fatalf("saved snapshot unavailable during refresh: %d %s", w.Code, body)
 	}
 	select {
@@ -228,5 +238,118 @@ func TestContinueSeriesLinksPreserveInput(t *testing.T) {
 	}
 	if sections[0].Items[0].BookURL != originalURL || sections[0].Items[0].TimelineURL != "" {
 		t.Fatalf("Continue input changed: %+v", sections)
+	}
+}
+
+// A Reader is shown recently added Books only from the libraries their own
+// Service account can open. The hub reads the Services with an account that
+// opens everything, so it must filter for each Reader.
+func TestRecentBooksStayInsideAReadersLibraries(t *testing.T) {
+	cfg := config{
+		Services: []service{
+			{ID: absID, Name: "Audiobookshelf", URL: "https://audio.example.org/"},
+			{ID: grimmoryID, Name: "Grimmory", URL: "https://read.example.org/"},
+		},
+		IdentityMappings: map[string]map[string]string{absID: {"test-mapped": "test-bravo"}},
+	}
+	now := time.Date(2024, 8, 1, 12, 10, 0, 0, time.UTC)
+	added := func(minutes int) time.Time { return now.Add(-time.Duration(minutes) * time.Minute) }
+	recent := []adapters.Item{
+		{ID: "shared-1", Title: "Treasure Island", Kind: "Audiobook", Time: added(1), Library: "lib-shared"},
+		{ID: "alpha-1", Title: "Kidnapped", Kind: "Audiobook", Time: added(2), Library: "lib-alpha"},
+		{ID: "bravo-1", Title: "The Time Machine", Kind: "Audiobook", Time: added(3), Library: "lib-bravo"},
+		{ID: "unfiled-1", Title: "The Invisible Man", Kind: "Audiobook", Time: added(4)},
+	}
+	// Seven more in the shared library: one Reader is shown six at most.
+	for i, title := range []string{"Emma", "Persuasion", "Evelina", "Cranford", "Middlemarch", "Villette", "Shirley"} {
+		recent = append(recent, adapters.Item{ID: "shared-old-" + title, Title: title, Kind: "Audiobook", Time: added(10 + i), Library: "lib-shared"})
+	}
+	handler := &Server{
+		configPath: writeConfig(t, cfg), adminGroup: "hub-admins",
+		series:    &seriesHub{db: testDB(t, filepath.Join(t.TempDir(), "series.db"))},
+		intervals: map[string]time.Duration{absID: 5 * time.Minute, grimmoryID: 5 * time.Minute},
+		poller: newTestPoller(&fakeClock{now: now}, map[string]poll.Snapshot{
+			absID: {UpdatedAt: now, Data: adapters.Data{Recent: recent, Readers: []adapters.Reader{
+				{Username: "test-alpha", Email: "alpha@example.org", Libraries: []string{"lib-shared", "lib-alpha"}},
+				{Username: "test-bravo", Libraries: []string{"lib-bravo"}},
+				{Username: "test-admin", AllLibraries: true},
+				{Username: "test-nothing"},
+			}}},
+			grimmoryID: {UpdatedAt: now, Data: adapters.Data{Recent: []adapters.Item{{ID: "12", Title: "The Secret Garden", Kind: "Book", Time: added(5)}}}},
+		}),
+	}
+	get := func(path, username, email, groups string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := testRequest(http.MethodGet, path, nil)
+		r.Header.Set("X-authentik-username", username)
+		r.Header.Set("X-authentik-email", email)
+		r.Header.Set("X-authentik-groups", groups)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	everything := []string{"Treasure Island", "Kidnapped", "The Time Machine", "The Invisible Man", "The Secret Garden"}
+	for _, tc := range []struct {
+		name, username, email, groups string
+		shown                         []string
+	}{
+		{"a Reader with no Service account", "test-unknown", "unknown@example.org", "", nil},
+		{"a Reader whose account opens no library", "test-nothing", "", "", nil},
+		{"a Reader with two libraries", "test-alpha", "", "", []string{"Treasure Island", "Kidnapped"}},
+		{"a Reader matched by email", "sso-alpha", "alpha@example.org", "", []string{"Treasure Island", "Kidnapped"}},
+		{"a Reader with their own library only", "test-bravo", "", "", []string{"The Time Machine"}},
+		{"a Reader mapped to an account", "test-mapped", "", "", []string{"The Time Machine"}},
+		{"an Admin whose account opens everything", "test-admin", "", "hub-admins", everything},
+		{"an Admin with no Audiobookshelf account", "test-owner", "", "hub-admins", []string{"The Secret Garden"}},
+		{"an Admin whose account opens one library", "test-bravo", "", "hub-admins", []string{"The Time Machine", "The Secret Garden"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, path := range []string{"/api/continue", workshopPath} {
+				res := get(path, tc.username, tc.email, tc.groups)
+				if res.Code != http.StatusOK {
+					t.Fatalf("%s = %d", path, res.Code)
+				}
+				body := res.Body.String()
+				for _, title := range everything {
+					if want := slices.Contains(tc.shown, title); strings.Contains(body, title) != want {
+						t.Errorf("%s shows %q = %t, want %t", path, title, !want, want)
+					}
+				}
+				for _, private := range []string{"lib-shared", "lib-alpha", "lib-bravo"} {
+					if strings.Contains(body, private) {
+						t.Errorf("%s names the library %q", path, private)
+					}
+				}
+			}
+			for id, title := range map[string]string{"shared-1": "Treasure Island", "alpha-1": "Kidnapped", "bravo-1": "The Time Machine", "unfiled-1": "The Invisible Man"} {
+				want := http.StatusNotFound
+				if slices.Contains(tc.shown, title) {
+					want = http.StatusOK
+				}
+				if res := get("/books/reading/abs/"+id, tc.username, tc.email, tc.groups); res.Code != want {
+					t.Errorf("the Book page of %q = %d, want %d", title, res.Code, want)
+				}
+			}
+			want := http.StatusNotFound
+			if slices.Contains(tc.shown, "The Secret Garden") {
+				want = http.StatusOK
+			}
+			if res := get("/books/reading/grimmory/12", tc.username, tc.email, tc.groups); res.Code != want {
+				t.Errorf("the Book page of the Grimmory Book = %d, want %d", res.Code, want)
+			}
+		})
+	}
+
+	var response struct{ Sections []continueSection }
+	if err := json.Unmarshal(get("/api/continue", "test-alpha", "", "").Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Sections) != 2 || len(response.Sections[0].Items) != adapters.RecentLimit ||
+		response.Sections[0].Items[0].ID != "shared-1" || response.Sections[0].Items[1].ID != "alpha-1" ||
+		response.Sections[0].Items[1].URL != "https://audio.example.org/item/alpha-1" {
+		t.Errorf("a Reader's recent Books are not their newest six: %+v", response.Sections)
+	}
+	if grimmory := response.Sections[1]; grimmory.ID != grimmoryID || grimmory.Mode != "recent" || len(grimmory.Items) != 0 || grimmory.UpdatedAt == nil {
+		t.Errorf("unexpected Grimmory section for a Reader: %+v", grimmory)
 	}
 }
