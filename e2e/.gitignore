@@ -1,0 +1,4 @@
+# Everything the stack generates at run time: test credentials, the hub's
+# environment, synthetic media and screenshots. None of it is committed.
+.generated/
+out/

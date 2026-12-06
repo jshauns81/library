@@ -1,0 +1,142 @@
+# Book Hoard end-to-end test stack. TEST ONLY: never deploy this file.
+#
+# It runs the same pinned Service images as ../stack/compose.yaml next to a hub
+# built from ../hub, on loopback ports and its own named volumes. The sign-on
+# proxy is replaced by e2e/sso, which signs anyone in without asking.
+# Start it with ./up.sh; see README.md.
+name: bookhoard-e2e
+
+services:
+  mariadb:
+    image: lscr.io/linuxserver/mariadb:11.8.10-r0-ls242@sha256:080593de5277bcd9264e0b4e374657a019fdf77e2688996d05269548e0cef3bd
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Etc/UTC
+      - MYSQL_ROOT_PASSWORD=${E2E_DB_ROOT_PASSWORD:?run ./up.sh, which generates the test credentials}
+      - MYSQL_DATABASE=grimmory
+      - MYSQL_USER=grimmory
+      - MYSQL_PASSWORD=${E2E_DB_PASSWORD:?run ./up.sh, which generates the test credentials}
+    volumes:
+      - mariadb:/config
+    healthcheck:
+      test: ["CMD", "mariadb-admin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  grimmory:
+    image: grimmory/grimmory:v3.5.1@sha256:678d8e8af92f3587d4cfae28ffbe44854105ea56fed6b9590fc56b454f512585
+    environment:
+      - USER_ID=1000
+      - GROUP_ID=1000
+      - TZ=Etc/UTC
+      - DATABASE_URL=jdbc:mariadb://mariadb:3306/grimmory
+      - DATABASE_USERNAME=grimmory
+      - DATABASE_PASSWORD=${E2E_DB_PASSWORD:?run ./up.sh, which generates the test credentials}
+      - API_DOCS_ENABLED=true       # test stack only: the sharing trial reads the API description
+      - DISK_TYPE=LOCAL
+    depends_on:
+      mariadb:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${E2E_GRIMMORY_PORT:-18060}:6060"
+    volumes:
+      - grimmory-data:/app/data
+      - ebooks:/books
+      - bookdrop:/bookdrop
+    healthcheck:
+      test: wget -q -O - http://localhost:6060/api/v1/healthcheck
+      interval: 10s
+      retries: 30
+      start_period: 60s
+      timeout: 10s
+
+  audiobookshelf:
+    image: ghcr.io/advplyr/audiobookshelf:2.38.0@sha256:60064c23f32fd9099fd39e82c5132c51701d1221135bbca04cd099b589e1edc3
+    environment:
+      - TZ=Etc/UTC
+    ports:
+      - "127.0.0.1:${E2E_ABS_PORT:-18378}:80"
+    volumes:
+      - abs-config:/config
+      - abs-metadata:/metadata
+      - audiobooks:/audiobooks       # libraries are /audiobooks/AudioBooks/<name>, as in the deployment
+
+  bookbridge:
+    image: ghcr.io/cporcellijr/bookbridge:7.14.0@sha256:ebb72f97ead8f6c0d88e0553728d07a0e8ef1b54f82c85134f109c2404c65e2c
+    environment:
+      - TZ=Etc/UTC
+      - LOG_LEVEL=INFO
+      - KOSYNC_PORT=5758
+    ports:
+      - "127.0.0.1:${E2E_BRIDGE_PORT:-18081}:5757"
+    volumes:
+      - bookbridge-data:/data
+      - ebooks:/books:ro
+
+  hub:
+    build:
+      context: ../hub
+      args:
+        VERSION: e2e
+    image: bookhoard-e2e/library-hub:local
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev
+    env_file:
+      - path: .generated/hub.env      # written by seed.py
+        required: false
+    volumes:
+      - ./.generated/services.json:/config/services.json:ro
+      - hub-data:/data
+    networks:
+      default: {}
+      sso:
+        ipv4_address: 203.0.113.3    # no host port: only e2e/sso reaches it
+
+  sso:
+    # TEST ONLY. Stands in for the single sign-on proxy and signs every request
+    # in as a fixed Reader, one per port, with no password. See sso/nginx.conf.
+    image: nginx:1.29.3-alpine@sha256:b3c656d55d7ad751196f21b7fd2e8d4da9cb430e32f646adcf92441b72f82b14
+    user: "101:101"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx:rw,noexec,nosuid,nodev,uid=101,gid=101,mode=0700
+      - /var/run:rw,noexec,nosuid,nodev,uid=101,gid=101,mode=0700
+    volumes:
+      - ./sso/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - hub
+    ports:
+      - "127.0.0.1:${E2E_ADMIN_PORT:-18101}:8101"    # admin-reader
+      - "127.0.0.1:${E2E_READER_ONE_PORT:-18102}:8102"    # reader-one
+      - "127.0.0.1:${E2E_READER_TWO_PORT:-18103}:8103"    # reader-two
+      - "127.0.0.1:${E2E_YOUNG_READER_PORT:-18104}:8104"    # young-reader
+    networks:
+      default: {}                    # needed to publish the loopback ports
+      sso:
+        ipv4_address: 203.0.113.2
+
+networks:
+  sso:
+    # 203.0.113.0/24 is TEST-NET-3 (RFC 5737), reserved for examples, so the
+    # fixed addresses below belong to nobody.
+    ipam:
+      config:
+        - subnet: 203.0.113.0/28
+
+volumes:
+  mariadb:
+  grimmory-data:
+  ebooks:
+  bookdrop:
+  abs-config:
+  abs-metadata:
+  audiobooks:
+  bookbridge-data:
+  hub-data:
