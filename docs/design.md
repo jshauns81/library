@@ -217,6 +217,50 @@ before they reach Audiobookshelf.
   in a Series keeps the Series design whatever its cover, so a shelf still reads as one Series. Cover art itself is
   not put on a spine: at spine width it is noise behind the title.
 
+## Family app (agreed 2026-12-06)
+
+The hub becomes the one app the household uses for books. A person signs up, an Admin approves, and from the first
+sign-in everything works: no keys, no Service names to learn, no second login.
+See [ADR 0019](adr/0019-readers-ask-to-join.md), [ADR 0020](adr/0020-the-hub-acts-as-the-reader.md) and
+[ADR 0021](adr/0021-an-installable-web-app-with-its-own-player-and-reader.md).
+
+- **Joining.** The sign-on's public page takes a name, any email address and a password, checks the person is not a
+  bot, and mails a link to confirm the address. A passkey is offered and can be skipped. The Admin gets a notice and
+  opens **Join requests** in the hub to Approve or decline. A person who already has a sign-on user is set up the same
+  way without signing up again, keeping their progress.
+- **Approve** runs steps that can each be repeated: activate the sign-on user and add the Reader group; create or link
+  the Grimmory user, its e-reader sync login and a password nobody types; create or link the Audiobookshelf user and
+  a key bound to it; create the BookBridge reader with those logins; create the Personal library in both Services.
+  The page shows each step's state in plain words and offers Try again for a step that failed. A Reader is never
+  shown a half-finished state: until every step is done they see one "Your library is being set up" page.
+- **A Reader's bookcase** stands only Books that are here for them: their Personal library and what is Shared. A new
+  Reader starts with an empty case and Find. A Reader who already had a library in Audiobookshelf sees its Books on
+  their shelves in Reading order from the first visit.
+- **Sharing.** An Admin shares one Book, a Series or a whole library with a Reader, and can switch on everything for
+  a Reader. Sharing never copies a file. How each Service enforces it is settled by a trial against real Services
+  before it is built, and recorded as an ADR.
+- **Asking for Books.** Any Reader can ask for a Book or a Series from the case. The request goes straight to
+  LazyLibrarian, the hub records who asked, and the Book is Shared with them when it arrives. It lands in the
+  household library, so the route from the seedbox does not change.
+- **Following** is per Reader. Series an Admin followed before stay theirs.
+- **Listen** plays in the app's own player: chapters, speed, a sleep timer, lock-screen and headphone controls, and
+  progress saved to Audiobookshelf as the Reader. **Save for offline** keeps the Book on the device and shows the
+  space used with Remove.
+- **Read** opens the app's own reader and saves the position to Grimmory as the Reader. BookBridge carries it to
+  e-readers and to the audiobook, so a Reader can stop listening and read on from the same place.
+- **Notices** reach an installed app: a Book the Reader asked for is here, and for Admins a new Join request.
+- **Limits for a young Reader.** Audiobookshelf hides Books marked explicit, and they see only what is Shared.
+
+Build order, each step released only when it works end to end with pictures of every screen:
+
+1. A sign-in trial on a real phone's home-screen app.
+2. A test stack with every Service and synthetic Books, where each screen is photographed on a phone and a desktop
+   size in both themes.
+3. Listen and Save for offline for existing Readers.
+4. Join requests, Approve, Personal libraries, Sharing and asking for Books.
+5. Notices.
+6. Read.
+
 ## What's next
 
 - Later: observe Audiobook inbox through a status file, verify Syncing observations with the
