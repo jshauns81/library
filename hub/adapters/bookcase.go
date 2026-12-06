@@ -15,15 +15,8 @@ import (
 // images and the catalogue search behind the empty shelf. The LazyLibrarian
 // commands behind its actions are in lazylibrarian_commands.go.
 
-// Cover returns an item's cover, resized by Audiobookshelf.
-func (a *Audiobookshelf) Cover(ctx context.Context, id string) ([]byte, error) {
-	if !validABSID(id) {
-		return nil, Failure{Code: "invalid_request"}
-	}
-	ctx, cancel := context.WithTimeout(ctx, a.timeout)
-	defer cancel()
-	return a.request(ctx, http.MethodGet, "/api/items/"+url.PathEscape(id)+"/cover?width=640&format=jpeg", a.token, nil)
-}
+// Audiobookshelf has no call here: its covers are audiobook covers, which the
+// bookcase never shows (ADR 0022).
 
 // Cover returns a Book's full cover from Grimmory.
 func (g *Grimmory) Cover(ctx context.Context, id string) ([]byte, error) {
@@ -32,31 +25,19 @@ func (g *Grimmory) Cover(ctx context.Context, id string) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, g.timeout)
 	defer cancel()
-	g.mu.Lock()
-	defer g.mu.Unlock()
 	path := "/api/v1/media/book/" + id + "/cover"
-	if g.token != "" {
-		body, err := g.request(ctx, http.MethodGet, path, g.token, nil)
-		if !statusIs(err, http.StatusUnauthorized) {
-			return body, err
-		}
-		g.token = ""
-	}
-	credentials, err := json.Marshal(map[string]string{"username": g.username, "password": g.password})
+	token, err := g.session(ctx, "")
 	if err != nil {
-		return nil, Failure{Code: "invalid_request"}
-	}
-	var login struct {
-		Token string `json:"accessToken"`
-	}
-	if err := g.json(ctx, http.MethodPost, "/api/v1/auth/login", "", credentials, &login); err != nil {
 		return nil, err
 	}
-	if login.Token == "" {
-		return nil, invalidResponse()
+	body, err := g.request(ctx, http.MethodGet, path, token, nil)
+	if !statusIs(err, http.StatusUnauthorized) {
+		return body, err
 	}
-	g.token = login.Token
-	return g.request(ctx, http.MethodGet, path, g.token, nil)
+	if token, err = g.session(ctx, token); err != nil {
+		return nil, err
+	}
+	return g.request(ctx, http.MethodGet, path, token, nil)
 }
 
 const coverQuery = `query BookCover($id: Int!) { books(where: {id: {_eq: $id}}, limit: 1) { image { url } } }`

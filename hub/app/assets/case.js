@@ -75,9 +75,11 @@ const half = b => b.finished || b.ask || b.fail || b.soon ? null : b.e === 'have
 const pinned = b => !!(b.reading || b.fail || b.ask || b.e === 'dl' || b.a === 'dl' || b.e === 'look' || b.a === 'look');
 const vars = (b, extra = '') => { const l = look(b); return `--c:${l.c};--f:${l.f};--k:${l.k};--w:${l.w}px;--h:${l.h}%;${extra}`; };
 
-/* covers: the drawn cover stands until the real one has loaded */
-const RATIO = (() => { try { return JSON.parse(localStorage.getItem('hoard-ar') || '{}'); } catch (e) { return {}; } })();
-const ratio = b => RATIO[b.id] || .66;
+/* covers: the drawn cover stands until the real one has loaded. Every cover is
+   the one shape the stylesheet names in --cover; an image is fitted to it and
+   never measured, so the shelves do not move when it loads. */
+const COVER = (([w, h]) => w / (h || 1))(getComputedStyle(document.documentElement).getPropertyValue('--cover').split('/').map(Number)) || 2 / 3;
+try { localStorage.removeItem('hoard-ar'); } catch (e) { /* the sizes an earlier release kept */ }
 function coverHTML(b) {
   const l = look(b), long = Math.max(...b.title.split(/[\s-]/).map(w => w.length));
   const z = Math.min(b.title.length > 34 ? .74 : b.title.length > 22 ? .84 : 1, 7 / Math.max(1, long)).toFixed(2);
@@ -87,15 +89,15 @@ function coverHTML(b) {
 document.addEventListener('load', e => {
   const im = e.target; if (!(im instanceof HTMLImageElement) || !im.dataset.cover) return;
   im.classList.add('ok');
-  const ar = Math.max(.6, Math.min(1, im.naturalWidth / im.naturalHeight)), id = im.dataset.cover;
-  if (Math.abs((RATIO[id] || .66) - ar) > .03) {
-    RATIO[id] = +ar.toFixed(3);
-    try { localStorage.setItem('hoard-ar', JSON.stringify(RATIO)); } catch (err) { /* private mode */ }
-    const host = im.closest('.face,.p-cv'); if (host) host.style.setProperty('--ar', ar);
-    clearTimeout(coverHTML.t); coverHTML.t = setTimeout(() => { if (openId === null) render(); }, 250);
-  }
 }, true);
-document.addEventListener('error', e => { const im = e.target; if (im instanceof HTMLImageElement && im.dataset.cover) im.remove(); }, true);
+// a cover the hub could not fetch this time is asked for again, three times,
+// while the drawn cover stands in
+document.addEventListener('error', e => {
+  const im = e.target; if (!(im instanceof HTMLImageElement) || !im.dataset.cover) return;
+  const n = +(im.dataset.again || 0); if (n > 2) { im.remove(); return; }
+  im.dataset.again = n + 1;
+  setTimeout(() => { if (im.isConnected) im.src = im.src.split('?')[0] + '?again=' + (n + 1); }, [4, 15, 45][n] * 1000);
+}, true);
 
 function tabsHTML(b, big) {
   const order = b.lead === 'e' ? [['e', 'page', 'Read', b.read], ['a', 'ear', 'Listen', b.listen]] : [['a', 'ear', 'Listen', b.listen], ['e', 'page', 'Read', b.read]];
@@ -107,7 +109,7 @@ function tabsHTML(b, big) {
 }
 const absent = b => ['look', 'fail', 'offer', 'gap', 'soon', 'dl'].includes(state(b));
 function face(b, big) {
-  return `<div class="face bk${big ? ' big' : ''}" data-id="${esc(b.id)}" data-s="${vars(b)}--ar:${ratio(b)};--p:${b.reading || 0}%">
+  return `<div class="face bk${big ? ' big' : ''}" data-id="${esc(b.id)}" data-s="${vars(b)}--p:${b.reading || 0}%">
     <button class="cv${absent(b) ? ' ghosted' : ''}" data-open aria-label="${esc(b.title)}">${coverHTML(b)}</button>${b.reading ? '<i class="mark"></i>' : ''}${big ? '' : `<span class="tabs">${tabsHTML(b)}</span>`}</div>`;
 }
 function spine(b, o = {}) {
@@ -220,8 +222,11 @@ function fillBay(sh) {
   const side = $('.side', run), minSide = parseFloat(getComputedStyle(side).minWidth) || 0;
   // on a phone the cover takes all the width the tabs and one fold can spare
   const thin = wide() ? 0 : 16, room = run.clientWidth - padR - outer($('.end', run)) - parseFloat(getComputedStyle($('.post', run)).marginLeft);
-  if (thin) $('.face', run).style.width = Math.floor(Math.min(innerWidth * .64, 356 * ratio(cur), room - minSide - (place > 0 ? thin : 0) - 6)) + 'px';
+  if (thin) $('.face', run).style.width = Math.floor(Math.min(innerWidth * .64, 356 * COVER, room - minSide - (place > 0 ? thin : 0) - 6)) + 'px';
   const budget = room - outer($('.face', run));
+  // Listen and Read keep to the part of the shelf that is on screen, however
+  // far the Books beside them run on
+  $('.now', run).style.maxWidth = Math.max(minSide, Math.floor(budget - (place > 0 ? thin : 0))) + 'px';
   const vis = arrange(ids, place, m.tw, budget, fw, minSide, thin);
   put($('.pre', run), seq(sh, ids, vis, place, m.fits, 0, place, !!thin));
   put($('.post', run), seq(sh, ids, vis, place, m.fits, place + 1, ids.length));
@@ -425,7 +430,7 @@ function panel(b) {
   if (s === 'offer') acts = `<button class="btn gold" data-act="get">Get it</button>`;
   const ghost = ['look', 'fail', 'offer', 'gap', 'soon', 'dl'].includes(s);
   const link = sh && sh.connected ? `<a class="quiet" href="${esc(sh.connected)}">${ICON.web}Connected series</a>` : '';
-  return `<div class="p-top"><div class="p-cv${ghost ? ' ghosted' : ''}${s === 'fail' ? ' failed' : ''}" data-s="--ar:${ratio(b)}">${coverHTML(b)}${b.reading ? `<i class="mark" data-s="--p:${b.reading}%"></i>` : ''}</div>
+  return `<div class="p-top"><div class="p-cv${ghost ? ' ghosted' : ''}${s === 'fail' ? ' failed' : ''}">${coverHTML(b)}${b.reading ? `<i class="mark" data-s="--p:${b.reading}%"></i>` : ''}</div>
     <div class="p-id"><h2>${esc(b.title)}</h2><p>${esc(b.author || '')}</p>${where}</div></div>${ticks}${say}<div class="acts">${acts}</div>${link}`;
 }
 function pull(id, el) {

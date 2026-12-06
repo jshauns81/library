@@ -13,6 +13,7 @@ import (
 	"image/jpeg"
 	_ "image/png" // registered so a PNG cover can be recognised and resized
 	"io"
+	"log"
 	"maps"
 	"net/http"
 	"net/url"
@@ -69,13 +70,20 @@ const (
 	coverMaxBytes   = 8 << 20
 	coverMissingFor = 6 * time.Hour
 	coverCache      = "private, max-age=604800"
+	// coverFolder holds the covers kept beside the database. The folder named
+	// "covers" belongs to releases that also kept square audiobook covers; it
+	// is left alone and never read.
+	coverFolder = "covers-2"
+	// coverSlots is how many covers are fetched at once. A cover asked for
+	// while all are busy waits its turn.
+	coverSlots = 6
 )
 
-// coverShelf fetches each cover once from the first Service that has it and
-// keeps it beside the database.
+// coverShelf fetches each cover once from the first source that has a
+// portrait one and keeps it beside the database. Audiobookshelf is not a
+// source: its covers are audiobook covers.
 type coverShelf struct {
 	dir      string
-	abs      *adapters.Audiobookshelf
 	grimmory *adapters.Grimmory
 	bl       *adapters.BLCatalog
 	web      *http.Client
@@ -85,7 +93,7 @@ type coverShelf struct {
 }
 
 func newCoverShelf(dbPath string, clients upstreamClients) *coverShelf {
-	shelf := &coverShelf{abs: clients.abs, grimmory: clients.grimmory, bl: clients.bl, slots: make(chan struct{}, 3),
+	shelf := &coverShelf{grimmory: clients.grimmory, bl: clients.bl, slots: make(chan struct{}, coverSlots),
 		missing: make(map[string]time.Time)}
 	shelf.web = &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(req *http.Request, _ []*http.Request) error {
 		if !hardcoverImageHost(req.URL) {
@@ -94,7 +102,7 @@ func newCoverShelf(dbPath string, clients upstreamClients) *coverShelf {
 		return nil
 	}}
 	if dbPath != "" && dbPath != ":memory:" {
-		shelf.dir = filepath.Join(filepath.Dir(dbPath), "covers")
+		shelf.dir = filepath.Join(filepath.Dir(dbPath), coverFolder)
 	}
 	return shelf
 }
@@ -110,6 +118,10 @@ func (c *coverShelf) load(id string) []byte {
 	}
 	data, err := os.ReadFile(c.path(id))
 	if err != nil || !strings.HasPrefix(http.DetectContentType(data), "image/") {
+		return nil
+	}
+	// Whatever is in the folder, only a portrait image is ever served.
+	if width, height, ok := coverSize(data); !ok || !portraitCover(width, height) {
 		return nil
 	}
 	return data
@@ -154,33 +166,30 @@ func (c *coverShelf) markMissing(id string, now time.Time) {
 }
 
 // shrinkCover re-encodes a large JPEG, PNG or GIF cover at a height the page
-// can use. It returns nil for anything that is not an image or is too large
-// to decode safely.
+// can use. It returns nil for anything that is not an image, is not portrait,
+// cannot be measured or is too large to decode safely.
 func shrinkCover(data []byte) []byte {
 	if !strings.HasPrefix(http.DetectContentType(data), "image/") {
 		return nil
 	}
-	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	width, height, ok := coverSize(data)
+	if !ok || !portraitCover(width, height) || width*height > coverMaxPixels {
+		return nil
+	}
+	if height <= coverMaxHeight {
+		return data
+	}
+	source, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		// A format the hub cannot measure (WebP) is kept only when small.
+		// A format the hub can measure but not resize (WebP) is kept only when small.
 		if len(data) > 2<<20 {
 			return nil
 		}
 		return data
 	}
-	if config.Width <= 0 || config.Height <= 0 || config.Width*config.Height > coverMaxPixels {
-		return nil
-	}
-	if config.Height <= coverMaxHeight {
-		return data
-	}
-	source, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return data
-	}
 	bounds := source.Bounds()
-	height := coverHeight
-	width := max(1, bounds.Dx()*height/bounds.Dy())
+	height = coverHeight
+	width = max(1, bounds.Dx()*height/bounds.Dy())
 	target := image.NewRGBA(image.Rect(0, 0, width, height))
 	for y := range height {
 		y0, y1 := bounds.Min.Y+y*bounds.Dy()/height, bounds.Min.Y+(y+1)*bounds.Dy()/height
@@ -217,12 +226,20 @@ func (h *Server) coverCandidates(ctx context.Context, id string) []func(context.
 	var authors []string
 	switch {
 	case strings.HasPrefix(id, "c"):
-		// Only a copy some Reader's case has shown is fetched.
-		if !h.shelf.wasShown(id) {
+		// Only a copy some Reader's case has shown is looked up.
+		shown, found := h.shelf.wasShown(id)
+		if !found {
 			return nil
 		}
 		source, item, _ := strings.Cut(id[1:], ":")
 		copies = []store.BookMatch{{Source: source, ItemID: item, Ebook: "owned", Audiobook: "owned"}}
+		// An audiobook borrows the cover of the ebook with its title and author.
+		if title = shown.title; title != "" && h.series != nil {
+			if shown.author != "" {
+				authors = strings.Split(shown.author, ", ")
+			}
+			copies = append(copies, h.series.owned.find(title, authors)...)
+		}
 	case h.series == nil:
 		return nil
 	case strings.HasPrefix(id, "h"):
@@ -251,7 +268,8 @@ func (h *Server) coverCandidates(ctx context.Context, id string) []func(context.
 			isbns, hardcover, title, authors = book.ISBNs, book.HardcoverID, book.Title, book.Authors
 		}
 	}
-	// Ebook covers are portrait and uncropped; audiobook covers are square.
+	// Ebook covers are Book covers. Audiobook covers are square and are never
+	// used, so a copy in Audiobookshelf adds no fetch.
 	if c := h.covers.grimmory; c != nil {
 		for _, item := range copies {
 			if item.Source == grimmoryID {
@@ -294,13 +312,6 @@ func (h *Server) coverCandidates(ctx context.Context, id string) []func(context.
 			}
 			return h.covers.fetch(ctx, address)
 		})
-	}
-	if c := h.covers.abs; c != nil {
-		for _, item := range copies {
-			if item.Source == absID {
-				fetches = append(fetches, func(ctx context.Context) ([]byte, error) { return c.Cover(ctx, item.ItemID) })
-			}
-		}
 	}
 	return fetches
 }
@@ -397,6 +408,14 @@ func (h *Server) serveCover(w http.ResponseWriter, r *http.Request, who reader) 
 		w.Header().Set("Cache-Control", "private, max-age=600")
 		send(w, http.StatusNotFound, "text/plain", []byte("not found"))
 	}
+	// later answers for a cover that could not be looked up this time. Nothing
+	// keeps the answer, so the next request looks again.
+	later := func(reason string) {
+		log.Printf("cover id=%q outcome=later reason=%s", id, reason)
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Retry-After", "5")
+		send(w, http.StatusServiceUnavailable, "text/plain", []byte("not yet"))
+	}
 	if h.covers.knownMissing(id, now) {
 		missing()
 		return
@@ -408,18 +427,21 @@ func (h *Server) serveCover(w http.ResponseWriter, r *http.Request, who reader) 
 	case h.covers.slots <- struct{}{}:
 		defer func() { <-h.covers.slots }()
 	case <-ctx.Done():
-		missing()
+		// Waiting for a turn says nothing about the cover: the page asks again.
+		later("busy")
 		return
 	}
 	if data := h.covers.load(id); data != nil {
 		sendCover(data)
 		return
 	}
-	failed := false
+	failed := ""
 	for _, fetch := range h.coverCandidates(ctx, id) {
 		data, err := fetch(ctx)
 		if err != nil {
-			failed = failed || !errors.Is(err, store.ErrNotFound) && !adapters.NotFound(err)
+			if failed == "" && !errors.Is(err, store.ErrNotFound) && !adapters.NotFound(err) {
+				failed = coverFailure(err)
+			}
 			continue
 		}
 		if data = shrinkCover(data); data == nil {
@@ -430,13 +452,31 @@ func (h *Server) serveCover(w http.ResponseWriter, r *http.Request, who reader) 
 		return
 	}
 	// A Service that did not answer may have the cover next time.
-	if failed || ctx.Err() != nil {
-		w.Header().Set("Cache-Control", "no-store")
-		send(w, http.StatusNotFound, "text/plain", []byte("not found"))
+	if ctx.Err() != nil {
+		failed = "timeout"
+	}
+	if failed != "" {
+		later(failed)
 		return
 	}
+	log.Printf("cover id=%q outcome=missing", id)
 	h.covers.markMissing(id, now)
 	missing()
+}
+
+// coverFailure names why a source did not answer, for the log. It never
+// carries an address or a title.
+func coverFailure(err error) string {
+	var failure adapters.Failure
+	switch {
+	case errors.As(err, &failure) && failure.Status > 0:
+		return failure.Code + "_" + strconv.Itoa(failure.Status)
+	case errors.As(err, &failure):
+		return failure.Code
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	}
+	return "unreachable"
 }
 
 // ───────── what the Reader can ask of the case ─────────
@@ -804,19 +844,22 @@ func (h *Server) serveCaseAction(w http.ResponseWriter, r *http.Request, who rea
 
 // ───────── the empty shelf ─────────
 
-func (m *caseMemory) show(id string) {
+// show remembers a copy standing on a case with the title and author it was
+// shown under, which is what its cover is looked up by.
+func (m *caseMemory) show(id, title, author string) {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
 	if m.shown == nil || len(m.shown) > 4000 {
-		m.shown = make(map[string]bool)
+		m.shown = make(map[string]shownCopy)
 	}
-	m.shown[id] = true
+	m.shown[id] = shownCopy{title, author}
 }
 
-func (m *caseMemory) wasShown(id string) bool {
+func (m *caseMemory) wasShown(id string) (shownCopy, bool) {
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
-	return m.shown[id]
+	copy, found := m.shown[id]
+	return copy, found
 }
 
 // visitors remembers the Books a search showed, so a request made from a

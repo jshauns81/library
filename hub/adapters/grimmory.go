@@ -70,32 +70,45 @@ func (g *Grimmory) fetchPage(ctx context.Context, query url.Values, page *grimmo
 }
 
 func (g *Grimmory) get(ctx context.Context, path string, dst any) error {
+	token, err := g.session(ctx, "")
+	if err != nil {
+		return err
+	}
+	if err = g.json(ctx, http.MethodGet, path, token, nil, dst); !statusIs(err, http.StatusUnauthorized) {
+		return err
+	}
+	if token, err = g.session(ctx, token); err != nil {
+		return err
+	}
+	return g.json(ctx, http.MethodGet, path, token, nil, dst)
+}
+
+// session returns the token Grimmory gave at sign-in, signing in when there
+// is none or when stale, the one Grimmory just refused, is still the one
+// held. The lock covers the sign-in alone, so one slow answer from Grimmory
+// never holds up the calls beside it.
+func (g *Grimmory) session(ctx context.Context, stale string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-
-	if g.token != "" {
-		err := g.json(ctx, http.MethodGet, path, g.token, nil, dst)
-		if !statusIs(err, http.StatusUnauthorized) {
-			return err
-		}
-		g.token = ""
+	if g.token != "" && g.token != stale {
+		return g.token, nil
 	}
-
+	g.token = ""
 	body, err := json.Marshal(map[string]string{"username": g.username, "password": g.password})
 	if err != nil {
-		return Failure{Code: "invalid_request"}
+		return "", Failure{Code: "invalid_request"}
 	}
 	var login struct {
 		Token string `json:"accessToken"`
 	}
 	if err := g.json(ctx, http.MethodPost, "/api/v1/auth/login", "", body, &login); err != nil {
-		return err
+		return "", err
 	}
 	if login.Token == "" {
-		return invalidResponse()
+		return "", invalidResponse()
 	}
 	g.token = login.Token
-	return g.json(ctx, http.MethodGet, path, g.token, nil, dst)
+	return g.token, nil
 }
 
 func (p *grimmoryPage) data(err error) (Data, error) {

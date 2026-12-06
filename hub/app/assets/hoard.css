@@ -184,7 +184,7 @@ main > section + section { margin-top: 26px; }
 .bookmarked .book-main { padding-right: 12px; }
 .cover {
   position: relative; display: flex; flex-direction: column; justify-content: space-between;
-  width: 60px; height: 88px; padding: 7px 5px 7px 8px; overflow: hidden;
+  width: 60px; aspect-ratio: 2 / 3; padding: 7px 5px 7px 8px; overflow: hidden;
   border-radius: 3px 7px 7px 3px; background: linear-gradient(155deg, #285553, #162a29);
   color: #fffdf7; box-shadow: inset 3px 0 #fff3, 0 3px 9px #0004;
 }
@@ -254,7 +254,7 @@ footer {
 .next-card { display: grid; align-content: start; gap: 10px; padding: 13px; background: var(--surface); border: 1px solid var(--rule); border-radius: 13px; box-shadow: var(--shadow); }
 .next-book { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 10px; }
 .next-book h4 { margin: 2px 0; overflow-wrap: anywhere; font: bold 1rem/1.2 var(--display); }
-.cover-small { width: 52px; height: 76px; padding: 6px; }
+.cover-small { width: 52px; padding: 6px; }
 @media (min-width: 740px) { .next-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 
 .back { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 14px; font-weight: 600; }
@@ -280,7 +280,7 @@ footer {
 .timeline-card { display: grid; grid-template-columns: 52px minmax(0, 1fr); align-items: start; gap: 10px; box-shadow: var(--shadow); }
 .timeline-main h2 { font-size: 1.15rem; margin: 3px 0; }
 .is-short .timeline-card { background: var(--surface-alt); border-style: dashed; padding: 10px; box-shadow: none; grid-template-columns: 42px minmax(0, 1fr); }
-.is-short .cover { width: 42px; height: 62px; }
+.is-short .cover { width: 42px; }
 .timeline-item.is-short { margin-inline-start: 14px; }
 .is-short .timeline-position { width: 29px; min-height: 23px; right: calc(100% + 22px); border-style: dashed; }
 .is-short .cover > * { visibility: hidden; }

@@ -15,6 +15,8 @@
   --paper:#fbfaf6; --gold:#e2a91f; --gold-ink:#2a1d00; --ember:#f0491c;
   --shade:rgba(24,14,28,.34); --veil:rgba(40,22,40,.5); --dim:1; --edge:transparent; --lift:0%;
   --row:168px; --board:11px;
+  /* every cover is one portrait shape, whatever the image behind it (ADR 0022) */
+  --cover:2/3;
   --ui:"Instrument Sans",system-ui,sans-serif; --serif:"Young Serif",Georgia,serif;
 }
 @media (prefers-color-scheme:dark){
@@ -166,9 +168,9 @@ svg{display:block}
 @media (hover:hover){.fold:hover span{transform:translateY(-3px)}.fold span{transition:transform .18s ease}}
 
 /* ───────── a book he is in ───────── */
-.face{position:relative;flex:none;height:90%;aspect-ratio:var(--ar);margin:0 52px 0 7px;z-index:3}
-.face .cv{position:relative;display:block;width:100%;height:100%;border-radius:2px 3px 3px 2px;overflow:hidden;box-shadow:0 9px 14px -5px var(--shade),0 1px 2px var(--shade);background:var(--c)}
-.art{position:absolute;inset:0;z-index:2;width:100%;height:100%;object-fit:cover;display:block;opacity:0;transition:opacity .28s ease;filter:brightness(var(--dim))}
+.face{position:relative;flex:none;height:90%;aspect-ratio:var(--cover);min-width:0;min-height:0;margin:0 52px 0 7px;z-index:3}
+.face .cv{position:absolute;inset:0;display:block;width:100%;height:100%;border-radius:2px 3px 3px 2px;overflow:hidden;box-shadow:0 9px 14px -5px var(--shade),0 1px 2px var(--shade);background:var(--c)}
+.art{position:absolute;inset:0;z-index:2;width:100%;height:100%;object-fit:cover;object-position:50% 50%;display:block;opacity:0;transition:opacity .28s ease;filter:brightness(var(--dim))}
 .art.ok{opacity:1}
 .art.had{transition:none}
 .face .mark{z-index:4;position:absolute;top:-2px;left:0;height:4px;width:var(--p);background:var(--gold);border-radius:1px;pointer-events:none}
@@ -196,7 +198,7 @@ svg{display:block}
 .tall .rest.post{margin-left:6px}
 .tall .run{padding-right:2px}
 .tall .rest.pre:empty{display:none}
-.face.big{height:auto;width:min(calc(352px*var(--ar)),62vw);margin:0 0 0 3px;transform:translateY(7px)}
+.face.big{height:auto;width:min(calc(352px*var(--cover)),62vw);margin:0 0 0 3px;transform:translateY(7px)}
 .face.big .cv{box-shadow:0 16px 22px -8px var(--shade),0 2px 3px var(--shade)}
 .face.big .mark{height:5px}.face.big .mark::after{width:14px;height:38px;right:-7px;top:-12px}
 .tall .side{flex:none;align-self:stretch;display:flex;flex-direction:column;justify-content:space-between;min-width:84px}
@@ -291,7 +293,7 @@ svg{display:block}
 #pull{position:fixed;z-index:21;width:min(350px,calc(100vw - 24px));background:var(--paper);border-radius:4px 8px 8px 4px;padding:16px 18px 18px;box-shadow:0 24px 50px -12px rgba(0,0,0,.55),inset 5px 0 0 var(--c);opacity:0;pointer-events:none;transform:perspective(900px) rotateY(-78deg) scale(.5);transition:transform .34s cubic-bezier(.2,.9,.25,1),opacity .16s ease}
 #pull.on{opacity:1;pointer-events:auto;transform:none}
 .p-top{display:flex;gap:16px;align-items:flex-end}
-.p-cv{flex:none;width:126px;aspect-ratio:var(--ar);margin-top:-40px;border-radius:2px 3px 3px 2px;overflow:hidden;box-shadow:0 10px 18px -6px rgba(0,0,0,.5);background:var(--c);position:relative}
+.p-cv{flex:none;width:126px;aspect-ratio:var(--cover);margin-top:-40px;border-radius:2px 3px 3px 2px;overflow:hidden;box-shadow:0 10px 18px -6px rgba(0,0,0,.5);background:var(--c);position:relative}
 .p-cv .mark{position:absolute;top:0;left:0;height:4px;width:var(--p);background:var(--gold)}
 .p-id{min-width:0;padding-bottom:2px}
 .p-id h2{margin:0 0 6px;font:400 22px/1.08 var(--serif);text-wrap:balance;letter-spacing:-.005em}
@@ -381,13 +383,17 @@ svg{display:block}
   body.grow #find{border-bottom:var(--board) solid var(--case);box-shadow:inset 0 -2px 0 var(--case-edge),inset 0 7px 0 var(--back-2)}
   /* the book he is in */
   .bay.tall{container-type:size}
-  .face.big{height:86%;width:auto;margin-left:10px;transform:translateY(9px)}
+  /* the cover is as tall as the bay allows, and no wider than leaves room for
+     the shelf end, one bundle and the title beside it (337px in all) */
+  .tall .run{--big:clamp(55cqh,calc((100cqw - 337px)/(var(--cover))),86cqh)}
+  .face.big{height:var(--big);width:auto;margin-left:10px;transform:translateY(9px)}
   .face.big .mark{height:6px}.face.big .mark::after{width:15px;height:40px;right:-7px;top:-14px}
-  .tall .rest{height:calc(46% - 12px)}
+  /* the Books beside it keep their size against the cover: 46% of the bay when the cover has 86% */
+  .tall .rest{height:calc(var(--big)*46/86 - 12px)}
   .tall .rest.post{margin-left:14px}
   .tall .side{min-width:250px}
   .bay.tall{height:auto}
-  .now{padding:calc(14cqh - 14px) 0 0;width:0;min-width:100%}
+  .now{padding:calc(100cqh - var(--big) - 14px) 0 0;width:0;min-width:100%}
   .now h1{display:block;margin:0 0 8px 22px;font:400 clamp(30px,2.8vw,40px)/1.04 var(--serif);letter-spacing:-.01em;text-wrap:balance;max-width:8.5em}
   .now h1.long{font-size:clamp(23px,2.05vw,30px);max-width:10.5em;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
   .now p{display:block;margin:0 0 20px 22px;font-size:15px;color:var(--quiet)}

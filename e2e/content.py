@@ -188,6 +188,10 @@ def _tags(book: Book) -> dict[str, str]:
 
 
 def _cover(book: Book, target: Path) -> None:
+    """An ebook gets a Book cover, 600 by 900. An audiobook gets a square one,
+    as audiobooks have, on purpose: Book Hoard must never show it."""
+    size = "600x900" if book.kind == "epub" else "500x500"
+
     def text(value: str) -> str:
         return value.replace("\\", "").replace("'", "’").replace(":", "\\:").replace("%", "")
 
@@ -206,7 +210,7 @@ def _cover(book: Book, target: Path) -> None:
         draw.append(f"drawtext=fontfile={FONT}:text='{text(book.series)} {book.position}':fontcolor=white@0.7:"
                     "fontsize=20:x=(w-text_w)/2:y=60")
     _run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
-          "-i", f"color=c={book.colour}:s=500x500", "-vf", ",".join(draw), "-frames:v", "1",
+          "-i", f"color=c={book.colour}:s={size}", "-vf", ",".join(draw), "-frames:v", "1",
           "-map_metadata", "-1", str(target)])
 
 

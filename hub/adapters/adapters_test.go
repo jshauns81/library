@@ -11,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -360,5 +362,36 @@ func TestAudiobookshelfKeepsAllContinueItemsInActivityOrder(t *testing.T) {
 	}
 	if len(data.Readers) != 1 || len(data.Readers[0].Items) != 9 || data.Readers[0].Items[0].ID != "book-8" {
 		t.Fatalf("continue items were not retained in activity order: %+v", data.Readers)
+	}
+}
+
+// Grimmory's calls run side by side: one slow answer never holds up another.
+func TestGrimmoryCallsDoNotWaitOnEachOther(t *testing.T) {
+	const slow = 300 * time.Millisecond
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/auth/login" {
+			fmt.Fprint(w, `{"accessToken":"fixture-session"}`)
+			return
+		}
+		time.Sleep(slow)
+		w.Write([]byte("cover"))
+	}))
+	defer upstream.Close()
+	g, err := NewGrimmory(upstream.URL, "fixture-reader", "fixture-password", 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	var wait sync.WaitGroup
+	for id := range 6 {
+		wait.Go(func() {
+			if _, err := g.Cover(t.Context(), strconv.Itoa(id+1)); err != nil {
+				t.Errorf("cover %d: %v", id+1, err)
+			}
+		})
+	}
+	wait.Wait()
+	if took := time.Since(started); took > 3*slow {
+		t.Errorf("six covers took %v, want them fetched together in about %v", took, slow)
 	}
 }

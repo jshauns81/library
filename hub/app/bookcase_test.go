@@ -322,22 +322,30 @@ func testPNG(t *testing.T, width, height int) []byte {
 }
 
 func TestCoversAreFetchedOnceAndOnlyForKnownBooks(t *testing.T) {
-	h, _ := caseFixture(t)
+	h, db := caseFixture(t)
+	held := []store.BookMatch{{BookID: 101, ItemID: "7", Ebook: "owned", Provenance: "isbn_asin"}}
+	if err := db.ReplaceMatchResults(t.Context(), grimmoryID, held, nil, nil, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
 	var fetched int
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/auth/login" {
+			fmt.Fprint(w, `{"accessToken":"fixture-session"}`)
+			return
+		}
 		fetched++
-		if r.URL.Path != "/api/items/oz-audio/cover" {
+		if r.URL.Path != "/api/v1/media/book/7/cover" {
 			http.NotFound(w, r)
 			return
 		}
 		w.Header().Set("Content-Type", "image/png")
 		w.Write(testPNG(t, 600, 1200))
 	}))
-	abs, err := adapters.NewAudiobookshelf(upstream.URL, "test-token", time.Second)
+	grimmory, err := adapters.NewGrimmory(upstream.URL, "fixture-user", "fixture-password", time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.covers = newCoverShelf(filepath.Join(t.TempDir(), "hub.db"), upstreamClients{abs: abs})
+	h.covers = newCoverShelf(filepath.Join(t.TempDir(), "hub.db"), upstreamClients{grimmory: grimmory})
 
 	get := func(path, username string) *httptest.ResponseRecorder {
 		return caseRequest(t, h, http.MethodGet, path, username, false, nil)
@@ -374,7 +382,7 @@ func TestShrinkCoverRefusesWhatItCannotServe(t *testing.T) {
 	if got := shrinkCover(small); !bytes.Equal(got, small) {
 		t.Error("re-encoded a cover that was already small")
 	}
-	if shrinkCover(testPNG(t, 4000, 4000)) != nil {
+	if shrinkCover(testPNG(t, 3000, 4500)) != nil {
 		t.Error("decoded an image past the pixel limit")
 	}
 	for _, address := range []string{"http://assets.hardcover.app/a.jpg", "https://hardcover.app.example.org/a.jpg", "https://example.org/a.jpg"} {

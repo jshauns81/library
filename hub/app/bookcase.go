@@ -117,8 +117,10 @@ type caseMemory struct {
 	visitors map[int]adapters.CatalogBook
 	bl       blShelves
 	// shown lists the copies standing on a case without a Hardcover Book.
-	shown map[string]bool
+	shown map[string]shownCopy
 }
+
+type shownCopy struct{ title, author string }
 
 func (m *caseMemory) mark(set *map[string]time.Time, id string, at time.Time) {
 	m.mutex.Lock()
@@ -658,7 +660,7 @@ func (b *caseBuilder) loose(cards []continueCard, journeys []store.Journey, cano
 			continue
 		}
 		key := caseCopyID(card.Main.Key)
-		b.h.shelf.show(key)
+		b.h.shelf.show(key, card.Title, card.Author)
 		book := &caseBook{ID: key, Title: caseTitle(card.Title), Author: card.Author, Reading: max(1, card.Main.Percent),
 			Ebook: caseNone, Audio: caseNone, Variety: caseVariety(card.Title), Last: card.At, Cover: "/covers/" + key, Lead: "e"}
 		if card.Main.Kind == "Audiobook" {
