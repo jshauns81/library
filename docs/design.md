@@ -193,6 +193,8 @@ before they reach Audiobookshelf.
   again.
 - **0.17.1** fetches again every Series an earlier release cached, not only Followed ones. A Series reached from a
   search, a Series page or the Weave shows its old copy once while the current rule fetches it in the background.
+  Find reads sixteen Books in both modes, so a novel ranked below the comic issues named after it still opens its
+  own Series.
 
 ## What's next
 

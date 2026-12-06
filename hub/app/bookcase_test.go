@@ -578,6 +578,7 @@ type bookSearchSource struct {
 	*fixtureDirectory
 	books    []adapters.Book
 	searches int
+	asked    []int
 }
 
 func (s *bookSearchSource) Search(ctx context.Context, query string) ([]adapters.SeriesInfo, error) {
@@ -585,8 +586,9 @@ func (s *bookSearchSource) Search(ctx context.Context, query string) ([]adapters
 	return s.fixtureDirectory.Search(ctx, query)
 }
 
-func (s *bookSearchSource) FindBooks(context.Context, string, int) ([]adapters.Book, error) {
-	return s.books, nil
+func (s *bookSearchSource) FindBooks(_ context.Context, _ string, count int) ([]adapters.Book, error) {
+	s.asked = append(s.asked, count)
+	return s.books[:min(count, len(s.books))], nil
 }
 
 func TestSingleBooksKeepsAuthorsWhoShareASurname(t *testing.T) {
@@ -632,7 +634,7 @@ func TestBookModeFindsSingleEnglishBooks(t *testing.T) {
 		{ID: "lantern-audio", Title: "The Lantern Road", Authors: []string{"Ada Example"}, Audiobook: "owned"},
 	})
 
-	res := caseRequest(t, h, http.MethodGet, "/api/find?q=the+eye+of+the+world&book=1", "test-admin", true, nil)
+	res := caseRequest(t, h, http.MethodGet, "/api/find?q=the+lantern+road&book=1", "test-admin", true, nil)
 	var found findResult
 	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &found) != nil {
 		t.Fatalf("Book search = %d %s", res.Code, res.Body)
@@ -649,6 +651,13 @@ func TestBookModeFindsSingleEnglishBooks(t *testing.T) {
 		if book := found.Books[id]; book.Audio != caseNone {
 			t.Errorf("%s claimed the title-only copy: %+v", id, book)
 		}
+	}
+
+	// Series mode reads as deep a list as Book mode: the novel a Series of
+	// adaptations is named after can rank below its comic issues.
+	caseRequest(t, h, http.MethodGet, "/api/find?q=the+lantern+road", "test-admin", true, nil)
+	if !slices.Equal(source.asked, []int{findBookHits, findBookHits}) {
+		t.Fatalf("Find asked for %v Books, want %d in both modes", source.asked, findBookHits)
 	}
 
 	// A Book whose ISBNs are all in another language is never asked for.

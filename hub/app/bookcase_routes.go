@@ -57,6 +57,11 @@ func (h *Server) renderCase(w http.ResponseWriter, r *http.Request, cfg config, 
 
 // ───────── covers ─────────
 
+// findBookHits is how many Books Find asks Hardcover for. A title shared by
+// comic issues and split editions can push the novel itself below the top
+// eight, so both modes ask for the same deeper list.
+const findBookHits = 16
+
 const (
 	coverMaxHeight  = 900
 	coverHeight     = 800
@@ -1078,7 +1083,7 @@ func (h *Server) serveFind(w http.ResponseWriter, r *http.Request, cfg config, w
 		}
 		choice, found = bestSeries(query, append(candidates, known...))
 		if finder, ok := h.series.source.(bookFinder); ok {
-			books, err = finder.FindBooks(ctx, query, 8)
+			books, err = finder.FindBooks(ctx, query, findBookHits)
 			booksAsked = true
 			if err != nil && r.Context().Err() == nil {
 				poll.LogFailure("search the catalogue for a Book", err)
@@ -1151,7 +1156,7 @@ func (h *Server) serveFind(w http.ResponseWriter, r *http.Request, cfg config, w
 	if result.Shelf == nil {
 		if finder, ok := h.series.source.(bookFinder); ok {
 			if !booksAsked {
-				books, err = finder.FindBooks(ctx, query, 16)
+				books, err = finder.FindBooks(ctx, query, findBookHits)
 				if err != nil && r.Context().Err() == nil {
 					poll.LogFailure("search the catalogue for a Book", err)
 				}
