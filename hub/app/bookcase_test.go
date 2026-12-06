@@ -422,6 +422,27 @@ func TestFindBringsASeriesToVisit(t *testing.T) {
 	}
 }
 
+func TestFindNamesAFollowedSeriesWithoutItsArticle(t *testing.T) {
+	h, db := caseFixture(t)
+	road := testSeries(t, 40, "The Lantern Road")
+	if err := db.SaveSeries(t.Context(), road, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetFollowed(t.Context(), road.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	source := &bookSearchSource{fixtureDirectory: h.series.source.(*fixtureDirectory)}
+	h.series.source = source
+	res := caseRequest(t, h, http.MethodGet, "/api/find?q=lantern+road", "test-admin", true, nil)
+	var found findResult
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &found) != nil {
+		t.Fatalf("find = %d %s", res.Code, res.Body)
+	}
+	if source.searches != 0 || found.Shelf == nil || found.Shelf.ID != "40" {
+		t.Fatalf("a followed Series named without its article was missed: %d searches, shelf %+v", source.searches, found.Shelf)
+	}
+}
+
 func blFixture(t *testing.T) *adapters.BLCatalog {
 	t.Helper()
 	works := map[string]string{
@@ -558,6 +579,10 @@ func TestTitleSeriesOpensTheSeriesOfTheBookNamed(t *testing.T) {
 	books := []adapters.Book{comic, other, novel}
 	if id, ok := titleSeries("the lantern road", books, adaptation, nil); !ok || id != 30 {
 		t.Fatalf("a Book title opened %d, %v; want the novel's own Series", id, ok)
+	}
+	// People leave off a leading "The".
+	if id, ok := titleSeries("lantern road", books, adaptation, nil); !ok || id != 30 {
+		t.Fatalf("a title without its article opened %d, %v; want the novel's own Series", id, ok)
 	}
 	followed := []store.CachedSeries{{Series: adapters.Series{SeriesInfo: adapters.SeriesInfo{ID: 31}}}}
 	if id, ok := titleSeries("The Lantern Road", books, adaptation, followed); !ok || id != 31 {

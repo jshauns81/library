@@ -193,8 +193,10 @@ before they reach Audiobookshelf.
   again.
 - **0.17.1** fetches again every Series an earlier release cached, not only Followed ones. A Series reached from a
   search, a Series page or the Weave shows its old copy once while the current rule fetches it in the background.
-  Find reads sixteen Books in both modes, so a novel ranked below the comic issues named after it still opens its
-  own Series.
+  Find reads sixteen Books in both modes.
+- **0.17.2** lets Find ignore a leading "The" when it matches a Book's title or a Followed Series' name, as it
+  already did for other Series names. A search for "eye of the world" opens the Series of The Eye of the World
+  rather than a graphic novel's Series whose name matched.
 
 ## What's next
 

@@ -942,6 +942,10 @@ type bookFinder interface {
 
 func findKey(text string) string { return match.NormalizedTitle(text, "") }
 
+// bareKey is a title's key without a leading "The", which a search often
+// leaves off: "eye of the world" names The Eye of the World.
+func bareKey(text string) string { return strings.TrimPrefix(findKey(text), "the ") }
+
 // bestSeries picks the Series a query most plainly names.
 func bestSeries(query string, candidates []adapters.SeriesInfo) (adapters.SeriesInfo, bool) {
 	want := findKey(query)
@@ -975,10 +979,10 @@ func bestSeries(query string, candidates []adapters.SeriesInfo) (adapters.Series
 // title opens the novel's Series rather than a comic adaptation named after
 // it. A Series already followed wins over the Book's most specific one.
 func titleSeries(query string, books []adapters.Book, choice adapters.SeriesInfo, followed []store.CachedSeries) (int, bool) {
-	want := findKey(query)
+	want := bareKey(query)
 	var named *adapters.Book
 	for i, book := range books {
-		if findKey(book.Title) == want && (named == nil || book.Readers > named.Readers) {
+		if want != "" && bareKey(book.Title) == want && (named == nil || book.Readers > named.Readers) {
 			named = &books[i]
 		}
 	}
@@ -1067,7 +1071,7 @@ func (h *Server) serveFind(w http.ResponseWriter, r *http.Request, cfg config, w
 		if single {
 			break
 		}
-		if name := findKey(series.Name); name == findKey(query) || findKey(caseSeriesName(series.Name)) == findKey(query) {
+		if want := bareKey(query); bareKey(series.Name) == want || bareKey(caseSeriesName(series.Name)) == want {
 			choice, found = series, true
 			break
 		}
