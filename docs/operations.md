@@ -65,6 +65,15 @@ Grimmory caches the `app_settings` table. Restart it after changing these values
 
 With auto-provisioning off, each reader needs a Grimmory user whose email matches their Authentik email.
 
+### LazyLibrarian import languages
+
+The hub asks LazyLibrarian for English Books only ([ADR 0018](adr/0018-one-english-book-per-position.md)), but
+a Series or author added inside LazyLibrarian imports whatever its own setting allows. Keep **Config → Languages →
+Import languages** (`IMP_PREFLANG`) to English codes only. The default is `en, eng, en-US, en-GB, English`; `All`
+lets translations in. A Book with no language gets one guessed from its text, then its ISBN, and an `Unknown` result
+is rejected. Leave the LibraryScan options that make language ignorable (`NO_LANG`, and `IMP_IGNORE` with it) off.
+A Book added by hand in LazyLibrarian is only warned about, not blocked.
+
 ## Verify single sign-on
 
 ```sh
@@ -95,7 +104,7 @@ Run `docker logs library-hub 2>&1 | grep 'library-hub started'` and compare the
 version with the footer. With all sources configured, the line looks like this.
 
 ```text
-library-hub started version="0.16.1" port=8080 db_path="/data/hub.db" sources="abs, grimmory, lazylibrarian, bridge, Bookdrop, Syncthing, Hardcover, BookBridge progress, Ollama" trusted_proxies=restricted keeper=off
+library-hub started version="0.17.0" port=8080 db_path="/data/hub.db" sources="abs, grimmory, lazylibrarian, bridge, Bookdrop, Syncthing, Hardcover, BookBridge progress, Ollama" trusted_proxies=restricted keeper=off
 ```
 
 The source list shows which jobs were enabled. Check **Needs attention** to see

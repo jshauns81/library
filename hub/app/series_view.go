@@ -125,6 +125,21 @@ func (v seriesReader) position(bookID int) adapters.ReadPosition {
 	return position
 }
 
+// keeps holds a Book in the reading list even when the Series has it another
+// way: the Reader has a copy of it, wants it or has started it.
+func (v seriesReader) keeps(member adapters.SeriesBook) bool {
+	id := member.Book.ID
+	if position := v.position(id); position.Finished || position.Fraction > 0 {
+		return true
+	}
+	for _, format := range []string{"ebook", "audiobook"} {
+		if state := journeyAvailability(v.matches[id], v.journeys[id], format); state == "owned" || state == "transit" || state == "wanted" {
+			return true
+		}
+	}
+	return false
+}
+
 func (v seriesReader) reading(bookID int) (string, string, int) {
 	position := v.position(bookID)
 	if position.Finished {

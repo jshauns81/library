@@ -1,7 +1,7 @@
 # Book Hoard hub
 
 The hub serves Book Hoard as a single Go binary with SQLite and embedded pages.
-The Compose stack uses hub **0.16.1**. Local development requires Go 1.26 or newer.
+The Compose stack uses hub **0.17.0**. Local development requires Go 1.26 or newer.
 
 The hub trusts `X-authentik-username`, `X-authentik-email`, `X-authentik-name` and
 pipe-separated `X-authentik-groups` from the Authentik proxy. Pages and APIs require
@@ -67,7 +67,7 @@ never follows API redirects.
   from the authenticated `GET /api/status/progress` dashboard feed.
 - Hardcover uses its GraphQL `POST /v1/graphql` endpoint with a bearer token for
   Series search and paged Reading order, including Book identifiers, Positions,
-  and Novella and Omnibus information.
+  reader counts, edition ISBNs, and Novella and Omnibus information.
 - Syncthing uses `GET /rest/db/status` on the receiving device, then pages through
   `GET /rest/db/need` while a configured folder is syncing. Both use the REST API key.
 
@@ -102,6 +102,14 @@ first observed each position change. After a Book is Read, Up next shows the
 following Book and its Owned Formats. The Reader sees Arrived once for a newly
 Owned Format of a Book in Continue or Up next. Coming uses Hardcover release dates.
 
+A Reading order holds one English Book per Position, the one most read on
+Hardcover ([ADR 0018](../docs/adr/0018-one-english-book-per-position.md)). A Book
+is English when an edition's ISBN starts 978-0, 978-1 or 979-8 (an ISBN-10
+starts 0 or 1), or when it has no ISBN. An Omnibus is hidden when any Position
+it names has its own Book or when it names no range, unless the household holds,
+wants or is reading it. Translations are hidden everywhere. Series cached by an
+earlier release are fetched again.
+
 Matching considers Books in Followed series, in progress or On the way. It uses
 Hardcover IDs, ISBNs and ASINs, exact title and author, then normalised title and
 full author. Continue asks about an ambiguous copy. The Reader or an Admin can
@@ -121,8 +129,10 @@ and add the hub's SSO address to BookBridge's trusted proxies. See
 The hub checks that the dashboard feed requires authentication before reading
 saved KoSync positions as the Reader. KOReader handles device synchronization.
 
-An Admin can use **Want this** for one Missing Format with an unambiguous
-LazyLibrarian Match in a Followed series. Use the full API key for this action. The auth proxy must
+An Admin can use **Want this** for one Missing Format of an English Book with an
+unambiguous LazyLibrarian Match in a Followed series. Want this, the bookcase's
+Get and Get series, and the Keeper never ask for a Book that is not English: Want
+this and Get answer with 422, and Get series and the Keeper pass it by. Use the full API key for this action. The auth proxy must
 preserve the request Host and set `X-Forwarded-Proto: https` for HTTPS requests
 that it forwards over HTTP so the hub can verify the form origin.
 
@@ -236,7 +246,7 @@ A Format the Keeper unqueued as `already_held` shows on the case as here while t
 |---|---|
 | `GET /` | The bookcase. The page redraws from `/api/case` every minute |
 | `GET /api/case` | The bookcase read model: live shelves, their Books and the finished pile |
-| `GET /api/find?q=` | Admin search of Hardcover for a Series or Book to bring to the case |
+| `GET /api/find?q=` | Admin search of Hardcover for a Series or Book to bring to the case. With `&book=1` it skips Series and returns up to eight English Books, most read first |
 | `GET /covers/{book}` | A cover for a Book the hub knows, fetched once and kept beside the database |
 | `POST /case/get`, `/case/get-series`, `/case/retry`, `/case/drop` | Admin requests to LazyLibrarian from the case ([ADR 0016](../docs/adr/0016-the-bookcase-is-home.md)). Retry and drop also settle the Keeper's records ([ADR 0017](../docs/adr/0017-the-keeper-writes-to-lazylibrarian.md)) |
 | `GET /workshop` | The earlier Home with Service tiles, Journeys and Needs attention. Nothing links to it |
@@ -290,10 +300,10 @@ Expect a warning at startup and in the Admin’s Needs attention. In a deploymen
 leave `HUB_ALLOW_ANY_PEER` disabled and set the sign-in proxy’s address or CIDR.
 
 ```sh
-docker build --build-arg VERSION=0.16.1 -t library-hub:0.16.1 hub/
+docker build --build-arg VERSION=0.17.0 -t library-hub:0.17.0 hub/
 docker run -d --rm --name library-hub-smoke --read-only --cap-drop=ALL \
   --security-opt=no-new-privileges:true --tmpfs /tmp:rw,noexec,nosuid,nodev \
-  -e HUB_ALLOW_ANY_PEER=true -v /data -p 127.0.0.1:8080:8080 library-hub:0.16.1
+  -e HUB_ALLOW_ANY_PEER=true -v /data -p 127.0.0.1:8080:8080 library-hub:0.17.0
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/ # expect 401
 curl -fsS -H 'X-authentik-username: test-reader' http://127.0.0.1:8080/
 curl -fsS -H 'X-authentik-username: test-admin' \

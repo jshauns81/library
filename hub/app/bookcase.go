@@ -347,6 +347,9 @@ type caseBuilder struct {
 	// visiting marks a shelf brought by a search: its Books may belong to a
 	// Series the hub does not follow, so ownership comes from the title index.
 	visiting bool
+	// repeated holds the titles that stand more than once on a visiting shelf,
+	// where a copy matched by title alone could be any of them.
+	repeated map[string]bool
 	services []service
 	reader   seriesReader
 	view     caseView
@@ -449,7 +452,7 @@ func (b *caseBuilder) member(series store.CachedSeries, member adapters.SeriesBo
 // Hardcover Book.
 func (b *caseBuilder) fill(book *caseBook, id int) {
 	matches, journeys := b.reader.matches[id], b.reader.journeys[id]
-	if b.visiting && len(matches) == 0 && b.h.series != nil {
+	if b.visiting && len(matches) == 0 && b.h.series != nil && !b.repeated[findKey(book.Title)] {
 		matches = b.h.series.owned.find(book.Title, strings.Split(book.Author, ", "))
 	}
 	matches, journeys = b.withHeld(matches, journeys)
@@ -575,7 +578,7 @@ func (h *Server) bookcase(r *http.Request, cfg config, who reader, services []se
 		live, unfinished := false, false
 		var members []*caseBook
 		for _, member := range series.Books {
-			if _, reading := b.reading[member.Book.ID]; member.Compilation && !reading {
+			if _, reading := b.reading[member.Book.ID]; member.Compilation && !reading || !member.Book.English() {
 				continue
 			}
 			book := b.member(series, member, of)

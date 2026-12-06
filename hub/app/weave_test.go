@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -123,6 +124,35 @@ func TestWeaveLayoutAndCaps(t *testing.T) {
 	}
 }
 
+func TestWeaveKeepsAHeldOmnibus(t *testing.T) {
+	h, db := setupSeries(t)
+	main, _, _, _ := weaveFixture()
+	if err := db.SaveSeries(t.Context(), main, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// Books 1–3 stand alone, so the Omnibus leaves the reading list unless
+	// the Reader holds it, as on that Omnibus's own Book page.
+	omnibus := main.Books[4].Book
+	root := store.CachedSeries{Series: main}
+	stops := func(b weaveBuilder) (ids []int) {
+		for _, line := range b.lines(root, omnibus, false) {
+			if line.id == main.ID {
+				for _, member := range line.members {
+					ids = append(ids, member.Book.ID)
+				}
+			}
+		}
+		return ids
+	}
+	if got := stops(weaveBuilder{hub: h.series, ctx: t.Context()}); slices.Contains(got, omnibus.ID) {
+		t.Fatalf("an Omnibus nobody holds stayed a stop: %v", got)
+	}
+	held := weaveBuilder{hub: h.series, ctx: t.Context(), keep: func(member adapters.SeriesBook) bool { return member.Book.ID == omnibus.ID }}
+	if got := stops(held); !slices.Contains(got, omnibus.ID) {
+		t.Fatalf("the held Omnibus left its Series line: %v", got)
+	}
+}
+
 func TestWeaveConflictingReadingOrders(t *testing.T) {
 	a := weaveTestMember(1, "A River Lantern", 1)
 	b := weaveTestMember(2, "A Harbor Lantern", 2)
@@ -177,14 +207,15 @@ func TestWeaveRenderingAndReaderVisibility(t *testing.T) {
 	for _, want := range []string{
 		"<svg ", "<title id=\"weave-title\"", "<desc id=\"weave-description\"", "Connected series as a list",
 		`aria-label="Paper &lt;script&gt; &amp; &#34;Pier&#34;, Read, Owned ebook, Novella, interchange"`,
-		"aria-current=\"page\"", "r=\"22\"", "Position 1.5", "Position 3.5", "Omnibus 1–3",
+		"aria-current=\"page\"", "r=\"22\"", "Position 1.5", "Position 3.5",
 		"Lantern Stories &lt;Lantern&gt;", `href="/series/4/books/9?weave=1"`, `href="/series/4?weave=1"`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("Reader Weave does not contain %q", want)
 		}
 	}
-	for _, hidden := range []string{"Missing", "<script>", "<Lantern>", "Want this", "reader-one"} {
+	// The Lantern Collection bundles Books 1–3, which stand on the line one by one.
+	for _, hidden := range []string{"Missing", "<script>", "<Lantern>", "Want this", "reader-one", "Omnibus 1–3"} {
 		if strings.Contains(html, hidden) {
 			t.Errorf("Reader Weave exposes %q", hidden)
 		}

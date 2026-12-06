@@ -322,7 +322,8 @@ func (h *seriesHub) refresh(ctx context.Context, observedAt func() time.Time, at
 	}
 	for i := range followed {
 		entry := &followed[i]
-		if h.source == nil || now.Sub(entry.FetchedAt) < seriesRefresh || now.Sub(attempts[entry.ID]) < time.Hour {
+		current := entry.Picking >= adapters.SeriesPicking
+		if h.source == nil || current && now.Sub(entry.FetchedAt) < seriesRefresh || now.Sub(attempts[entry.ID]) < time.Hour {
 			continue
 		}
 		attempts[entry.ID] = now
@@ -648,6 +649,10 @@ func (h *seriesHub) want(ctx context.Context, seriesID int, book adapters.Catalo
 // wantHeld queues one Format while the caller holds the LazyLibrarian slot.
 // The origin records who asked, an Admin or the Keeper.
 func (h *seriesHub) wantHeld(ctx context.Context, seriesID int, book adapters.CatalogBook, format, origin string) (int, error) {
+	if !adapters.EnglishISBNs(book.ISBNs...) {
+		// The library holds English ebooks and audiobooks only.
+		return http.StatusUnprocessableEntity, errors.New("only English Books are wanted")
+	}
 	followed, err := h.db.Follows(ctx, seriesID)
 	if err != nil {
 		return http.StatusInternalServerError, errors.New("could not load followed series")

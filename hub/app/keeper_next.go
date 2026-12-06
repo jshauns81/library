@@ -49,7 +49,7 @@ func (h *seriesHub) readersIn(matches map[int][]store.BookMatch) map[int]bool {
 // isSeriesNovel reports whether a member is a full Book of its Series: not an
 // Omnibus, a Novella or a short story.
 func isSeriesNovel(member adapters.SeriesBook) bool {
-	return !member.Compilation && member.Book.Category != 2 && member.Book.Category != 3
+	return !member.Compilation && member.Book.Category != 2 && member.Book.Category != 3 && member.Book.English()
 }
 
 // nextNumbered returns the novel at the lowest whole Position after the

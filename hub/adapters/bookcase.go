@@ -127,7 +127,7 @@ func (h *Hardcover) FindBooks(ctx context.Context, text string, count int) ([]Bo
 	}
 	kept := books[:0]
 	for _, book := range books {
-		if book.ID != 0 {
+		if book.ID != 0 && book.English() {
 			kept = append(kept, book)
 		}
 	}

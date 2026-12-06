@@ -243,6 +243,10 @@ function drawPile() { const p = $('#pile'); if (p) put(p, pileHTML()); }
 
 /* ───────── build the case ───────── */
 let query = '', found = null, finding = 0;
+// Series looks for a whole Series; Book for single Books, as some belong to
+// none. Each visit starts on Series, so a later search never looks broken.
+let mode = 'series';
+const modeHTML = () => `<span class="mode" role="group" aria-label="Look for">${['series', 'book'].map(m => `<button type="button" data-mode="${m}" aria-pressed="${m === mode}">${m === 'book' ? 'Book' : 'Series'}</button>`).join('')}</span>`;
 const onCase = () => D.shelves.filter(s => idsOf(s).length);
 function render() {
   SH = Object.fromEntries(D.shelves.map(s => [s.id, s])); if (found && found.shelf) SH[found.shelf.id] = SH[found.shelf.id] || found.shelf;
@@ -252,7 +256,7 @@ function render() {
   const live = onCase(), cur = live.find(s => s.books.includes(D.current)), top = cur || live[0], others = live.filter(s => s !== top);
   const dragon = C.dataset.dragon;
   const lair = `<section id="lair" class="${pileOpen ? 'open' : ''}"><div id="perch"><img id="dragon" src="${esc(dragon)}" alt="The dragon on his hoard" draggable="false"><button id="ember" aria-label="Something needs you"${fails ? '' : ' hidden'}>${ICON.ember}</button></div><div id="pile"></div></section>`;
-  const find = `<section class="bay" id="find"><div class="run"><label>${ICON.find}<i></i><input id="q" type="search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" aria-label="Find a book or a series"><button id="x" type="button" aria-label="Clear" hidden>${ICON.x}</button></label><div class="vrow"></div></div></section>`;
+  const find = `<section class="bay" id="find"><div class="run"><label>${ICON.find}<i></i><input id="q" type="search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" aria-label="${mode === 'book' ? 'Find a single book' : 'Find a book or a series'}">${D.find ? modeHTML() : ''}<button id="x" type="button" aria-label="Clear" hidden>${ICON.x}</button><b class="seekbar" aria-hidden="true"></b></label><div class="vrow"></div></div></section>`;
   const bay = (s, cls) => `<section class="bay ${cls}" id="b-${esc(s.id)}"><div class="run"></div></section>`;
   const down = D.down && D.down.length ? `<button id="pulse" aria-label="${esc(D.down.join(', '))}"></button>` : '';
   C.classList.add('nt');
@@ -296,8 +300,12 @@ function results() {
   const box = $('#find'); if (!box) return;
   const row = $('.vrow', box), q = norm(query);
   box.classList.toggle('typed', !!query); $('#x').hidden = !query; box.classList.toggle('busy', finding > 0);
+  box.setAttribute('aria-busy', finding > 0 ? 'true' : 'false');
+  // the bar moves only on real stages: asked, a Series loading, answered
+  const bar = $('.seekbar', box);
+  if (bar) bar.style.setProperty('--p', finding > 1 ? '.72' : finding ? '.34' : found && found.q === q ? '1' : '0');
   let sh = null, hits = [], here = null;
-  if (q.length > 2) here = D.shelves.find(s => s.name && norm(s.name).includes(q) && idsOf(s).length);
+  if (q.length > 2 && mode === 'series') here = D.shelves.find(s => s.name && norm(s.name).includes(q) && idsOf(s).length);
   if (found && found.q === q) {
     if (found.shelf && D.shelves.some(s => s.id === found.shelf.id && idsOf(s).length)) here = here || SH[found.shelf.id];
     else sh = found.shelf;
@@ -351,20 +359,20 @@ function seqFlat(sh, ids, vis, fits) {
   return h;
 }
 let seekTimer = 0, seekN = 0;
-function seek(tries = 0) {
+function seek(tries = 0, stage = 1) {
   const q = norm(query), n = ++seekN;
   clearTimeout(seekTimer);
   if (q.length < 3) { found = null; finding = 0; return results(); }
   if (!D.find) { found = { q, shelf: null, books: [] }; finding = 0; return results(); }
   if (found && found.q === q && !found.loading) return results();
-  finding = 1; results();
+  finding = stage; results();
   seekTimer = setTimeout(async () => {
     let r = null;
-    try { const res = await fetch('/api/find?q=' + encodeURIComponent(query.trim()), { headers: { Accept: 'application/json' } }); if (res.ok) r = await res.json(); else if (res.status === 404) r = {}; } catch (e) { /* offline */ }
+    try { const res = await fetch('/api/find?q=' + encodeURIComponent(query.trim()) + (mode === 'book' ? '&book=1' : ''), { headers: { Accept: 'application/json' } }); if (res.ok) r = await res.json(); else if (res.status === 404) r = {}; } catch (e) { /* offline */ }
     if (n !== seekN) return;
-    if (r && r.loading && tries < 10) return seek.again = setTimeout(() => { if (n === seekN) { found = null; seek(tries + 1); } }, 1500);
+    if (r && r.loading && tries < 10) { finding = 2; results(); return seek.again = setTimeout(() => { if (n === seekN) { found = null; seek(tries + 1, 2); } }, 1500); }
     // no answer is not "nothing found": keep looking while the site is away
-    if (!r && tries < 40) return seek.again = setTimeout(() => { if (n === seekN) { found = null; seek(tries + 1); } }, 3000);
+    if (!r && tries < 40) return seek.again = setTimeout(() => { if (n === seekN) { found = null; seek(tries + 1, stage); } }, 3000);
     finding = 0;
     if (!r) { found = null; return results(); }
     found = { q, shelf: null, books: [] };
@@ -376,6 +384,15 @@ function seek(tries = 0) {
     results();
   }, tries ? 0 : 380);
 }
+document.addEventListener('click', e => {
+  const pick = e.target.closest && e.target.closest('[data-mode]');
+  if (!pick || pick.dataset.mode === mode) return;
+  e.preventDefault();
+  mode = pick.dataset.mode;
+  $$('[data-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
+  $('#q').setAttribute('aria-label', mode === 'book' ? 'Find a single book' : 'Find a book or a series');
+  found = null; seek(); $('#q').focus();
+});
 document.addEventListener('input', e => { if (e.target.id === 'q') { query = e.target.value; if (found && found.q !== norm(query)) found = null; seek(); } });
 document.addEventListener('focusin', e => { if (e.target.id === 'q' && !wide()) setTimeout(() => $('#find').scrollIntoView({ block: 'start', behavior: 'smooth' }), 60); });
 document.addEventListener('keydown', e => {

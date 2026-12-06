@@ -121,7 +121,7 @@ func TestHardcoverSeries(t *testing.T) {
 			return
 		}
 		for _, clause := range []string{
-			"distinct_on: position", "compilations: book_series(distinct_on: details", "collections: book_series(distinct_on: book_id",
+			"numbered: book_series(limit: $limit", "compilations: book_series(distinct_on: details", "collections: book_series(distinct_on: book_id",
 			`details: {_is_null: false, _neq: ""}`, `_or: [{details: {_is_null: true}}, {details: {_eq: ""}}]`,
 			`contributor_role: {slug: {_eq: "author"}}`, "canonical_id:", "is_partial_book:", "users_count: desc", "book_category_id",
 			"distinct_on: series_id", "position details compilation series { id name books_count canonical_id }",
@@ -137,13 +137,16 @@ func TestHardcoverSeries(t *testing.T) {
 			  {"position":4.5,"series":{"id":18,"name":"Example Collection","books_count":20}}
 			]}},
 			{"position":3.5,"book":{"id":35,"title":"Little Wizard Stories of Oz","book_category_id":2}},
-			{"position":1,"book":{"id":1,"title":"The Wonderful Wizard of Oz","book_category_id":1}},
+			{"position":1,"book":{"id":41,"title":"Der Zauberer von Oz","book_category_id":1,"editions":[{"isbn_13":"978-3-00-000000-1"}]}},
+			{"position":1,"book":{"id":1,"title":"The Wonderful Wizard of Oz","book_category_id":1,
+			  "editions":[{"isbn_13":"9783000000002"},{"isbn_10":"0000000000"}]}},
+			{"position":1,"book":{"id":42,"title":"The Annotated Wizard of Oz","book_category_id":1,"editions":[{"isbn_13":"9780000000003"}]}},
 			{"position":2.5,"book":{"id":25,"title":"A partial work","is_partial_book":true}},
 			{"position":2,"book":{"id":2,"title":"A merged work","canonical_id":1}},
 			{"position":1.5,"book":{"id":15,"title":"The Cowardly Lion and the Hungry Tiger","book_category_id":3}}
 		  ],
 		  "compilations":[{"position":null,"details":"1–3","compilation":true,"book":{"id":33,"title":"The First Three Oz Tales"}}],
-		  "unnumbered":[{"book":{"id":99,"title":"An Oz Companion"}}],
+		  "unnumbered":[{"book":{"id":99,"title":"An Oz Companion"}},{"book":{"id":98,"title":"Oz-Begleiter","editions":[{"isbn_10":"3-00-000000-0"}]}}],
 		  "collections":[
 		    {"details":null,"compilation":true,"book":{"id":100,"title":"Collection Without a Range"}},
 		    {"details":"","compilation":true,"book":{"id":101,"title":"Another Collection Without a Range"}}
@@ -155,6 +158,9 @@ func TestHardcoverSeries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Hardcover lists every Book at a Position, most read first; the engine
+	// keeps the first English one, so the German record and the less read
+	// English one at Position 1 both stay out.
 	got, err := adapter.Series(t.Context(), 17)
 	if err != nil || got.Name != "Oz" || got.Author.Name != "L. Frank Baum" || len(got.Books) != 8 {
 		t.Fatalf("series metadata = %+v, err = %v", got, err)

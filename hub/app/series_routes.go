@@ -236,7 +236,7 @@ func (h *Server) renderSeries(w http.ResponseWriter, r *http.Request, who reader
 			view.Switcher = append(view.Switcher, entry.SeriesInfo)
 		}
 	}
-	for _, item := range result.Books {
+	for _, item := range adapters.ReadingList(result.Books, reader.keeps) {
 		book := reader.book(result.SeriesInfo, item, followed || viaWeave, who.Admin, followed && canQueue, services)
 		if view.NovelsOnly && book.Short {
 			continue

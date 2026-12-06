@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -63,6 +64,7 @@ type Book struct {
 	CanonicalID   int    `json:"canonical_id"`
 	ReleaseYear   int    `json:"release_year"`
 	ReleaseDate   string `json:"release_date,omitempty"`
+	Readers       int    `json:"users_count,omitempty"`
 	Contributions []struct {
 		Author struct {
 			Name string `json:"name"`
@@ -104,11 +106,25 @@ func (b Book) Identity() match.Identity {
 	return identity
 }
 
+// MostSpecificSeries is the Series with the fewest Books among those Hardcover
+// lists for the Book, such as Stormlight Archive rather than The Cosmere. A
+// Series that gives the Book the same Position as a larger one is left out: it
+// numbers the same run again, as a translation's numbering does, rather than
+// being a smaller run of its own.
 func (b Book) MostSpecificSeries() int {
+	usable := func(member BookSeries) bool {
+		return member.Series.ID > 0 && member.Series.Canonical == 0 && member.Series.Books > 0
+	}
+	renumbered := func(member BookSeries) bool {
+		return member.Position != nil && slices.ContainsFunc(b.Series, func(other BookSeries) bool {
+			return usable(other) && other.Series.ID != member.Series.ID && other.Position != nil &&
+				*other.Position == *member.Position && other.Series.Books > member.Series.Books
+		})
+	}
 	id, count := 0, 0
 	for _, member := range b.Series {
 		series := member.Series
-		if series.ID > 0 && series.Canonical == 0 && series.Books > 0 &&
+		if usable(member) && !renumbered(member) &&
 			(id == 0 || series.Books < count || (series.Books == count && series.ID < id)) {
 			id, count = series.ID, series.Books
 		}
@@ -116,10 +132,59 @@ func (b Book) MostSpecificSeries() int {
 	return id
 }
 
+// English reports whether a Book is published in English, going by its ISBNs:
+// English-language ISBNs begin 978-0, 978-1 or 979-8 (ISBN-10: 0 or 1). A Book
+// with no ISBN at all, such as one not yet released, is not ruled out.
+func (b Book) English() bool {
+	var isbns []string
+	for _, edition := range b.Editions {
+		isbns = append(isbns, edition.ISBN13, edition.ISBN10)
+	}
+	return EnglishISBNs(isbns...)
+}
+
+// EnglishISBNs reports whether any of the ISBNs is an English-language one, or
+// none of them is a well-formed ISBN at all.
+func EnglishISBNs(isbns ...string) bool {
+	known := false
+	for _, isbn := range isbns {
+		digits := isbnDigits(isbn)
+		switch {
+		case len(digits) == 13 && (strings.HasPrefix(digits, "9780") || strings.HasPrefix(digits, "9781") || strings.HasPrefix(digits, "9798")):
+			return true
+		case len(digits) == 10 && (digits[0] == '0' || digits[0] == '1'):
+			return true
+		case len(digits) == 13 || len(digits) == 10:
+			known = true
+		}
+	}
+	return !known
+}
+
+func isbnDigits(isbn string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' || r == 'X' || r == 'x' {
+			return r
+		}
+		return -1
+	}, isbn)
+}
+
+// EnglishOnly keeps the Books published in English.
+func EnglishOnly(books []Book) []Book {
+	return slices.DeleteFunc(books, func(book Book) bool { return !book.English() })
+}
+
 type Series struct {
 	SeriesInfo
 	Books []SeriesBook `json:"books"`
+	// Picking records which rule chose the Books, so a Series cached under an
+	// older rule is fetched again instead of waiting for its daily refresh.
+	Picking int `json:"picking,omitempty"`
 }
+
+// SeriesPicking is the current rule: one English Book for each Position.
+const SeriesPicking = 1
 
 func NewHardcover(endpoint, token string, timeout time.Duration) (*Hardcover, error) {
 	c, err := newClient(endpoint, timeout)
@@ -175,7 +240,7 @@ func (h *Hardcover) Search(ctx context.Context, name string) ([]SeriesInfo, erro
 }
 
 const bookFields = `
-    id title release_year release_date book_category_id is_partial_book canonical_id pages audio_seconds
+    id title release_year release_date book_category_id is_partial_book canonical_id pages audio_seconds users_count
     contributions(where: {contributor_role: {slug: {_eq: "author"}}}) { author { name } }
     editions(where: {_or: [{isbn_10: {_is_null: false}}, {isbn_13: {_is_null: false}}, {asin: {_is_null: false}}]}) {
       isbn_10 isbn_13 asin pages audio_seconds
@@ -270,17 +335,18 @@ func (h *Hardcover) readingBooks(ctx context.Context, filters []map[string]any) 
 	if result.Books == nil {
 		return nil, invalidResponse()
 	}
-	return result.Books, nil
+	return EnglishOnly(result.Books), nil
 }
 
 const seriesPageSize = 100
 
-// Hardcover groups ordinary books by position and compilations by range.
+// Ordinary books come back most read first within each position, so the
+// engine can keep the first English one; compilations are grouped by range.
 // Unpositioned entries are grouped by book so one null position doesn't hide the rest.
 const seriesQuery = `query SeriesMembers($id: Int!, $limit: Int!, $offset: Int!) {
   series(where: {id: {_eq: $id}, canonical_id: {_is_null: true}}, limit: 1) {
     id name description author { name }
-    numbered: book_series(distinct_on: position, limit: $limit, offset: $offset,
+    numbered: book_series(limit: $limit, offset: $offset,
       order_by: [{position: asc}, {book: {users_count: desc}}, {book_id: asc}],
       where: {book: {canonical_id: {_is_null: true}, is_partial_book: {_eq: false}},
         position: {_is_null: false}, compilation: {_eq: false}}) {` + memberFields + `}
@@ -302,6 +368,7 @@ const seriesQuery = `query SeriesMembers($id: Int!, $limit: Int!, $offset: Int!)
 func (h *Hardcover) Series(ctx context.Context, id int) (Series, error) {
 	var result Series
 	seen := make(map[int]bool)
+	taken := make(map[float64]bool)
 	for offset := 0; ; offset += seriesPageSize {
 		var page struct {
 			Series []struct {
@@ -332,10 +399,18 @@ func (h *Hardcover) Series(ctx context.Context, id int) (Series, error) {
 			more = more || len(books) == seriesPageSize
 			for _, entry := range books {
 				book := entry.Book
-				if book.ID > 0 && book.Title != "" && book.CanonicalID == 0 && !book.Partial && !seen[book.ID] {
-					result.Books = append(result.Books, entry)
-					seen[book.ID] = true
+				if book.ID <= 0 || book.Title == "" || book.CanonicalID != 0 || book.Partial || seen[book.ID] || !book.English() {
+					continue
 				}
+				if !entry.Compilation && entry.Position != nil {
+					// One Book for each Position: the most read English one.
+					if taken[*entry.Position] {
+						continue
+					}
+					taken[*entry.Position] = true
+				}
+				result.Books = append(result.Books, entry)
+				seen[book.ID] = true
 			}
 		}
 		if !more {
@@ -343,6 +418,7 @@ func (h *Hardcover) Series(ctx context.Context, id int) (Series, error) {
 		}
 	}
 	SortReadingOrder(result.Books)
+	result.Picking = SeriesPicking
 	return result, nil
 }
 
@@ -391,6 +467,94 @@ func readingPosition(book SeriesBook) (float64, bool) {
 	}
 	position, err := strconv.ParseFloat(details[start:end], 64)
 	return position, err == nil
+}
+
+// ReadingList is a Series as a Reader goes through it: one Book for each
+// Position, the Books Hardcover lists without one, and only the Omnibuses
+// whose Books do not already stand in the Series on their own. keep, when
+// given, holds back an Omnibus the Reader has, wants or is reading.
+func ReadingList(books []SeriesBook, keep func(SeriesBook) bool) []SeriesBook {
+	single := make(map[float64]bool)
+	titles := make(map[string]bool)
+	for _, member := range books {
+		if !member.Compilation && member.Position != nil && member.Book.English() {
+			single[*member.Position] = true
+			titles[match.NormalizedTitle(member.Book.Title, "")] = true
+		}
+	}
+	kept := make([]SeriesBook, 0, len(books))
+	for _, member := range books {
+		switch {
+		case !member.Book.English():
+			// Only English Books, even in a Series cached before this rule.
+			continue
+		case keep != nil && keep(member):
+		case member.Compilation:
+			named := omnibusPositions(member.Details)
+			if len(named) == 0 && member.Position != nil {
+				named = []float64{*member.Position}
+			}
+			if omnibusReplaced(named, single) {
+				continue
+			}
+		case member.Position == nil && titles[match.NormalizedTitle(member.Book.Title, "")]:
+			// A second record of a numbered Book, filed without a Position.
+			continue
+		}
+		kept = append(kept, member)
+	}
+	return kept
+}
+
+// omnibusPositions lists the Positions an Omnibus range names: "1-3" names 1,
+// 2 and 3, "1, 8" names 1 and 8, and "1-4, 2.5" also names 2.5. It returns nil
+// for a range that is not made of numbers.
+func omnibusPositions(details string) []float64 {
+	// Hardcover's details are edited by anyone. A value such as "Inf" or "1e17"
+	// parses as a float but never advances under position++, so every value is
+	// held to a real Position before the loop, and the whole list is capped.
+	const lastPosition, mostPositions = 10000, 500
+	position := func(text string) (float64, bool) {
+		value, err := strconv.ParseFloat(strings.TrimSpace(text), 64)
+		return value, err == nil && value >= 0 && value <= lastPosition
+	}
+	var named []float64
+	for part := range strings.FieldsFuncSeq(details, func(r rune) bool { return r == ',' || r == '&' }) {
+		first, last, isRange := strings.Cut(strings.NewReplacer("–", "-", "—", "-").Replace(part), "-")
+		low, ok := position(first)
+		if !ok {
+			return nil
+		}
+		high := low
+		if isRange {
+			if high, ok = position(last); !ok || high < low || high-low > mostPositions {
+				return nil
+			}
+		}
+		if low != math.Trunc(low) {
+			named = append(named, low)
+		}
+		for position := math.Ceil(low); position <= high; position++ {
+			named = append(named, position)
+		}
+		if high != math.Trunc(high) && high != low {
+			named = append(named, high)
+		}
+		if len(named) > mostPositions {
+			return nil
+		}
+	}
+	return named
+}
+
+// omnibusReplaced reports whether an Omnibus can leave the reading list
+// because the Series already holds its Books one by one. named is what the
+// Omnibus range covers; single holds every Position with its own Book. A
+// Reader takes individual Books over an Omnibus, so one Book of its range
+// standing alone is enough, and an Omnibus without a range has no place in
+// the reading order at all.
+func omnibusReplaced(named []float64, single map[float64]bool) bool {
+	return len(named) == 0 || slices.ContainsFunc(named, func(position float64) bool { return single[position] })
 }
 
 func (h *Hardcover) query(ctx context.Context, query string, vars map[string]any, dest any) error {

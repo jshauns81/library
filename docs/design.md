@@ -27,7 +27,8 @@ silently wrong: it knows the answer, or it asks once and remembers the reply.
   ([ADR 0012](adr/0012-confirmed-match-outranks-evidence.md)). Book pages show Admins how each Match was made, with
   Undo.
 - **Following** happens when a Reader starts a Book, for its most specific Series
-  ([ADR 0014](adr/0014-auto-follow-most-specific-series.md)).
+  ([ADR 0014](adr/0014-auto-follow-most-specific-series.md)). A Series that numbers the Book at the same Position as
+  a larger one is a renumbered copy and is skipped ([ADR 0018](adr/0018-one-english-book-per-position.md)).
 - **Kindle** progress comes from KOReader through BookBridge. The supported route onto the e-reader is BookBridge's
   sync plugin from Grimmory, because BookBridge pairs KOReader documents automatically only by exact file hash.
   Showing e-reader Books BookBridge has not paired waits until BookBridge exposes them.
@@ -105,9 +106,13 @@ their visible Home card. Book pages are reached through those cards or a Series.
   ID first (LazyLibrarian `hc_id`, Grimmory `hardcover_book_id`), then ISBN/ASIN, then title and full author name.
   A surname can be used when one name is incomplete. Normalised titles require full author agreement and rank below exact titles. Confirmed Matches outrank metadata evidence.
 - Novellas and short stories sit in order as smaller cards, with a "novels only" toggle. A book in several series
-  appears in each and shares its state. Omnibuses are their own card at their position, labelled with their range,
-  and ownership is tracked independently for the Books inside. An Omnibus without an explicit Position sorts after
-  the final Position in its range.
+  appears in each and shares its state.
+- English only ([ADR 0018](adr/0018-one-english-book-per-position.md)): each Position shows one English Book, the
+  one most read on Hardcover, and a second unnumbered record of a numbered Book is dropped. A Book with no ISBN
+  stays. Translations are hidden everywhere, and no request to LazyLibrarian asks for one.
+- An Omnibus is hidden when any Position it names has its own Book or when it names no range. One the household
+  holds, wants or is reading stays, labelled with its range, and ownership is tracked independently for the Books
+  inside. An Omnibus without an explicit Position sorts after the final Position in its range.
 - Reading order is the order the series data gives (normally publication order). Alternative orders come later.
 - "Read" combines Audiobookshelf's per-user finished state (admin token), BookBridge positions where available,
   and a per-user **mark as read** stored only in the hub's database. Grimmory exposes read status only to the
@@ -180,6 +185,12 @@ before they reach Audiobookshelf.
   and Try again and I'll find it myself there are the Admin's answers to the Keeper.
 - **0.16.1** makes the Keeper want the next numbered novel of a Series, so a companion Book listed between two
   novels is no longer wanted in place of the next one.
+- **0.17.0** shows one English Book per Position ([ADR 0018](adr/0018-one-english-book-per-position.md)). Omnibuses
+  give way to the Books they bundle, translations are hidden and never asked for, and starting a Book no longer
+  follows a translation's renumbered Series. Find opens the Series of a Book named in full when that Book is read
+  more widely than the Series whose name matched, and a Series | Book switch finds single Books, such as one outside
+  any Series. A gold bar under the search shows each stage of a search. Series cached before 0.17.0 are fetched
+  again.
 
 ## What's next
 

@@ -536,6 +536,10 @@ func (h *Server) caseTarget(ctx context.Context, id string) (caseTarget, error) 
 
 var errNoLazyRecord = errors.New("no single LazyLibrarian record for this Book")
 
+// errNotEnglish refuses a Book whose ISBNs are all in another language: the
+// library holds English ebooks and audiobooks only.
+var errNotEnglish = errors.New("only English Books are wanted")
+
 // caseGet asks LazyLibrarian for every missing Format of one Book.
 func (h *Server) caseGet(ctx context.Context, id string) error {
 	if err := h.series.acquireLazyAdmin(ctx); err != nil {
@@ -552,6 +556,9 @@ func (h *Server) caseGetHeld(ctx context.Context, id string) error {
 	target, err := h.caseTarget(ctx, id)
 	if err != nil {
 		return err
+	}
+	if !adapters.EnglishISBNs(target.book.ISBNs...) {
+		return errNotEnglish
 	}
 	if len(target.missing) == 0 {
 		return nil
@@ -782,6 +789,8 @@ func (h *Server) serveCaseAction(w http.ResponseWriter, r *http.Request, who rea
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, store.ErrNotFound):
 		send(w, http.StatusNotFound, "text/plain", []byte("not found"))
+	case errors.Is(err, errNotEnglish):
+		send(w, http.StatusUnprocessableEntity, "text/plain", []byte("only English books"))
 	default:
 		poll.LogFailure("bookcase action", err)
 		send(w, http.StatusBadGateway, "text/plain", []byte("the request did not go through"))
@@ -956,6 +965,73 @@ func bestSeries(query string, candidates []adapters.SeriesInfo) (adapters.Series
 	return best, rank > 0
 }
 
+// titleSeries is the Series to open when a query is a Book's title and that
+// Book is read more widely than the Series whose name matched, so a novel's
+// title opens the novel's Series rather than a comic adaptation named after
+// it. A Series already followed wins over the Book's most specific one.
+func titleSeries(query string, books []adapters.Book, choice adapters.SeriesInfo, followed []store.CachedSeries) (int, bool) {
+	want := findKey(query)
+	var named *adapters.Book
+	for i, book := range books {
+		if findKey(book.Title) == want && (named == nil || book.Readers > named.Readers) {
+			named = &books[i]
+		}
+	}
+	if named == nil || choice.ID != 0 && named.Readers <= choice.Readers() {
+		return 0, false
+	}
+	for _, series := range followed {
+		if slices.ContainsFunc(named.Series, func(member adapters.BookSeries) bool { return member.Series.ID == series.ID }) {
+			return series.ID, true
+		}
+	}
+	id := named.MostSpecificSeries()
+	return id, id != 0 && id != choice.ID
+}
+
+// singleBooks is what a search for one Book shows: the most read first, and a
+// title by the same author once, as the most read record of it.
+func singleBooks(books []adapters.Book, limit int) []adapters.Book {
+	books = slices.Clone(books)
+	slices.SortStableFunc(books, func(a, b adapters.Book) int { return b.Readers - a.Readers })
+	seen := make(map[string]bool)
+	kept := books[:0]
+	for _, book := range books {
+		// Whole names, so two authors who share a surname stay two Books.
+		var authors []string
+		for _, author := range book.Identity().Authors {
+			if person := match.PersonKey(author); person != "" {
+				authors = append(authors, person)
+			}
+		}
+		slices.Sort(authors)
+		key := findKey(book.Title) + "\x00" + strings.Join(authors, ",")
+		if book.Title == "" || seen[key] || !book.English() {
+			continue
+		}
+		seen[key] = true
+		kept = append(kept, book)
+	}
+	return kept[:min(len(kept), limit)]
+}
+
+// repeatedTitles lists the titles that stand more than once among a Series'
+// Books. A copy matched by title alone cannot say which of them it is, so it
+// claims none of them.
+func repeatedTitles(books []adapters.SeriesBook) map[string]bool {
+	count := make(map[string]int)
+	for _, member := range books {
+		if !member.Compilation && member.Book.English() {
+			count[findKey(member.Book.Title)]++
+		}
+	}
+	repeated := make(map[string]bool)
+	for title, n := range count {
+		repeated[title] = n > 1
+	}
+	return repeated
+}
+
 func (h *Server) serveFind(w http.ResponseWriter, r *http.Request, cfg config, who reader, services []service) {
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
 	if !who.Admin || h.series == nil || h.series.source == nil || len(query) < 3 || len(query) > 150 {
@@ -978,13 +1054,20 @@ func (h *Server) serveFind(w http.ResponseWriter, r *http.Request, cfg config, w
 	// A Series already followed answers only when the query names it in full;
 	// anything looser asks the catalogue, so a wider Series is not shadowed.
 	choice, found := adapters.SeriesInfo{}, false
+	var books []adapters.Book
+	booksAsked := false
+	// Book mode looks for single Books only: some Books belong to no Series.
+	single := r.URL.Query().Get("book") == "1"
 	for _, series := range known {
+		if single {
+			break
+		}
 		if name := findKey(series.Name); name == findKey(query) || findKey(caseSeriesName(series.Name)) == findKey(query) {
 			choice, found = series, true
 			break
 		}
 	}
-	if !found {
+	if !found && !single {
 		candidates, err := h.series.source.Search(ctx, query)
 		if r.Context().Err() == nil {
 			h.series.observerHealth.Record(poll.HardcoverObserver, err)
@@ -994,6 +1077,16 @@ func (h *Server) serveFind(w http.ResponseWriter, r *http.Request, cfg config, w
 			return
 		}
 		choice, found = bestSeries(query, append(candidates, known...))
+		if finder, ok := h.series.source.(bookFinder); ok {
+			books, err = finder.FindBooks(ctx, query, 8)
+			booksAsked = true
+			if err != nil && r.Context().Err() == nil {
+				poll.LogFailure("search the catalogue for a Book", err)
+			}
+			if id, named := titleSeries(query, books, choice, followed); named {
+				choice, found = adapters.SeriesInfo{ID: id}, true
+			}
+		}
 	}
 	b := caseBuilder{h: h, ctx: ctx, now: h.pageNow(), services: services, admin: true, reading: make(map[int]continueCard),
 		view: caseView{Books: result.Books}}
@@ -1032,8 +1125,9 @@ func (h *Server) serveFind(w http.ResponseWriter, r *http.Request, cfg config, w
 			isFollowed := slices.ContainsFunc(followed, func(entry store.CachedSeries) bool { return entry.ID == series.ID })
 			shelf := caseShelf{ID: strconv.Itoa(series.ID), Name: caseSeriesName(series.Name), Style: caseStyle(series.ID), Visit: true}
 			of := caseSeriesLength(series)
+			b.repeated = repeatedTitles(series.Books)
 			for _, member := range series.Books {
-				if member.Compilation {
+				if member.Compilation || !member.Book.English() {
 					continue
 				}
 				b.visiting = !isFollowed
@@ -1056,11 +1150,22 @@ func (h *Server) serveFind(w http.ResponseWriter, r *http.Request, cfg config, w
 	}
 	if result.Shelf == nil {
 		if finder, ok := h.series.source.(bookFinder); ok {
-			books, err := finder.FindBooks(ctx, query, 8)
-			if err != nil && r.Context().Err() == nil {
-				poll.LogFailure("search the catalogue for a Book", err)
+			if !booksAsked {
+				books, err = finder.FindBooks(ctx, query, 16)
+				if err != nil && r.Context().Err() == nil {
+					poll.LogFailure("search the catalogue for a Book", err)
+				}
 			}
+			books = singleBooks(books, 8)
 			b.visiting = true
+			titles := make(map[string]int)
+			for _, entry := range books {
+				titles[findKey(entry.Title)]++
+			}
+			b.repeated = make(map[string]bool)
+			for title, n := range titles {
+				b.repeated[title] = n > 1
+			}
 			for _, entry := range books {
 				if entry.Title == "" {
 					continue

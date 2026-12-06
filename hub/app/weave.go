@@ -61,6 +61,9 @@ type weaveBuilder struct {
 	hub     *seriesHub
 	ctx     context.Context
 	pending bool
+	// keep holds a Book the Reader has, wants or is reading on every line,
+	// as the Series list does, even where the reading list would drop it.
+	keep func(adapters.SeriesBook) bool
 }
 
 func (b *weaveBuilder) load(id int) store.CachedSeries {
@@ -114,20 +117,21 @@ func weaveWindow(books []adapters.SeriesBook, centerID, count int) []adapters.Se
 	return books[start:min(start+count, len(books))]
 }
 
-func weaveBooks(books []adapters.SeriesBook, novelsOnly bool) []adapters.SeriesBook {
+func (b *weaveBuilder) books(books []adapters.SeriesBook, novelsOnly bool) []adapters.SeriesBook {
+	books = adapters.ReadingList(books, b.keep)
 	if !novelsOnly {
 		return books
 	}
-	return slices.DeleteFunc(slices.Clone(books), func(member adapters.SeriesBook) bool {
+	return slices.DeleteFunc(books, func(member adapters.SeriesBook) bool {
 		return !member.Compilation && (member.Book.Category == 2 || member.Book.Category == 3)
 	})
 }
 
-func weaveMemberWindow(entry store.CachedSeries, book adapters.Book, membership adapters.BookSeries, count int, novelsOnly bool) []adapters.SeriesBook {
+func (b *weaveBuilder) memberWindow(entry store.CachedSeries, book adapters.Book, membership adapters.BookSeries, count int, novelsOnly bool) []adapters.SeriesBook {
 	if entry.ID == 0 {
 		return nil
 	}
-	books := weaveBooks(entry.Books, novelsOnly)
+	books := b.books(entry.Books, novelsOnly)
 	if window := weaveWindow(books, book.ID, count); len(window) > 0 {
 		return window
 	}
@@ -141,7 +145,7 @@ func weaveMemberWindow(entry store.CachedSeries, book adapters.Book, membership 
 }
 
 func (h *Server) buildWeave(r *http.Request, who reader, state seriesReader, root store.CachedSeries, book adapters.Book) *weaveMap {
-	b := weaveBuilder{hub: h.series, ctx: r.Context()}
+	b := weaveBuilder{hub: h.series, ctx: r.Context(), keep: state.keeps}
 	if root.ID > 0 && !root.FetchedAt.IsZero() {
 		b.refresh(root.ID, root.FetchedAt)
 	}
@@ -172,7 +176,7 @@ func (b *weaveBuilder) lines(root store.CachedSeries, book adapters.Book, novels
 	novelsOnly = novelsOnly && book.ID == 0
 	if root.ID != 0 {
 		seen[root.ID] = true
-		books := weaveBooks(root.Books, novelsOnly)
+		books := b.books(root.Books, novelsOnly)
 		center := book.ID
 		if center == 0 {
 			for _, stop := range books {
@@ -200,7 +204,7 @@ func (b *weaveBuilder) lines(root store.CachedSeries, book adapters.Book, novels
 			}
 			mainLookups++
 			entry := b.load(id)
-			if window := weaveMemberWindow(entry, book, member, weaveMainStops, novelsOnly); len(window) > 0 {
+			if window := b.memberWindow(entry, book, member, weaveMainStops, novelsOnly); len(window) > 0 {
 				lines = append(lines, weaveSeries{id: entry.ID, name: entry.Name, members: window})
 			}
 		}
@@ -234,7 +238,7 @@ func (b *weaveBuilder) lines(root store.CachedSeries, book adapters.Book, novels
 				seen[id] = true
 				lookups++
 				entry := b.load(id)
-				if window := weaveMemberWindow(entry, stop.Book, member, weaveBranchStops, novelsOnly); len(window) != 0 {
+				if window := b.memberWindow(entry, stop.Book, member, weaveBranchStops, novelsOnly); len(window) != 0 {
 					lines = append(lines, weaveSeries{id: id, name: entry.Name, branch: true, members: window})
 				}
 			}

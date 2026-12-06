@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -533,5 +534,130 @@ func TestBestSeriesPrefersTheWidelyReadOfTwoWithOneName(t *testing.T) {
 	longer := adapters.SeriesInfo{ID: 11, Name: "The Example Companion"}
 	if got, ok := bestSeries("example", []adapters.SeriesInfo{obscure, longer, read}); !ok || got.ID != 9 {
 		t.Fatalf("bestSeries = %+v, %v", got, ok)
+	}
+}
+
+func TestTitleSeriesOpensTheSeriesOfTheBookNamed(t *testing.T) {
+	member := func(id, books int, position float64) adapters.BookSeries {
+		var m adapters.BookSeries
+		m.Series.ID, m.Series.Books, m.Position = id, books, &position
+		return m
+	}
+	novel := adapters.Book{ID: 1, Title: "The Lantern Road", Readers: 90000,
+		Series: []adapters.BookSeries{member(30, 15, 1), member(31, 400, 3)}}
+	comic := adapters.Book{ID: 2, Title: "The Lantern Road", Readers: 300, Series: []adapters.BookSeries{member(60, 6, 1)}}
+	other := adapters.Book{ID: 3, Title: "The Lantern Road Companion", Readers: 900000}
+	adaptation := adapters.SeriesInfo{ID: 60, Name: "The Lantern Road"}
+	adaptation.Top = append(adaptation.Top, struct {
+		Book struct {
+			UsersCount int `json:"users_count"`
+		} `json:"book"`
+	}{})
+	adaptation.Top[0].Book.UsersCount = 300
+
+	books := []adapters.Book{comic, other, novel}
+	if id, ok := titleSeries("the lantern road", books, adaptation, nil); !ok || id != 30 {
+		t.Fatalf("a Book title opened %d, %v; want the novel's own Series", id, ok)
+	}
+	followed := []store.CachedSeries{{Series: adapters.Series{SeriesInfo: adapters.SeriesInfo{ID: 31}}}}
+	if id, ok := titleSeries("The Lantern Road", books, adaptation, followed); !ok || id != 31 {
+		t.Fatalf("a followed Series of the Book was passed over: %d, %v", id, ok)
+	}
+	// A Series read more widely than any Book of that title keeps the answer.
+	adaptation.Top[0].Book.UsersCount = 100000
+	if _, ok := titleSeries("the lantern road", books, adaptation, nil); ok {
+		t.Fatal("a widely read Series lost to a Book of the same name")
+	}
+	if _, ok := titleSeries("lantern", books, adapters.SeriesInfo{}, nil); ok {
+		t.Fatal("a partial title opened a Series")
+	}
+}
+
+// bookSearchSource answers a Book search and counts Series searches.
+type bookSearchSource struct {
+	*fixtureDirectory
+	books    []adapters.Book
+	searches int
+}
+
+func (s *bookSearchSource) Search(ctx context.Context, query string) ([]adapters.SeriesInfo, error) {
+	s.searches++
+	return s.fixtureDirectory.Search(ctx, query)
+}
+
+func (s *bookSearchSource) FindBooks(context.Context, string, int) ([]adapters.Book, error) {
+	return s.books, nil
+}
+
+func TestSingleBooksKeepsAuthorsWhoShareASurname(t *testing.T) {
+	var books []adapters.Book
+	if err := json.Unmarshal([]byte(`[
+		{"id":1,"title":"The Lantern Road","users_count":40,"contributions":[{"author":{"name":"Ada Smith"}}]},
+		{"id":2,"title":"The Lantern Road","users_count":30,"contributions":[{"author":{"name":"Morgan Smith"}}]},
+		{"id":3,"title":"The Lantern Road","users_count":20,"contributions":[{"author":{"name":"Smith, Ada"}}]}
+	]`), &books); err != nil {
+		t.Fatal(err)
+	}
+	var ids []int
+	for _, book := range singleBooks(books, 8) {
+		ids = append(ids, book.ID)
+	}
+	// Two people named Smith are two Books; an inverted spelling of one is not.
+	if !slices.Equal(ids, []int{1, 2}) {
+		t.Fatalf("single Books = %v, want [1 2]", ids)
+	}
+}
+
+func TestBookModeFindsSingleEnglishBooks(t *testing.T) {
+	h, _ := caseFixture(t)
+	calls := lazyFixture(t, h)
+	h.series.lazyHardcoverIDs = true
+	var books []adapters.Book
+	if err := json.Unmarshal([]byte(`[
+		{"id":201,"title":"The Lantern Road","users_count":300,
+		 "contributions":[{"author":{"name":"Ada Example"}},{"author":{"name":"Bea Example"}}],"editions":[{"isbn_13":"9780000000019"}]},
+		{"id":202,"title":"The Lantern Road","users_count":90000,
+		 "contributions":[{"author":{"name":"Ada Example"}}],"editions":[{"isbn_13":"9780000000026"}]},
+		{"id":203,"title":"The Lantern Road","users_count":50,
+		 "contributions":[{"author":{"name":"Ada Example"}}],"editions":[{"isbn_13":"9780000000033"}]},
+		{"id":204,"title":"Die Laternenstraße","users_count":800,
+		 "contributions":[{"author":{"name":"Ada Example"}}],"editions":[{"isbn_13":"9783000000001"}]}
+	]`), &books); err != nil {
+		t.Fatal(err)
+	}
+	source := &bookSearchSource{fixtureDirectory: h.series.source.(*fixtureDirectory), books: books}
+	h.series.source = source
+	// The library holds the novel under a plain title, matched to nothing yet.
+	h.series.owned.note(absID, []adapters.CatalogBook{
+		{ID: "lantern-audio", Title: "The Lantern Road", Authors: []string{"Ada Example"}, Audiobook: "owned"},
+	})
+
+	res := caseRequest(t, h, http.MethodGet, "/api/find?q=the+eye+of+the+world&book=1", "test-admin", true, nil)
+	var found findResult
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &found) != nil {
+		t.Fatalf("Book search = %d %s", res.Code, res.Body)
+	}
+	if source.searches != 0 || found.Shelf != nil {
+		t.Fatalf("Book mode looked for a Series: %d searches, shelf %+v", source.searches, found.Shelf)
+	}
+	// The most read record of each title and author, English only.
+	if !slices.Equal(found.Hits, []string{"h202", "h201"}) {
+		t.Fatalf("Book search hits = %v", found.Hits)
+	}
+	// Two Books share the title, so a copy matched by title alone claims neither.
+	for _, id := range found.Hits {
+		if book := found.Books[id]; book.Audio != caseNone {
+			t.Errorf("%s claimed the title-only copy: %+v", id, book)
+		}
+	}
+
+	// A Book whose ISBNs are all in another language is never asked for.
+	h.shelf.remember(adapters.CatalogBook{HardcoverID: 204, Title: "Die Laternenstraße", Authors: []string{"Ada Example"},
+		ISBNs: []string{"9783000000001"}})
+	if code := caseRequest(t, h, http.MethodPost, "/case/get", "test-admin", true, url.Values{"book": {"h204"}}).Code; code != http.StatusUnprocessableEntity {
+		t.Fatalf("German Book request = %d", code)
+	}
+	if seen := calls.list(); len(seen) != 0 {
+		t.Fatalf("a German Book reached LazyLibrarian: %v", seen)
 	}
 }

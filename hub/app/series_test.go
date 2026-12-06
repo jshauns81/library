@@ -33,6 +33,7 @@ func testSeries(t *testing.T, id int, name string) adapters.Series {
 	if err := json.Unmarshal([]byte(data), &books); err != nil {
 		t.Fatal(err)
 	}
+	books.Picking = adapters.SeriesPicking
 	return books
 }
 
@@ -115,6 +116,20 @@ func TestFollowedCacheRefresh(t *testing.T) {
 	got, err = db.GetSeries(t.Context(), entry.ID)
 	if err != nil || got.Name != source.result.Name || source.calls != 3 || !got.FetchedAt.Equal(now.Add(time.Hour)) {
 		t.Fatalf("cache = %+v, calls = %d, err = %v", got, source.calls, err)
+	}
+
+	// A Series a release before 0.17.0 cached was picked by the old rule and
+	// is fetched again at once, however recent the copy.
+	old := got.Series
+	old.Picking = 0
+	if err := db.SaveSeries(t.Context(), old, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.series.refresh(t.Context(), func() time.Time { return now.Add(3 * time.Hour) }, attempts); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = db.GetSeries(t.Context(), entry.ID); err != nil || source.calls != 4 || got.Picking != adapters.SeriesPicking {
+		t.Fatalf("old-rule cache was not fetched again: calls = %d, picking = %d, err = %v", source.calls, got.Picking, err)
 	}
 }
 

@@ -27,6 +27,7 @@ func sampleReadingSeries(t *testing.T) adapters.Series {
 	]}`), &result); err != nil {
 		t.Fatal(err)
 	}
+	result.Picking = adapters.SeriesPicking
 	return result
 }
 

@@ -324,7 +324,7 @@ func upNext(reader seriesReader, followed []store.CachedSeries, eligible map[int
 		anchors[series.Books[anchor].Book.ID] = true
 		for _, member := range series.Books[anchor+1:] {
 			id := member.Book.ID
-			if member.Compilation || reader.position(id).Finished {
+			if member.Compilation || !member.Book.English() || reader.position(id).Finished {
 				continue
 			}
 			if _, onShelf := eligible[id]; !onShelf {
@@ -349,7 +349,7 @@ func comingBooks(followed []store.CachedSeries, reader seriesReader, titles map[
 	for _, series := range followed {
 		for _, member := range series.Books {
 			id := member.Book.ID
-			if member.Compilation || seen[id] || reader.position(id).Finished {
+			if member.Compilation || !member.Book.English() || seen[id] || reader.position(id).Finished {
 				continue
 			}
 			at, err := time.Parse(time.DateOnly, member.Book.ReleaseDate)

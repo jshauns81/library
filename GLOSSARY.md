@@ -48,6 +48,11 @@ _Avoid_: Metadata provider
 A single work as Hardcover identifies it, independent of how many copies or formats the household holds.
 _Avoid_: Title, item, edition
 
+**English Book**:
+A Book with an edition whose ISBN belongs to an English-language group, or one with no ISBN yet. Book Hoard shows and
+asks for English Books only.
+_Avoid_: English title, English edition (when the Book is meant)
+
 **Format**:
 The form a Book is held in: ebook or audiobook. Each Book has a separate state per Format.
 _Avoid_: Media type, edition
@@ -63,7 +68,8 @@ matched and shown.
 _Avoid_: Active series, watched series, subscribed series
 
 **Reading order**:
-The order of Books within a Series as Hardcover lists it, normally publication order.
+The order of Books within a Series as Hardcover lists it, normally publication order, with one English Book at each
+Position.
 _Avoid_: Chronological order, sequence
 
 **Position**:
@@ -75,7 +81,8 @@ A shorter work in a Series, including short stories and collections of them, sho
 _Avoid_: Side story, short
 
 **Omnibus**:
-A single Book that bundles several Books of a Series, labelled by the range it covers. Holding an Omnibus does not
+A single Book that bundles several Books of a Series, labelled by the range it covers. It stands in a Reading order
+only when none of those Books stands alone or the household holds, wants or reads it. Holding an Omnibus does not
 mean holding the Books inside it.
 _Avoid_: Compilation, box set, anthology
 
@@ -171,6 +178,11 @@ _Avoid_: Bookdrop (for audiobooks)
 **Bookcase**:
 Home. One shelf for each live Series, one for live Books outside a Series, and the pile of finished Books.
 _Avoid_: Dashboard, feed
+
+**Find**:
+The search on the bookcase's empty shelf. It looks for a Series to visit, or in Book mode for single Books, such as
+one outside any Series.
+_Avoid_: Lookup, Series search (the older Admin page)
 
 **Live Series**:
 A Series with a Book being read, on its way, being looked for or failed, or an unfinished one touched in the last 120 days.
