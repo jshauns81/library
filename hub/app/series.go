@@ -212,11 +212,22 @@ func (h *seriesHub) signal() {
 
 func (h *seriesHub) lookup(ctx context.Context, id int, allowFetch bool) (store.CachedSeries, error) {
 	entry, err := h.db.GetSeries(ctx, id)
+	if err == nil && allowFetch && h.source != nil && entry.Picking < adapters.SeriesPicking {
+		// An earlier release chose these Books by another rule. Show the copy
+		// while the current rule fetches the Series again in the background.
+		_ = h.queueSeries(id)
+	}
 	if !errors.Is(err, store.ErrNotFound) || !allowFetch || h.source == nil {
 		return entry, err
 	}
 
 	return entry, h.queueSeries(id)
+}
+
+// seriesStale reports whether a cached Series should be fetched again: it is a
+// day old, or an earlier release chose its Books by another rule.
+func seriesStale(entry store.CachedSeries, now time.Time) bool {
+	return now.Sub(entry.FetchedAt) >= seriesRefresh || entry.Picking < adapters.SeriesPicking
 }
 
 func (h *seriesHub) queueSeries(id int) error {
@@ -268,7 +279,7 @@ func (h *seriesHub) loadPreview(ctx context.Context, id int) error {
 	// Recheck freshness after the request that queued this load.
 	now := poll.NowUTC(h.clock)
 	entry, err := h.db.GetSeries(ctx, id)
-	if err == nil && now.Sub(entry.FetchedAt) < seriesRefresh ||
+	if err == nil && !seriesStale(entry, now) ||
 		err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
@@ -322,8 +333,7 @@ func (h *seriesHub) refresh(ctx context.Context, observedAt func() time.Time, at
 	}
 	for i := range followed {
 		entry := &followed[i]
-		current := entry.Picking >= adapters.SeriesPicking
-		if h.source == nil || current && now.Sub(entry.FetchedAt) < seriesRefresh || now.Sub(attempts[entry.ID]) < time.Hour {
+		if h.source == nil || !seriesStale(*entry, now) || now.Sub(attempts[entry.ID]) < time.Hour {
 			continue
 		}
 		attempts[entry.ID] = now

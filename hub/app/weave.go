@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/jshauns81/library/hub/adapters"
 	"github.com/jshauns81/library/hub/poll"
@@ -69,13 +68,13 @@ type weaveBuilder struct {
 func (b *weaveBuilder) load(id int) store.CachedSeries {
 	entry, err := b.hub.db.GetSeries(b.ctx, id)
 	if errors.Is(err, store.ErrNotFound) || err == nil {
-		b.refresh(id, entry.FetchedAt)
+		b.refresh(id, entry)
 	}
 	return entry
 }
 
-func (b *weaveBuilder) refresh(id int, fetched time.Time) {
-	if b.hub.source != nil && poll.NowUTC(b.hub.clock).Sub(fetched) >= seriesRefresh {
+func (b *weaveBuilder) refresh(id int, entry store.CachedSeries) {
+	if b.hub.source != nil && seriesStale(entry, poll.NowUTC(b.hub.clock)) {
 		// Followed series already have their own daily refresh.
 		if followed, err := b.hub.db.Follows(b.ctx, id); err == nil && !followed {
 			err := b.hub.queueSeries(id)
@@ -147,7 +146,7 @@ func (b *weaveBuilder) memberWindow(entry store.CachedSeries, book adapters.Book
 func (h *Server) buildWeave(r *http.Request, who reader, state seriesReader, root store.CachedSeries, book adapters.Book) *weaveMap {
 	b := weaveBuilder{hub: h.series, ctx: r.Context(), keep: state.keeps}
 	if root.ID > 0 && !root.FetchedAt.IsZero() {
-		b.refresh(root.ID, root.FetchedAt)
+		b.refresh(root.ID, root)
 	}
 	lines := b.lines(root, book, r.URL.Query().Get("novels") == "1")
 	if !b.pending && len(lines) <= 1 {

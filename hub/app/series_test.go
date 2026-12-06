@@ -133,6 +133,46 @@ func TestFollowedCacheRefresh(t *testing.T) {
 	}
 }
 
+func TestOldRuleSeriesIsFetchedAgainOnDemand(t *testing.T) {
+	h, db := setupSeries(t)
+	entry := testSeries(t, 18, "Oz")
+	source := &fixtureDirectory{result: entry}
+	h.series.source = source
+	// An unfollowed Series an earlier release cached minutes ago.
+	old := entry
+	old.Picking = 0
+	if err := db.SaveSeries(t.Context(), old, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := h.series.lookup(t.Context(), entry.ID, true)
+	if err != nil || got.Name != "Oz" {
+		t.Fatalf("the cached copy was not served while it refreshes: %+v, %v", got, err)
+	}
+	select {
+	case id := <-h.series.loads:
+		if id != entry.ID {
+			t.Fatalf("queued Series %d", id)
+		}
+	default:
+		t.Fatal("an old-rule Series was not queued for fetching again")
+	}
+	if err := h.series.loadPreview(t.Context(), entry.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = db.GetSeries(t.Context(), entry.ID); err != nil || source.calls != 1 || got.Picking != adapters.SeriesPicking {
+		t.Fatalf("old-rule cache kept: calls = %d, picking = %d, err = %v", source.calls, got.Picking, err)
+	}
+	// Under the current rule a fresh copy is left alone, here and in the Weave.
+	h.series.loading = make(map[int]seriesLoad)
+	if _, err := h.series.lookup(t.Context(), entry.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	(&weaveBuilder{hub: h.series, ctx: t.Context()}).load(entry.ID)
+	if len(h.series.loads) != 0 {
+		t.Fatal("a current Series was queued again")
+	}
+}
+
 func TestBridgeItemID(t *testing.T) {
 	for _, tc := range []struct{ source, want string }{
 		{absID, "fixture-book"},

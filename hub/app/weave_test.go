@@ -26,7 +26,7 @@ func weaveTestMember(id int, title string, position float64, series ...int) adap
 }
 
 func weaveTestSeries(id int, name string, members ...adapters.SeriesBook) adapters.Series {
-	return adapters.Series{SeriesInfo: adapters.SeriesInfo{ID: id, Name: name}, Books: members}
+	return adapters.Series{SeriesInfo: adapters.SeriesInfo{ID: id, Name: name}, Books: members, Picking: adapters.SeriesPicking}
 }
 
 func weaveFixture() (adapters.Series, adapters.Series, adapters.Series, adapters.Series) {

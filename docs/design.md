@@ -191,6 +191,8 @@ before they reach Audiobookshelf.
   more widely than the Series whose name matched, and a Series | Book switch finds single Books, such as one outside
   any Series. A gold bar under the search shows each stage of a search. Series cached before 0.17.0 are fetched
   again.
+- **0.17.1** fetches again every Series an earlier release cached, not only Followed ones. A Series reached from a
+  search, a Series page or the Weave shows its old copy once while the current rule fetches it in the background.
 
 ## What's next
 
