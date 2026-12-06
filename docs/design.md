@@ -197,6 +197,9 @@ before they reach Audiobookshelf.
 - **0.17.2** lets Find ignore a leading "The" when it matches a Book's title or a Followed Series' name, as it
   already did for other Series names. A search for "eye of the world" opens the Series of The Eye of the World
   rather than a graphic novel's Series whose name matched.
+- **0.17.3** asks Hardcover for a title starting with "The" both with and without it, and joins the answers.
+  Hardcover's search can leave the novel out of "the eye of the world" and put it first for "eye of the world",
+  so a full title typed with its article now opens the novel's Series too.
 
 ## What's next
 

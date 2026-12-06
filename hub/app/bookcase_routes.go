@@ -946,6 +946,27 @@ func findKey(text string) string { return match.NormalizedTitle(text, "") }
 // leaves off: "eye of the world" names The Eye of the World.
 func bareKey(text string) string { return strings.TrimPrefix(findKey(text), "the ") }
 
+// catalogueBooks asks Hardcover for the Books a query names. Its search ranks
+// a title differently with a leading "The": "the eye of the world" can leave
+// out the novel that "eye of the world" puts first. So a query that starts
+// with "The" is asked both ways, and the second answer adds only the Books the
+// first lacked. Both modes then choose by readers, so the order does not matter.
+func catalogueBooks(ctx context.Context, finder bookFinder, query string) ([]adapters.Book, error) {
+	books, err := finder.FindBooks(ctx, query, findBookHits)
+	words := strings.Fields(query)
+	if len(words) < 2 || !strings.EqualFold(words[0], "the") {
+		return books, err
+	}
+	more, moreErr := finder.FindBooks(ctx, strings.Join(words[1:], " "), findBookHits)
+	for _, book := range more {
+		if !slices.ContainsFunc(books, func(seen adapters.Book) bool { return seen.ID == book.ID }) {
+			books = append(books, book)
+		}
+	}
+	// A Book from either answer is still worth showing when the other failed.
+	return books, errors.Join(err, moreErr)
+}
+
 // bestSeries picks the Series a query most plainly names.
 func bestSeries(query string, candidates []adapters.SeriesInfo) (adapters.SeriesInfo, bool) {
 	want := findKey(query)
@@ -1087,7 +1108,7 @@ func (h *Server) serveFind(w http.ResponseWriter, r *http.Request, cfg config, w
 		}
 		choice, found = bestSeries(query, append(candidates, known...))
 		if finder, ok := h.series.source.(bookFinder); ok {
-			books, err = finder.FindBooks(ctx, query, findBookHits)
+			books, err = catalogueBooks(ctx, finder, query)
 			booksAsked = true
 			if err != nil && r.Context().Err() == nil {
 				poll.LogFailure("search the catalogue for a Book", err)
@@ -1160,7 +1181,7 @@ func (h *Server) serveFind(w http.ResponseWriter, r *http.Request, cfg config, w
 	if result.Shelf == nil {
 		if finder, ok := h.series.source.(bookFinder); ok {
 			if !booksAsked {
-				books, err = finder.FindBooks(ctx, query, findBookHits)
+				books, err = catalogueBooks(ctx, finder, query)
 				if err != nil && r.Context().Err() == nil {
 					poll.LogFailure("search the catalogue for a Book", err)
 				}

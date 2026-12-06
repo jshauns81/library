@@ -602,8 +602,10 @@ func TestTitleSeriesOpensTheSeriesOfTheBookNamed(t *testing.T) {
 type bookSearchSource struct {
 	*fixtureDirectory
 	books    []adapters.Book
+	byText   map[string][]adapters.Book // when set, the Books each search text finds
 	searches int
 	asked    []int
+	texts    []string
 }
 
 func (s *bookSearchSource) Search(ctx context.Context, query string) ([]adapters.SeriesInfo, error) {
@@ -611,9 +613,53 @@ func (s *bookSearchSource) Search(ctx context.Context, query string) ([]adapters
 	return s.fixtureDirectory.Search(ctx, query)
 }
 
-func (s *bookSearchSource) FindBooks(_ context.Context, _ string, count int) ([]adapters.Book, error) {
+func (s *bookSearchSource) FindBooks(_ context.Context, text string, count int) ([]adapters.Book, error) {
 	s.asked = append(s.asked, count)
-	return s.books[:min(count, len(s.books))], nil
+	s.texts = append(s.texts, text)
+	books := s.books
+	if s.byText != nil {
+		books = s.byText[text]
+	}
+	return books[:min(count, len(books))], nil
+}
+
+// Hardcover ranks a title differently with its leading "The": the novel can
+// be missing from one answer and first in the other.
+func TestFindAsksForATitleWithAndWithoutItsArticle(t *testing.T) {
+	h, _ := caseFixture(t)
+	var comic, novel []adapters.Book
+	if err := json.Unmarshal([]byte(`[{"id":301,"title":"The Lantern Road: The Graphic Novel","users_count":40,
+		"contributions":[{"author":{"name":"Bea Example"}}],"editions":[{"isbn_13":"9780000000040"}]}]`), &comic); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`[{"id":302,"title":"The Lantern Road","users_count":9000,
+		"contributions":[{"author":{"name":"Ada Example"}}],"editions":[{"isbn_13":"9780000000057"}]},
+		{"id":301,"title":"The Lantern Road: The Graphic Novel","users_count":40,
+		"contributions":[{"author":{"name":"Bea Example"}}],"editions":[{"isbn_13":"9780000000040"}]}]`), &novel); err != nil {
+		t.Fatal(err)
+	}
+	source := &bookSearchSource{fixtureDirectory: h.series.source.(*fixtureDirectory),
+		byText: map[string][]adapters.Book{"The Lantern Road": comic, "Lantern Road": novel}}
+	h.series.source = source
+	res := caseRequest(t, h, http.MethodGet, "/api/find?q=The+Lantern+Road&book=1", "test-admin", true, nil)
+	var found findResult
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &found) != nil {
+		t.Fatalf("Book search = %d %s", res.Code, res.Body)
+	}
+	if !slices.Equal(source.texts, []string{"The Lantern Road", "Lantern Road"}) {
+		t.Fatalf("searched the catalogue for %q", source.texts)
+	}
+	// Each Book once, the most read first.
+	if !slices.Equal(found.Hits, []string{"h302", "h301"}) {
+		t.Fatalf("Book search hits = %v", found.Hits)
+	}
+
+	// A title without an article is asked once.
+	source.texts = nil
+	caseRequest(t, h, http.MethodGet, "/api/find?q=Lantern+Road&book=1", "test-admin", true, nil)
+	if !slices.Equal(source.texts, []string{"Lantern Road"}) {
+		t.Fatalf("searched the catalogue for %q", source.texts)
+	}
 }
 
 func TestSingleBooksKeepsAuthorsWhoShareASurname(t *testing.T) {
@@ -679,10 +725,11 @@ func TestBookModeFindsSingleEnglishBooks(t *testing.T) {
 	}
 
 	// Series mode reads as deep a list as Book mode: the novel a Series of
-	// adaptations is named after can rank below its comic issues.
+	// adaptations is named after can rank below its comic issues. A title
+	// with "The" is asked with and without it in each mode.
 	caseRequest(t, h, http.MethodGet, "/api/find?q=the+lantern+road", "test-admin", true, nil)
-	if !slices.Equal(source.asked, []int{findBookHits, findBookHits}) {
-		t.Fatalf("Find asked for %v Books, want %d in both modes", source.asked, findBookHits)
+	if !slices.Equal(source.asked, []int{findBookHits, findBookHits, findBookHits, findBookHits}) {
+		t.Fatalf("Find asked for %v Books, want %d twice in both modes", source.asked, findBookHits)
 	}
 
 	// A Book whose ISBNs are all in another language is never asked for.
