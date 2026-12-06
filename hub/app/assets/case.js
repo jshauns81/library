@@ -108,9 +108,13 @@ function tabsHTML(b, big) {
   }).join('');
 }
 const absent = b => ['look', 'fail', 'offer', 'gap', 'soon', 'dl'].includes(state(b));
+/* The Reader's place: three quarters of a circle around the number. It starts lower left, arcs over the top and is
+   full at lower right, so the gap at the bottom reads as the open end. pathLength makes the dash a percentage. */
+const ARC = 'M9.39 30.61A15 15 0 1 1 30.61 30.61';
+const gauge = b => { const p = Math.max(0, Math.min(100, Math.round(b.reading || 0))); return p ? `<span class="gauge${p > 99 ? ' full' : ''}" role="img" aria-label="${p}% through"><svg viewBox="0 0 40 40" aria-hidden="true"><path class="g-tr" d="${ARC}" pathLength="100"/><path class="g-ar" d="${ARC}" pathLength="100" stroke-dasharray="${p} 100"/></svg><b>${p}<i>%</i></b></span>` : ''; };
 function face(b, big) {
   return `<div class="face bk${big ? ' big' : ''}" data-id="${esc(b.id)}" data-s="${vars(b)}--p:${b.reading || 0}%">
-    <button class="cv${absent(b) ? ' ghosted' : ''}" data-open aria-label="${esc(b.title)}">${coverHTML(b)}</button>${b.reading ? '<i class="mark"></i>' : ''}${big ? '' : `<span class="tabs">${tabsHTML(b)}</span>`}</div>`;
+    <button class="cv${absent(b) ? ' ghosted' : ''}" data-open aria-label="${esc(b.title)}">${coverHTML(b)}</button>${gauge(b)}${big ? '' : `<span class="tabs">${tabsHTML(b)}</span>`}</div>`;
 }
 function spine(b, o = {}) {
   const s = state(b), l = look(b), f = o.fit, hf = half(b), st = o.full ? b.title : b.st || b.title;
@@ -120,9 +124,10 @@ function spine(b, o = {}) {
   let x = '', extra = `--w:${w}px;`;
   if (s === 'dl') extra += `--p:${b.dl || 30}%;`;
   if (s === 'fail') x = '<i class="em">' + ICON.ember + '</i>';
+  if (s === 'read') x = gauge(b);
   if (s === 'ask') { x = '<i class="slip"></i>'; extra += `--lean:${Math.round(l.h * 1.25 * .16)}px;`; }
   const text = s === 'soon' ? esc(b.soon) : esc(st), nw = o.nw ? ' nw' : '';
-  const cls = `${fam(b)} d${l.d} ${s === 'read' ? 'here' : s}${wd ? ' wide' : ''}`, fs = f ? ` data-s="font-size:${f.fs}px"` : '';
+  const cls = `${fam(b)} d${l.d} ${s === 'read' ? 'here at' : s}${wd ? ' wide' : ''}`, fs = f ? ` data-s="font-size:${f.fs}px"` : '';
   const num = b.num ? `<i class="n">${esc(b.num)}</i>` : '';
   if (s === 'offer')
     return `<span class="sp bk${nw} ${cls}" data-id="${esc(b.id)}" data-s="${vars(b, extra)}"><button class="plus" data-get aria-label="Get ${esc(b.title)}">${ICON.plus}</button><button class="tb" data-open aria-label="${esc(b.title)}"><span class="t"${fs}>${text}</span></button></span>`;
@@ -430,7 +435,7 @@ function panel(b) {
   if (s === 'offer') acts = `<button class="btn gold" data-act="get">Get it</button>`;
   const ghost = ['look', 'fail', 'offer', 'gap', 'soon', 'dl'].includes(s);
   const link = sh && sh.connected ? `<a class="quiet" href="${esc(sh.connected)}">${ICON.web}Connected series</a>` : '';
-  return `<div class="p-top"><div class="p-cv${ghost ? ' ghosted' : ''}${s === 'fail' ? ' failed' : ''}">${coverHTML(b)}${b.reading ? `<i class="mark" data-s="--p:${b.reading}%"></i>` : ''}</div>
+  return `<div class="p-top"><div class="p-cv${ghost ? ' ghosted' : ''}${s === 'fail' ? ' failed' : ''}">${coverHTML(b)}${gauge(b)}</div>
     <div class="p-id"><h2>${esc(b.title)}</h2><p>${esc(b.author || '')}</p>${where}</div></div>${ticks}${say}<div class="acts">${acts}</div>${link}`;
 }
 function pull(id, el) {
