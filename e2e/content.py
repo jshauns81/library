@@ -305,6 +305,20 @@ def _epub(book: Book, target: Path, cover: Path) -> None:
             archive.writestr(name if "/" in name else f"OEBPS/{name}", text, **deflated)
 
 
+def build_one(book: Book, target: Path) -> Path:
+    """Make one Book's files in target, replacing whatever is there."""
+    shutil.rmtree(target, ignore_errors=True)
+    target.mkdir(parents=True)
+    cover = target / "cover.jpg"
+    _cover(book, cover)
+    if book.kind == "epub":
+        _epub(book, target, cover)
+        cover.unlink()
+    else:
+        _audiobook(book, target)
+    return target
+
+
 def build(root: Path) -> dict[str, Path]:
     """Make every Book under root/<audio|ebook>/<library>/ and return key -> folder.
 
@@ -320,15 +334,7 @@ def build(root: Path) -> dict[str, Path]:
             marker = root / ".done" / hashlib.sha256(book.key.encode()).hexdigest()[:24]
             if marker.exists():
                 continue
-            shutil.rmtree(target, ignore_errors=True)
-            target.mkdir(parents=True)
-            cover = target / "cover.jpg"
-            _cover(book, cover)
-            if book.kind == "epub":
-                _epub(book, target, cover)
-                cover.unlink()
-            else:
-                _audiobook(book, target)
+            build_one(book, target)
             marker.write_text(json.dumps({"key": book.key}) + "\n")
     return built
 
