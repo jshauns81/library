@@ -25,8 +25,10 @@ changes.
 - Commit as `library maintainers` with a `users.noreply.github.com` address (check `git config` first).
 - Before pushing, run what CI runs: from `hub/`, `gofmt -l .`, `go vet ./...`,
   `go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...` and `go test -race ./...`; from the root,
-  `docker compose --env-file .env.example -f stack/compose.yaml config -q` (with placeholder secrets),
-  `docker build hub/` and `bash scripts/leak-scan.sh`.
+  `docker compose --env-file .env.example -f stack/compose.yaml config -q` (with placeholder secrets), the same for
+  `-f relay/compose.yaml`, `docker build hub/` and `bash scripts/leak-scan.sh`.
+- CI does not run the browser checks in `scripts/` (`*-click-test.js`, `shell-check.js`) or the test stack in `e2e/`.
+  Run the ones that cover what you changed; [e2e/README.md](e2e/README.md) explains the test stack.
 - New settings go in `.env.example` (placeholders, secrets empty) and `stack/compose.yaml`.
 - Open pull requests; merge by rebasing and fast-forwarding `main` ([ADR 0011](docs/adr/0011-fast-forward-merges.md)).
   Release with an annotated `vX.Y.Z` tag in UTC; the image publishes to GHCR.

@@ -31,6 +31,10 @@ address. A header sent from the LAN to BookBridge's published port is rejected a
 - `relay/`: the `seedbox-relay` stack (nginx template; `SEEDBOX_HOST` is substituted at container start).
 - `hub/`: the hub image source.
 - `authentik/`: idempotent provider/app setup.
+- `e2e/`: a test stack with every Service and synthetic Books, used to photograph each screen.
+- `scripts/`: the leak scan, headless-browser checks of the bookcase, player and app shell, and the post-release
+  live check.
+- `.github/workflows/`: CI on GitHub-hosted runners and the release that publishes the image.
 - `docs/operations.md`: settings that live inside app databases, verification commands and gotchas.
 
 

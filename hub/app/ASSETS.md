@@ -24,6 +24,9 @@ repository (https://github.com/google/fonts, under `ofl/`).
 `dragon.webp` with a transparent background and rebuild. The page sizes it by height, so any proportions work, and
 the versioned asset URL changes with the file.
 
+`assets/dragon-32.webp` is the browser tab icon on every page, and `assets/dragon-192.webp` is the mark at the top of
+the Workshop. Draw both again from `dragon.webp` when it changes.
+
 # The app icons
 
 `assets/icon-180.png`, `icon-192.png`, `icon-512.png` and `icon-maskable-512.png` are drawn from `assets/dragon.webp`
