@@ -303,6 +303,13 @@ func (f *fakeServices) grimmory(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "bad", http.StatusBadRequest)
 			return
 		}
+		// As Grimmory 3.5.1: a user is never left with no library.
+		if len(update.Libraries) == 0 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"message":"At least one library must be assigned.","status":400}`)
+			return
+		}
 		id, _ := strconv.Atoi(strings.TrimPrefix(path, "/api/v1/users/"))
 		for _, user := range f.grimUsers {
 			if user.id == id {

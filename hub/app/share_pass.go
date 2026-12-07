@@ -661,7 +661,11 @@ func (p *sharePass) shareLibrary(folder, parent, kind string, seriesID int) (sto
 		}
 	}
 	if entry.Library == "" {
-		made, err := p.s.grimmory.CreateLibrary(p.ctx, shareLibraryName(folder), folder)
+		name := shareLibraryName(folder)
+		if kind == shareEmpty {
+			name = shareEmptyName
+		}
+		made, err := p.s.grimmory.CreateLibrary(p.ctx, name, folder)
 		if err != nil {
 			return store.ShareLibrary{}, err
 		}
@@ -673,6 +677,33 @@ func (p *sharePass) shareLibrary(folder, parent, kind string, seriesID int) (sto
 	}
 	p.w.shareLibs[entry.Library] = entry
 	return entry, nil
+}
+
+// shareEmpty is the kind of the one library the hub keeps with no Book in
+// it, and shareEmptyName what Grimmory calls it.
+const (
+	shareEmpty     = "empty"
+	shareEmptyName = "Book Hoard: nothing Shared"
+)
+
+// emptyLibrary returns the library that holds nothing, making it when it
+// is not there. Grimmory refuses to leave a user with no library at all, so
+// a Reader whose last library is taken away is assigned this one in its
+// place: a folder of the hub's own name that no Book is ever filed in. It
+// is kept among the Share libraries, so it is never the household's and is
+// never offered to be Shared.
+func (p *sharePass) emptyLibrary() (int, error) {
+	folder := path.Join("/", p.s.roots[grimmoryID], ".book-hoard-nothing-shared")
+	for _, library := range p.w.shareLibs {
+		if _, listed := p.w.libraries[libraryKey{grimmoryID, library.Library}]; library.Kind == shareEmpty && listed {
+			return strconv.Atoi(library.Library)
+		}
+	}
+	library, err := p.shareLibrary(folder, "", shareEmpty, 0)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(library.Library)
 }
 
 // applyGrimmory makes the Share libraries that are missing, pairs each
@@ -888,9 +919,20 @@ func (p *sharePass) applyGrimmory() error {
 				keep[id] = true
 			}
 		}
-		want := slices.Sorted(maps.Keys(keep))
 		have := slices.Clone(entry.user.Libraries)
 		slices.Sort(have)
+		if len(keep) == 0 && len(have) > 0 {
+			// Grimmory never leaves a user with no library: the one that holds nothing takes their place.
+			id, err := p.emptyLibrary()
+			if err != nil || id <= 0 {
+				entry.failed = true
+				problems = append(problems, cmp.Or(err, error(adapters.Failure{Code: "invalid_response"})))
+				continue
+			}
+			keep[id] = true
+			own = []string{strconv.Itoa(id)}
+		}
+		want := slices.Sorted(maps.Keys(keep))
 		if !slices.Equal(slices.Compact(have), want) {
 			if err := p.s.grimmory.Assign(p.ctx, entry.user.ID, want); err != nil {
 				entry.failed = true
