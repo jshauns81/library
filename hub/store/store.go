@@ -385,6 +385,11 @@ var migrations = []string{`
 		last_ok INTEGER NOT NULL DEFAULT 0,
 		failures INTEGER NOT NULL DEFAULT 0
 	);
+`, `
+	-- What a copy is called, so a Book that is here for a Reader can stand on
+	-- their bookcase before anybody has opened it.
+	ALTER TABLE library_copies ADD COLUMN title TEXT NOT NULL DEFAULT '';
+	ALTER TABLE library_copies ADD COLUMN author TEXT NOT NULL DEFAULT '';
 `}
 
 const LazyLibrarianID = "lazylibrarian"

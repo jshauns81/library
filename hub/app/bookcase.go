@@ -579,6 +579,7 @@ func (h *Server) bookcase(r *http.Request, cfg config, who reader, services []se
 	copies := b.access.mine(h.personalCopies(cfg, who, services))
 	if h.series == nil {
 		b.loose(buildContinue(copies, seriesReader{}, nil, nil, services), nil, nil, nil)
+		b.standing(nil, nil)
 		return b.finish(nil), nil
 	}
 	var err error
@@ -623,11 +624,20 @@ func (h *Server) bookcase(r *http.Request, cfg config, who reader, services []se
 		}
 	}
 
+	// The Books that stand for a Reader the hub set up whether or not they
+	// have opened them: their Personal library and what is Shared by name.
+	theirs := make(map[int]bool)
+	if len(b.access.stand) > 0 {
+		matched := matchesByCopy(b.reader.matches)
+		for _, copy := range b.access.stand {
+			theirs[matched[copyKey{copy.Source, copy.ItemID}].BookID] = true
+		}
+	}
 	shelved := make(map[int]bool)
 	for _, series := range followed {
 		shelf := caseShelf{ID: strconv.Itoa(series.ID), Name: caseSeriesName(series.Name), Style: caseStyle(series.ID)}
 		of := caseSeriesLength(series)
-		live, unfinished, held := false, false, false
+		live, unfinished, held, waiting := false, false, false, false
 		var members []*caseBook
 		for _, member := range series.Books {
 			if _, reading := b.reading[member.Book.ID]; member.Compilation && !reading || !member.Book.English() {
@@ -640,13 +650,24 @@ func (h *Server) bookcase(r *http.Request, cfg config, who reader, services []se
 			}
 			live = live || book.Reading > 0 || book.Fail != "" || (book.Soon == "" && book.arriving())
 			unfinished = unfinished || (!book.Finished && book.Soon == "")
-			held = held || book.Ebook == caseHave || book.Audio == caseHave
+			here := book.Ebook == caseHave || book.Audio == caseHave
+			held = held || here
+			waiting = waiting || here && !book.Finished && theirs[member.Book.ID]
 		}
 		if !b.access.shelf(series.ID, held) {
 			continue
 		}
-		if !live && !(unfinished && !shelf.Last.IsZero() && b.now.Sub(shelf.Last) < caseQuietAfter) {
+		// A Book put there for a Reader, and not finished, stands whether or
+		// not they have opened it.
+		if !live && !waiting && !(unfinished && !shelf.Last.IsZero() && b.now.Sub(shelf.Last) < caseQuietAfter) {
 			continue
+		}
+		if b.access.limited && !b.access.follows[series.ID] {
+			// Of a Series they do not follow, only what is theirs: the rest
+			// of it is not here for them.
+			members = slices.DeleteFunc(members, func(book *caseBook) bool {
+				return book.Ebook != caseHave && book.Audio != caseHave && book.Reading == 0 && !book.arriving()
+			})
 		}
 		if b.admin {
 			shelf.Connected = weaveURL(seriesPath(series.ID), true) + "#weave"
@@ -666,6 +687,7 @@ func (h *Server) bookcase(r *http.Request, cfg config, who reader, services []se
 	}
 	b.loose(cards, journeys, canonical, shelved)
 	b.directory(directory, shelved)
+	b.standing(followed, shelved)
 	b.blackLibrary()
 	return b.finish(followed), nil
 }
@@ -692,6 +714,95 @@ func (b *caseBuilder) directory(directory map[int]adapters.Book, shelved map[int
 		b.fill(book, id)
 		b.view.Books[key] = book
 		loose.Books = append(loose.Books, key)
+	}
+}
+
+// standing stands the Books that are here for a Reader the hub set up and
+// that no shelf holds yet: a Book outside every followed Series, and a copy
+// the hub has not tied to a Hardcover Book. The two Formats of such a copy
+// are one Book when their titles and authors agree.
+func (b *caseBuilder) standing(followed []store.CachedSeries, shelved map[int]bool) {
+	if len(b.access.stand) == 0 {
+		return
+	}
+	inSeries := make(map[int]bool)
+	for _, series := range followed {
+		for _, member := range series.Books {
+			inSeries[member.Book.ID] = true
+		}
+	}
+	titled := make(map[string]*caseBook)
+	name := func(title, author string) string {
+		return findKey(title) + "\x00" + strings.ToLower(strings.TrimSpace(author))
+	}
+	for id, book := range b.view.Books {
+		if strings.HasPrefix(id, "c") {
+			titled[name(book.Title, book.Author)] = book
+		}
+	}
+	matched := matchesByCopy(b.reader.matches)
+	var ids []string
+	for _, copy := range b.access.stand {
+		if id := matched[copyKey{copy.Source, copy.ItemID}].BookID; id != 0 {
+			key := caseHardcoverID(id)
+			// A Book of a followed Series stands on its shelf, or is finished.
+			if _, exists := b.view.Books[key]; exists || shelved[id] || inSeries[id] {
+				continue
+			}
+			book := &caseBook{ID: key, Title: caseTitle(copy.Title), Author: copy.Author, Variety: caseVariety(copy.Title)}
+			if entry, found := b.h.caseCatalogBook(b.ctx, id); found {
+				book.Title, book.Author, book.Pages = caseTitle(entry.Title), strings.Join(entry.Authors, ", "), entry.Pages
+				book.Variety = caseVariety(entry.Title)
+			}
+			if book.Title == "" {
+				continue
+			}
+			book.Spine = book.Title
+			b.fill(book, id)
+			if book.Finished || book.Ebook != caseHave && book.Audio != caseHave {
+				continue
+			}
+			b.view.Books[key] = book
+			ids = append(ids, key)
+			continue
+		}
+		title := caseTitle(copy.Title)
+		if title == "" {
+			if title = strings.TrimSpace(copy.Title); title == "" {
+				continue
+			}
+		}
+		key := caseCopyID(copyKey{copy.Source, copy.ItemID})
+		if _, exists := b.view.Books[key]; exists {
+			continue
+		}
+		book := titled[name(title, copy.Author)]
+		if book == nil {
+			book = &caseBook{ID: key, Title: title, Spine: title, Author: copy.Author, Ebook: caseNone, Audio: caseNone,
+				Variety: caseVariety(copy.Title), Cover: "/covers/" + key}
+			b.h.shelf.show(key, copy.Title, copy.Author)
+			titled[name(title, copy.Author)] = book
+			b.view.Books[key] = book
+			ids = append(ids, key)
+		}
+		link := ""
+		for _, tile := range b.services {
+			if tile.ID == copy.Source {
+				link = itemLink(tile, copy.ReaderItem)
+			}
+		}
+		switch {
+		case copy.Source == absID && book.Audio != caseHave:
+			book.Audio, book.Listen = caseHave, link
+			book.Play = b.playItem([]store.BookMatch{{Source: absID, ItemID: copy.ItemID, Audiobook: "owned"}})
+		case copy.Source == grimmoryID && book.Ebook != caseHave:
+			book.Ebook, book.Read = caseHave, link
+			book.Open = b.openItem([]store.BookMatch{{Source: grimmoryID, ItemID: copy.ItemID, Ebook: "owned"}})
+		}
+	}
+	if len(ids) > 0 {
+		shelf := b.shelf(caseLooseShelf)
+		shelf.Books = append(shelf.Books, ids...)
 	}
 }
 

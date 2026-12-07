@@ -36,7 +36,7 @@ func TestAudiobookshelfLibraryCopiesReadsEveryPage(t *testing.T) {
 			if n == 202 {
 				tags = `null`
 			}
-			results = append(results, fmt.Sprintf(`{"id":"item-%d","libraryId":"lib-household","relPath":"Marrow Quill/Book %d","media":{"tags":%s,"metadata":{"title":"Synthetic %d"}}}`, n, n, tags, n))
+			results = append(results, fmt.Sprintf(`{"id":"item-%d","libraryId":"lib-household","relPath":"Marrow Quill/Book %d","media":{"tags":%s,"metadata":{"title":"Synthetic %d","authorName":"Marrow Quill"}}}`, n, n, tags, n))
 		}
 		fmt.Fprintf(w, `{"results":[%s],"total":203,"limit":200,"page":%s}`, strings.Join(results, ","), r.URL.Query().Get("page"))
 	}))
@@ -49,7 +49,8 @@ func TestAudiobookshelfLibraryCopiesReadsEveryPage(t *testing.T) {
 	if err != nil || len(copies) != 203 {
 		t.Fatalf("copies = %d, error = %v", len(copies), err)
 	}
-	if want := (ABSCopy{ID: "item-201", Library: "lib-household", Folder: "Marrow Quill/Book 201", Tags: []string{"hoard:lib:1a2b3c4d", "favourite"}}); !reflect.DeepEqual(copies[201], want) {
+	if want := (ABSCopy{ID: "item-201", Library: "lib-household", Folder: "Marrow Quill/Book 201", Tags: []string{"hoard:lib:1a2b3c4d", "favourite"},
+		Title: "Synthetic 201", Author: "Marrow Quill"}); !reflect.DeepEqual(copies[201], want) {
 		t.Errorf("a tagged Book = %+v", copies[201])
 	}
 	if copies[202].Tags == nil || len(copies[202].Tags) != 0 {

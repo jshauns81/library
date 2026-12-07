@@ -289,3 +289,117 @@ func TestAPartReadBookLeavesTheCaseWhenItIsUnShared(t *testing.T) {
 		t.Errorf("a Reader the hub never set up lost their place: %+v", book)
 	}
 }
+
+// shelvesOf lists a case's shelves as "id: book book".
+func shelvesOf(view caseView) []string {
+	var shelves []string
+	for _, shelf := range view.Shelves {
+		shelves = append(shelves, shelf.ID+": "+strings.Join(shelf.Books, " "))
+	}
+	slices.Sort(shelves)
+	return shelves
+}
+
+func TestWhatIsHereForAReaderStandsOnTheirCase(t *testing.T) {
+	h, _, fake, _ := accessFixture(t)
+	adminBefore, unmanagedBefore := caseModel(t, h, "test-admin", true), caseModel(t, h, "reader-nine", false)
+	expect := func(what, username string, want ...string) caseView {
+		t.Helper()
+		view := caseModel(t, h, username, false)
+		if got := shelvesOf(view); !slices.Equal(got, want) {
+			t.Errorf("%s: shelves = %q, want %q", what, got, want)
+		}
+		return view
+	}
+	// reader-two follows nothing, has opened nothing and holds nothing: the
+	// Series the household follows is idle for them.
+	expect("nothing Shared", "reader-two")
+
+	// One Book of that Series, unopened: its shelf stands with that Book and
+	// none of the Series' other titles.
+	audio := give(t, h, map[string]string{"reader": "reader-two", "kind": "book", "format": "audiobook", "book": "h101"})
+	pass(t, h, fake)
+	view := expect("an unstarted Book of an idle Series", "reader-two", "17: h101")
+	if book := view.Books["h101"]; book.Audio != caseHave || book.Ebook != caseNone || book.Reading != 0 || book.Listen == "" {
+		t.Errorf("the Shared Book: %+v", book)
+	}
+	if len(view.Books) != 1 {
+		t.Errorf("the case holds %d Books, one is Shared", len(view.Books))
+	}
+
+	// A Book outside every Series stands on the shelf of loose Books.
+	ebook := give(t, h, map[string]string{"reader": "reader-two", "kind": "book", "format": "ebook", "book": "h900"})
+	pass(t, h, fake)
+	pass(t, h, fake)
+	view = expect("a Book outside any Series", "reader-two", "17: h101", "loose: h900")
+	if book := view.Books["h900"]; book.Ebook != caseHave || book.Audio != caseNone || book.Title != "Ebook 13" {
+		t.Errorf("the Shared Book outside a Series: %+v", book)
+	}
+
+	// Un-sharing takes each off the case at once.
+	take(t, h, audio)
+	expect("the Series Book un-shared", "reader-two", "loose: h900")
+	take(t, h, ebook)
+	expect("both un-shared", "reader-two")
+	pass(t, h, fake)
+
+	// A whole Series: every Book of it the household holds, and no other.
+	series := give(t, h, map[string]string{"reader": "reader-two", "kind": "series", "format": "both", "series": "17"})
+	for range 3 {
+		pass(t, h, fake)
+	}
+	view = expect("a whole Series", "reader-two", "17: h101 h104")
+	if book := view.Books["h101"]; book.Ebook != caseHave || book.Audio != caseHave {
+		t.Errorf("the first Book of the Shared Series: %+v", book)
+	}
+	if book := view.Books["h104"]; book.Ebook != caseHave || book.Audio != caseNone {
+		t.Errorf("the Book held only as an ebook: %+v", book)
+	}
+	shares, err := h.db.Shares(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, share := range shares {
+		if share.ID >= series && share.EndedAt.IsZero() {
+			take(t, h, share.ID)
+		}
+	}
+	expect("the Series un-shared", "reader-two")
+
+	// A Personal library stands too. The hub ties reader-one's two copies to
+	// one Book of the Series.
+	expect("a Personal library", "reader-one", "17: h104")
+
+	// A whole library is not listed Book by Book: the case never lists a library.
+	give(t, h, map[string]string{"reader": "reader-two", "kind": "library", "source": grimmoryID, "library": "1"})
+	pass(t, h, fake)
+	expect("a whole library", "reader-two")
+
+	// An Admin's case and that of a Reader the hub never set up are as they were.
+	if after := caseModel(t, h, "test-admin", true); !reflect.DeepEqual(after, adminBefore) {
+		t.Errorf("an Admin's case changed: %+v, was %+v", after, adminBefore)
+	}
+	if after := caseModel(t, h, "reader-nine", false); !reflect.DeepEqual(after, unmanagedBefore) {
+		t.Errorf("the case of a Reader the hub never set up changed")
+	}
+}
+
+func TestACopyTheHubHasNotMatchedStandsByItsOwnTitle(t *testing.T) {
+	// In shareFixture no copy in reader-one's Personal library is tied to a Hardcover Book.
+	h, _, fake := shareFixture(t)
+	settle(t, h, fake)
+	view := caseModel(t, h, "reader-one", false)
+	if got := shelvesOf(view); !slices.Equal(got, []string{"loose: cabs:one-audio cgrimmory:21"}) {
+		t.Fatalf("shelves = %q", got)
+	}
+	audio, ebook := view.Books["cabs:one-audio"], view.Books["cgrimmory:21"]
+	if audio.Title != "Audiobook one-audio" || audio.Audio != caseHave || audio.Ebook != caseNone || audio.Listen == "" || audio.Cover != "/covers/cabs:one-audio" {
+		t.Errorf("the audiobook: %+v", audio)
+	}
+	if ebook.Title != "Ebook 21" || ebook.Ebook != caseHave || ebook.Audio != caseNone {
+		t.Errorf("the ebook: %+v", ebook)
+	}
+	if cover := caseRequest(t, h, http.MethodGet, "/covers/cabs:one-audio", "reader-one", false, nil); cover.Code == http.StatusBadRequest {
+		t.Errorf("the cover of a standing copy = %d", cover.Code)
+	}
+}

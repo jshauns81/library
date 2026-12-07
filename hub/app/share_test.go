@@ -133,7 +133,7 @@ func (f *fakeServices) abs(w http.ResponseWriter, r *http.Request) {
 		for _, item := range f.absItems {
 			if item.library == library {
 				results = append(results, map[string]any{"id": item.id, "libraryId": item.library, "relPath": item.folder,
-					"media": map[string]any{"tags": item.tags}})
+					"media": map[string]any{"tags": item.tags, "metadata": map[string]string{"title": "Audiobook " + item.id, "authorName": "A Synthetic Author"}}})
 			}
 		}
 		writeJSON(w, map[string]any{"total": len(results), "results": results})
@@ -263,7 +263,7 @@ func (f *fakeServices) grimmory(w http.ResponseWriter, r *http.Request) {
 		books := []map[string]any{}
 		for _, book := range f.grimBooks {
 			if book.library == id {
-				entry := map[string]any{"id": book.id}
+				entry := map[string]any{"id": book.id, "metadata": map[string]any{"title": "Ebook " + strconv.Itoa(book.id), "authors": []string{"A Synthetic Author"}}}
 				if book.file != "" {
 					entry["primaryFile"] = map[string]string{"filePath": book.file, "bookType": "EPUB"}
 				}

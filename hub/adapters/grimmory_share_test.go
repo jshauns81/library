@@ -25,7 +25,7 @@ func TestGrimmoryShareCalls(t *testing.T) {
 		switch route {
 		case "GET /api/v1/libraries/21/book":
 			fmt.Fprint(w, `[
-				{"id":31,"libraryId":21,"metadata":{"title":"Ember Ledger"},
+				{"id":31,"libraryId":21,"metadata":{"title":"Ember Ledger","authors":["Marrow Quill"]},
 				 "primaryFile":{"id":9,"fileName":"Ember Ledger.epub","filePath":"/books/household/Marrow Quill/Ember Ledger/Ember Ledger.epub","bookType":"EPUB"}},
 				{"id":32,"libraryId":21,"metadata":{"title":"Lost"},"primaryFile":null}]`)
 		case "GET /api/v1/libraries/22/book":
@@ -47,8 +47,9 @@ func TestGrimmoryShareCalls(t *testing.T) {
 	ctx := t.Context()
 	copies, err := admin.LibraryBooks(ctx, 21)
 	want := []GrimmoryCopy{
-		{ID: 31, Library: 21, File: "/books/household/Marrow Quill/Ember Ledger/Ember Ledger.epub", Type: "EPUB"},
-		{ID: 32, Library: 21},
+		{ID: 31, Library: 21, File: "/books/household/Marrow Quill/Ember Ledger/Ember Ledger.epub", Type: "EPUB",
+			Title: "Ember Ledger", Authors: []string{"Marrow Quill"}},
+		{ID: 32, Library: 21, Title: "Lost"},
 	}
 	if err != nil || !reflect.DeepEqual(copies, want) {
 		t.Fatalf("copies = %+v, error = %v", copies, err)
