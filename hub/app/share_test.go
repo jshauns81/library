@@ -161,6 +161,13 @@ func (f *fakeServices) abs(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "bad", http.StatusBadRequest)
 			return
 		}
+		// Audiobookshelf writes none of a batch that names a Book it does not have.
+		for _, update := range updates {
+			if !slices.ContainsFunc(f.absItems, func(item *fakeABSItem) bool { return item.id == update.ID }) {
+				http.Error(w, "Not all library items found", http.StatusNotFound)
+				return
+			}
+		}
 		for _, update := range updates {
 			for _, item := range f.absItems {
 				if item.id == update.ID {
