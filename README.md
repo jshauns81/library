@@ -38,7 +38,7 @@ These screenshots use a synthetic household and book catalogue.
 
 ## Hub configuration
 
-Defaults below are for the hub process. The supplied Compose stack defaults `HUB_TRUSTED_PROXIES` to `SSO_PROXY_IP/32` and supplies Service addresses from the deployment environment. Required settings for each optional connection apply only when you enable it.
+Defaults below are for the hub process. The supplied Compose stack defaults `HUB_TRUSTED_PROXIES` to `SSO_PROXY_IP/32` and supplies Service addresses from the deployment environment. Required settings for each optional connection apply only when you enable it. Durations use Go syntax such as `90m` or `72h`, must be above zero and may be at most 365 days. The hub refuses to start when a duration, `HUB_KEEPER_MODE`, `GRIMMORY_BOOKDROP`, `HUB_LISTEN_JOIN_BYTES` or `HUB_SECRET_KEY` has a value it cannot use. This table is the only list of hub settings; other docs link here.
 
 | Environment variable | Required? | Default | Purpose |
 |---|---|---|---|
@@ -78,6 +78,9 @@ Defaults below are for the hub process. The supplied Compose stack defaults `HUB
 | `HARDCOVER_TOKEN` | Required for search and Series refresh | Empty | Access token for the Hardcover catalogue. |
 | `BL_CATALOG_URL` | Optional | Empty | BL Catalog base URL. It names and orders Warhammer shelves and supplies their covers. |
 | `LAZYLIBRARIAN_BOOK_IDS` | Optional | Empty | Set to `hardcover` when LazyLibrarian names Books by Hardcover Book ID, so the bookcase can ask for a Book LazyLibrarian has no record of. |
+| `OLLAMA_URL` | Optional | Empty | Native API base of a local Ollama host reachable from the hub. Empty leaves Proposals to rules and questions alone. See [Ollama Proposals](docs/operations.md#ollama-proposals). |
+| `OLLAMA_MODEL` | Required for Ollama | Empty | Installed name of a local chat model that supports structured output, including its tag. |
+| `OLLAMA_EMBED_MODEL` | Required for Ollama | Empty | Installed name of a local embedding model, including its tag. |
 | `TZ` | Optional (container runtime) | `Etc/UTC` in `.env.example` | Hub time zone for timestamps rendered without JavaScript. |
 
 ## Security model
