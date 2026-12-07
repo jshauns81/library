@@ -12,6 +12,10 @@ import (
 	"github.com/jshauns81/library/hub/store"
 )
 
+// What the hub asks of Grimmory the first time a Reader's last library is
+// taken away: the library that holds nothing, which then takes its place.
+const shareEmptyLibrary = `grimmory POST /api/v1/libraries {"icon":"book","iconType":"LUCIDE","name":"Book Hoard: nothing Shared","paths":[{"path":"/.book-hoard-nothing-shared"}],"watch":false}`
+
 const shareLoneLibrary = `grimmory POST /api/v1/libraries {"icon":"book","iconType":"LUCIDE","name":"Share: Other / Lone","paths":[{"path":"/books/Other/Lone"}],"watch":false}`
 
 // noticed reports whether a Reader was told something, by trying to tell it again.
@@ -155,14 +159,21 @@ func TestGiveAndTakeAnEbookPairsTheRecordsByFile(t *testing.T) {
 	}
 
 	take(t, h, id)
-	equalCalls(t, "take", pass(t, h, fake), []string{assignCall(6, "reader-two")})
+	// Grimmory never leaves a user with no library, so the one that holds nothing takes the Share library's place.
+	equalCalls(t, "take", pass(t, h, fake), []string{shareEmptyLibrary, assignCall(6, "reader-two", 103)})
+	if again := pass(t, h, fake); len(again) != 0 {
+		t.Errorf("a pass after the take wrote %v", again)
+	}
+	if ebookHere(t, h, "reader-two", "13") {
+		t.Error("the Book is still here for the Reader after it was taken away")
+	}
 	// The Share library and both records are still there: deleting the library
 	// would delete every Reader's place in its Book.
-	if len(fake.grimLibraries) != 3 || len(fake.grimBooks) != 7 {
+	if len(fake.grimLibraries) != 4 || len(fake.grimBooks) != 7 {
 		t.Errorf("Grimmory holds %d libraries and %d records", len(fake.grimLibraries), len(fake.grimBooks))
 	}
 	libraries, err := db.ShareLibraries(t.Context())
-	if err != nil || len(libraries) != 1 || libraries[0].Library != "101" || libraries[0].Folder != "/books/Other/Lone" || libraries[0].Parent != "1" {
+	if err != nil || len(libraries) != 2 || libraries[1].Kind != shareEmpty || libraries[0].Library != "101" || libraries[0].Folder != "/books/Other/Lone" || libraries[0].Parent != "1" {
 		t.Errorf("Share libraries = %+v, %v", libraries, err)
 	}
 
@@ -247,9 +258,10 @@ func TestGiveAndTakeASeries(t *testing.T) {
 	equalCalls(t, "take", pass(t, h, fake), []string{
 		tagsCall(tagsOf("oz-audio", "Favourite", s.libraryTag("lib-house"))),
 		userCall("user-two", true, nil, []string{s.readerTag("reader-two")}),
-		assignCall(6, "reader-two"),
+		shareEmptyLibrary,
+		assignCall(6, "reader-two", 105),
 	})
-	if len(fake.grimLibraries) != 3 {
+	if len(fake.grimLibraries) != 4 {
 		t.Errorf("Grimmory holds %d libraries", len(fake.grimLibraries))
 	}
 }
@@ -306,7 +318,7 @@ func TestGiveAndTakeAWholeLibrary(t *testing.T) {
 
 	take(t, h, audio)
 	take(t, h, ebooks)
-	equalCalls(t, "take", pass(t, h, fake), []string{userCall("user-two", true, nil, []string{two}), assignCall(6, "reader-two")})
+	equalCalls(t, "take", pass(t, h, fake), []string{userCall("user-two", true, nil, []string{two}), shareEmptyLibrary, assignCall(6, "reader-two", 101)})
 }
 
 func TestAReaderWithTheWholeLibraryIsNeverAssignedItsShareLibrary(t *testing.T) {
@@ -367,7 +379,7 @@ func TestGiveAndTakeEverything(t *testing.T) {
 		t.Errorf("everything = %d copies: %+v", len(items), items)
 	}
 	take(t, h, id)
-	equalCalls(t, "take", pass(t, h, fake), []string{userCall("user-two", false, nil, []string{two}), assignCall(6, "reader-two")})
+	equalCalls(t, "take", pass(t, h, fake), []string{userCall("user-two", false, nil, []string{two}), shareEmptyLibrary, assignCall(6, "reader-two", 101)})
 }
 
 func TestABookWhoseFolderHoldsAnotherIsNotSharedByItself(t *testing.T) {

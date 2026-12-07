@@ -105,7 +105,7 @@ func TestAnAskedBookIsSharedAndToldOnceWhenItArrives(t *testing.T) {
 	}
 	// Taking it away does not bring it back: the ask is answered.
 	take(t, h, shares[0].ID)
-	equalCalls(t, "take", pass(t, h, fake), []string{assignCall(6, "reader-two")})
+	equalCalls(t, "take", pass(t, h, fake), []string{shareEmptyLibrary, assignCall(6, "reader-two", 103)})
 	if wrote := pass(t, h, fake); len(wrote) != 0 {
 		t.Errorf("an answered ask Shared the Book again: %v", wrote)
 	}
