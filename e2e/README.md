@@ -19,7 +19,7 @@ Compose project `bookhoard-e2e`, with its own networks and named volumes, so it 
 | 18104 | Book Hoard as `young-reader`, signed in but with no Service accounts yet |
 | 18378 | Audiobookshelf 2.38.0 |
 | 18060 | Grimmory 3.5.1 |
-| 18081 | BookBridge 7.14.0 |
+| 18081 | BookBridge 7.15.0 |
 
 Set `E2E_ADMIN_PORT`, `E2E_READER_ONE_PORT`, `E2E_READER_TWO_PORT`, `E2E_YOUNG_READER_PORT`, `E2E_ABS_PORT`,
 `E2E_GRIMMORY_PORT` or `E2E_BRIDGE_PORT` to move a port.
