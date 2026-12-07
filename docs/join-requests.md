@@ -1,0 +1,117 @@
+# Join requests and Approve
+
+A person asks to join; an Admin Approves or declines on the hub's **Readers** page. Approve sets the person up in the
+sign-on and in every Service the hub has an admin for, one step at a time. See
+[ADR 0019](adr/0019-readers-ask-to-join.md) and [ADR 0020](adr/0020-the-hub-acts-as-the-reader.md) for why.
+
+## What a person sees
+
+Until an Admin has Approved them, a signed-in person who is not a Reader sees one page on every address of the hub:
+
+| Where they are | The page says |
+| --- | --- |
+| Signed in, never asked | **Ask to join**, with one button |
+| Asked | **An Admin has been told** |
+| Approved, steps still running | **Your library is being set up**. The bookcase opens by itself when it is done |
+| Declined | **An Admin declined this request** |
+
+Nothing else answers them: Book data, covers and every action are refused. If the hub cannot tell who somebody is
+it shows nobody the bookcase and says it is busy.
+
+Two kinds of person can ask:
+
+- **New.** They fill in the sign-on's public page (`authentik/join.py` makes it). The sign-on keeps them as a user
+  who cannot sign in to anything, and the hub lists them once they have opened the mailed link.
+- **Signed in already.** They have a sign-on user but no account in any Service. They press **Ask to join**.
+
+A person the hub's Services already know, and every Admin, goes straight to the bookcase as before.
+
+## What an Admin does
+
+Open `/readers`. It is for Admins only.
+
+- **Join requests** lists who is waiting. Tick **Young Reader** and **Personal library** as wanted, then **Approve**
+  or **Decline**. Declining a new person removes their sign-on user, and they can ask again. The hub never removes a
+  user who can sign in.
+- **Being set up** shows every step of Approve in words, each *waiting*, *done* or *failed*. A failed step says which
+  Service did not answer or what is missing, and has **Try again**. Try again runs that step and the ones after it.
+  Steps that are done are not run twice, and pressing Approve a second time changes nothing.
+- **Readers** lists everyone the hub has set up, with the Young Reader tick and what is Shared with them.
+
+The steps, in order. A step is left out when the hub has no admin for its Service.
+
+| Step | What it does |
+| --- | --- |
+| Sign-in switched on | Makes the sign-on user active and adds it to `HUB_READER_GROUP` |
+| Audiobookshelf user | A user with access to nothing yet |
+| Personal library, audiobooks | A library at `HUB_PERSONAL_AUDIO_ROOT/<reader>` that only they can open |
+| Audiobookshelf key | The key the hub listens with for them |
+| Grimmory user | A user with a password nobody types |
+| Personal library, ebooks | A library at `HUB_PERSONAL_EBOOK_ROOT/<reader>`. **See below** |
+| E-reader sync | Their sync login in Grimmory |
+| BookBridge reader | Their reader in BookBridge, joined to both Services |
+| Ready | The bookcase opens for them |
+
+### Make the ebook folder yourself
+
+**Grimmory does not make the folder of a Personal library.** Before you Approve, or when the step
+*Personal library, ebooks* stops and names the folder, make it where Grimmory keeps its Books:
+
+```sh
+mkdir -p /srv/books/readers/<reader>      # the host path behind HUB_PERSONAL_EBOOK_ROOT
+```
+
+Give it the owner the other library folders have. Then press **Try again**. The step looks for the folder first and
+makes the library only when it is there, so nothing is half made.
+
+### A name that is taken
+
+If Audiobookshelf or Grimmory already has a user with the person's name, the step stops and waits for you. **Link
+this user** only when it is that person's own account: the hub gives it a new password that nobody types, and it
+keeps the access it had. The hub never links its own Service accounts. If the account belongs to somebody else,
+Decline and ask the person to choose another name.
+
+### The record
+
+Every step that runs leaves a line: when, which Admin, which Reader, which step and how it ended. The hub's log
+names the step and the outcome and never the person. No password, key or token is logged or shown anywhere.
+
+## Settings
+
+Join requests are on when all of these are set. Leave `AUTHENTIK_URL` empty to keep them off.
+
+| Setting | For |
+| --- | --- |
+| `HUB_SECRET_KEY` | Seals what the hub keeps for each Reader |
+| `AUTHENTIK_URL`, `AUTHENTIK_TOKEN` | The sign-on's API. The token may read, switch on and remove users and add them to the group |
+| `HUB_READER_GROUP` | The sign-on group Approve adds a Reader to |
+| `HUB_JOIN_PATH` | The sign-on user path the public page files a Join request under |
+
+Each Service joins in when the hub has an admin for it:
+
+| Setting | Service |
+| --- | --- |
+| `ABS_URL`, `ABS_TOKEN` (an Audiobookshelf admin's) | Audiobookshelf |
+| `GRIMMORY_ADMIN_USERNAME`, `GRIMMORY_ADMIN_PASSWORD` | Grimmory |
+| `BOOKBRIDGE_ADMIN_TOKEN` (BookBridge is given it as `ADMIN_API_TOKEN`) | BookBridge |
+| `HUB_PERSONAL_AUDIO_ROOT`, `HUB_PERSONAL_EBOOK_ROOT` | Where Personal libraries go. Empty leaves that step out |
+
+## The sign-on's public page
+
+`authentik/join.py` makes one enrollment flow: a prompt, a bot check, a user written as inactive under
+`HUB_JOIN_PATH`, a mailed link, the mark `book_hoard_join = confirmed` that the hub looks for, and a passkey for
+those who tick it. Its docstring has the `docker exec` line. It needs captcha keys and the sign-on's mail settings.
+
+**The script has not been run outside a real sign-on.** The hub's tests use a stand-in for the sign-on's API and do
+not run the flow. Before relying on it, run it on a sign-on you can throw away and walk the page once: ask to join,
+open the mailed link, and check that the user is inactive, lies under `HUB_JOIN_PATH`, carries the mark and shows on
+the Readers page.
+
+## Not checked on real Services
+
+The hub's tests run against stand-ins that answer in the shapes the real Services gave during the end-to-end work.
+These points were not checked on real Services and are worth a look on the first real Approve:
+
+- How Grimmory lists folders (`GET /api/v1/path`). The step accepts both a full path and a bare folder name.
+- That Audiobookshelf accepts a new user with no libraries on its list.
+- The e-reader sync step switches sync on for the Reader; it changes no other Grimmory sync setting.
