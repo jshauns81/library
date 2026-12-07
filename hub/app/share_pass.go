@@ -25,7 +25,10 @@ import (
 // Three rules are kept here and nowhere else.
 //   - In Audiobookshelf, tags are written before a user is changed, so a
 //     Reader never stands on the allow-list ahead of the tags that open their
-//     own Books (the sharing trial's first failure mode).
+//     own Books (the sharing trial's first failure mode). The one exception
+//     is a user that opens more than the hub would let it when the tags
+//     cannot be written: it is narrowed anyway, and opens too little until
+//     they are.
 //   - Un-sharing takes a library or a tag away from the Reader. The hub never
 //     deletes a Share library, which would delete every Reader's place in its
 //     Books, and never deletes a Book (ADR 0023).
@@ -544,12 +547,17 @@ func (p *sharePass) applyAudiobookshelf() error {
 	if len(changes) > 0 {
 		if err := p.s.abs.TagItems(p.ctx, changes); err != nil {
 			// No user is given anything on tags that may not be there. A
-			// user that still opens every library or every tag is narrowed
-			// all the same: until the tags are written it opens less than
-			// it should, and never more.
+			// user that opens more than the hub would let it, every
+			// library or every tag or one the hub does not name, is
+			// narrowed all the same: until the tags are written it opens
+			// less than it should, and never more.
 			problems := []error{err}
 			for _, name := range order {
-				if entry := plans[name]; entry.user.AllLibraries || entry.user.AllTags {
+				entry := plans[name]
+				wider := entry.user.AllLibraries || entry.user.AllTags ||
+					slices.ContainsFunc(entry.user.Libraries, func(library string) bool { return !entry.libraries[library] }) ||
+					slices.ContainsFunc(entry.user.Tags, func(tag string) bool { return !entry.tags[tag] })
+				if wider {
 					if err := setUser(entry); err != nil {
 						problems = append(problems, err)
 					}
