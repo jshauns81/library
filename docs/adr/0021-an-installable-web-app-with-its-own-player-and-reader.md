@@ -1,8 +1,8 @@
 # One installable web app with its own player and reader
 
-**Status:** Partly built: the installable app, the player and Save for offline shipped in 0.18.0, off until
-`HUB_SECRET_KEY` is set. The reader is not built. Narrowed by [ADR
-0024](0024-the-first-build-of-listen-narrows-earlier-decisions.md).
+**Status:** Partly built: the installable app shipped in 0.18.0 and is always on; the player and Save for offline
+shipped with it and are off until `HUB_SECRET_KEY` is set. The reader is not built. Narrowed by
+[ADR 0024](0024-the-first-build-of-listen-narrows-earlier-decisions.md).
 
 Book Hoard becomes an installable web app that a Reader never has to leave: it plays audiobooks, opens ebooks and
 saves either for offline use. A native Swift app and a Rust shell were considered and dropped; the household wanted

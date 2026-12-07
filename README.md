@@ -4,7 +4,7 @@ Book Hoard is a series-first family library hub for a self-hosted book stack. Ho
 
 Admins search from the empty shelf, ask LazyLibrarian for missing Books with **Get it**, and answer **Try again** or **I'll find it myself** when a Book fails. Service health is a small dot on the case; Service and Journey detail, including **Needs attention**, is on the unlinked `/workshop` page ([ADR 0016](docs/adr/0016-the-bookcase-is-home.md)).
 
-**Listen**, **Save for offline** and the installable app shipped in 0.18.0 and are off until `HUB_SECRET_KEY` is set. They stay off until the [sign-in trial](docs/trial-on-a-phone.md) passes on a real phone ([ADR 0024](docs/adr/0024-the-first-build-of-listen-narrows-earlier-decisions.md)).
+The installable app shipped in 0.18.0 and is always on: the bookcase can be added to a phone's home screen, and a device keeps the bookcase and its covers to open without a connection. **Listen** and **Save for offline** shipped with it and are off until `HUB_SECRET_KEY` is set, which should wait until the [sign-in trial](docs/trial-on-a-phone.md) passes on a real phone ([ADR 0024](docs/adr/0024-the-first-build-of-listen-narrows-earlier-decisions.md)).
 
 | Connection | What it supplies |
 |---|---|
