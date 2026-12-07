@@ -6,7 +6,7 @@ COPY adapters/*.go ./adapters/
 COPY match/*.go ./match/
 COPY poll/*.go ./poll/
 COPY store/*.go ./store/
-COPY app/*.go app/page.html app/series.html app/case.html app/trial.html app/readers.html app/setup.html app/services.example.json ./app/
+COPY app/*.go app/page.html app/series.html app/case.html app/trial.html app/readers.html app/setup.html app/sharing.html app/services.example.json ./app/
 COPY app/assets/ ./app/assets/
 COPY cmd/ ./cmd/
 ARG VERSION=dev
