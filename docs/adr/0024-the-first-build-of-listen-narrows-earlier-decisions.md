@@ -28,8 +28,9 @@ its reason. Those ADRs stand in everything else.
   address as the fallback for a Book that cannot play in the app, a Reader with no Audiobookshelf user and a hub with
   Listen off. Every Read link points at Grimmory until Read is built. No Service credential reaches the browser.
 - **The sign-in trial ships with Listen, not before it.** ADR 0021 says sign-in is tested on a real phone before
-  anything else is built on it. The trial page, the installable shell and Listen were built together. Nothing is
-  released until the trial passes on a real phone.
+  anything else is built on it. The trial page, the installable shell and Listen were built together. The trial page
+  reaches a phone only in a release, so 0.18.0 carries all three, and Listen stays off, with `HUB_SECRET_KEY` unset,
+  until the trial passes on a real phone.
 
 ## Considered options
 

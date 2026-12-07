@@ -106,7 +106,7 @@ Run `docker logs library-hub 2>&1 | grep 'library-hub started'` and compare the
 version with the footer. With all sources configured, the line looks like this.
 
 ```text
-library-hub started version="0.17.5" port=8080 db_path="/data/hub.db" sources="abs, grimmory, lazylibrarian, bridge, Bookdrop, Syncthing, Hardcover, BookBridge progress, Ollama" trusted_proxies=restricted keeper=off
+library-hub started version="0.18.0" port=8080 db_path="/data/hub.db" sources="abs, grimmory, lazylibrarian, bridge, Bookdrop, Syncthing, Hardcover, BookBridge progress, Ollama" trusted_proxies=restricted keeper=off
 ```
 
 The source list shows which jobs were enabled. Check **Needs attention** to see
@@ -377,8 +377,8 @@ connection, and each Saved Book. That copy of the bookcase opens without sign-in
 Reader signs in there, the app clears all of it. The hub keeps no record of what is Saved, and a phone that runs
 short of space may clear it.
 
-**The phone trial.** Nothing here has been tried on a real phone, and Listen is not released until the sign-in trial
-passes. Follow [the sign-in trial on a phone](trial-on-a-phone.md): it takes one Reader ten minutes, one look an hour
+**The phone trial.** Nothing here has been tried on a real phone. Leave `HUB_SECRET_KEY` unset, which keeps Listen
+off, until the sign-in trial passes. Follow [the sign-in trial on a phone](trial-on-a-phone.md): it takes one Reader ten minutes, one look an hour
 later and one the next day. The trial page is `/trial` and nothing links to it. Each check logs one line that names
 no Reader:
 

@@ -210,13 +210,13 @@ before they reach Audiobookshelf.
   shade the panel below, and a cover has a hinge and a deeper shadow. A ring replaces the bookmark bar. It shows
   the percentage while a Reader is in a Book, a tick once it is finished and NEW on the card of a held Book they
   have not opened.
-- **Next release** gives a Book outside a Series the jacket of its own cover. When a cover is kept the hub reads
+- **0.18.0** gives a Book outside a Series the jacket of its own cover. When a cover is kept the hub reads
   two colours from it and keeps them with the Book: the cover's ground, made dark or pale but never between so
   white or black lettering holds at 6.5 to 1, and its strongest other colour as the lettering, moved until it
   holds at 5.5 to 1. The page draws the spine in them once they are read and in its own colours until then. A Book
   in a Series keeps the Series design whatever its cover, so a shelf still reads as one Series. Cover art itself is
   not put on a spine: at spine width it is noise behind the title.
-- **Next release** also makes Book Hoard an app a Reader can add to a phone's home screen, with its own player
+- **0.18.0** also makes Book Hoard an app a Reader can add to a phone's home screen, with its own player
   ([ADR 0021](adr/0021-an-installable-web-app-with-its-own-player-and-reader.md), narrowed by
   [ADR 0024](adr/0024-the-first-build-of-listen-narrows-earlier-decisions.md)). It needs `HUB_SECRET_KEY`; without it
   the hub runs as before and Listen stays a link to Audiobookshelf.
@@ -243,7 +243,7 @@ before they reach Audiobookshelf.
     Books and Notices are not built.
   - **Unverified.** Nothing above has been tried on a real phone: sign-in inside the home-screen app, audio with the
     screen locked, the lock-screen buttons and how much a phone lets the app keep. Playing a Saved Book with no
-    connection is unproven in WebKit at the time of writing. Nothing is released until the trial passes.
+    connection is unproven in WebKit at the time of writing. Leave `HUB_SECRET_KEY` unset until the trial passes.
 
 ## Family app (agreed 2026-12-06)
 
@@ -289,7 +289,8 @@ Build order, each step released only when it works end to end with pictures of e
    [its instructions](trial-on-a-phone.md) exist, and nobody has run the trial on a phone yet.
 2. A test stack with every Service and synthetic Books, where each screen is photographed on a phone and a desktop
    size in both themes. *Built* in `e2e/`. The player, a Saved Book and the trial page are not photographed yet.
-3. Listen and Save for offline for existing Readers. *Built, not released:* it waits for the trial in step 1
+3. Listen and Save for offline for existing Readers. *Built and in 0.18.0, switched off:* it is turned on with
+   `HUB_SECRET_KEY` once the trial in step 1 passes
    ([ADR 0024](adr/0024-the-first-build-of-listen-narrows-earlier-decisions.md)).
 4. Join requests, Approve, Personal libraries, Sharing and asking for Books.
 5. Notices.
