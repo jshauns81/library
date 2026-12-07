@@ -123,6 +123,16 @@ needs. For each Reader it loads Home at phone size (390x844, touch) and desktop 
 in Chromium and in WebKit. It fails on a console error, a script error, or a request that fails or answers 400 or
 above. Pictures land in `e2e/out/<browser>/<reader>-<step>-<size>-<scheme>.png`.
 
+As `reader-one` it also plays a Book in the page and takes the player bar (`bar`), the open sheet (`sheet`), the Book
+Saved for offline (`saved`), the kept bookcase with the hub out of reach (`offline`) and the sign-in trial page
+(`trial`). With the hub out of reach it plays the Saved Book from its copy, then puts the Reader's place back where
+the seed left it. `reader-one` is reached through a relay on loopback port 18192 (`E2E_RELAY_PORT`), and closing the
+relay is what puts the hub out of reach. Playwright's own offline switch is not used: in its WebKit, a page that is
+"offline" has every request failed before the service worker is asked, so a Saved Book could never answer. Two more
+limits of the browsers in the image: Chromium has no AAC decoder, so it plays a Book held as `.mp3` files and WebKit
+plays the `.m4b` Book; and WebKit on Linux asks for an audio file whole, with no `Range`, so only Chromium shows the
+byte ranges a phone will ask for.
+
 ```sh
 BROWSERS=webkit READERS=reader-one e2e/shots.sh    # one browser, one Reader
 PLAYWRIGHT=/path/to/node_modules/playwright-core BROWSERS=chromium node e2e/shots.js   # on the host

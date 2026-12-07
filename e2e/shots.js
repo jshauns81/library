@@ -6,6 +6,11 @@
 // Safari). It fails on a console error, a script error, or a request that
 // fails or answers 400 or above, and writes one PNG per step to e2e/out/.
 //
+// As the Reader who has audiobooks it also plays a Book in the page: the
+// player bar, the open sheet, Save for offline, the kept bookcase with the
+// hub out of reach and the Saved Book playing from its copy, then the place
+// put back where it was. See `player` below for how the hub is put out of reach.
+//
 // It also measures every page (see `measure`): each cover is the one portrait
 // shape, no image shown as a cover is square, the Book facing out and every
 // Listen and Read control lie inside the screen and their shelf, and the page
@@ -22,6 +27,7 @@
 // session. It is a credential: keep it outside the repository.
 // The ports follow e2e/compose.yaml; E2E_*_PORT overrides them as it does there.
 const fs = require('node:fs');
+const net = require('node:net');
 const path = require('node:path');
 const playwright = require(process.env.PLAYWRIGHT || 'playwright-core');
 
@@ -39,7 +45,91 @@ const steps = {
   workshop: async (page, reader) => {
     await page.goto(reader.url + '/workshop', { waitUntil: 'networkidle' });
   },
+  // Listen on a Book: the bar at the foot of the bookcase, playing.
+  bar: async (page, reader, run) => {
+    await page.goto(reader.url + '/', { waitUntil: 'networkidle' });
+    // the worker keeps the bookcase on the first visit; the offline step needs it
+    await page.waitForFunction(async () => navigator.serviceWorker.controller && !!(await (await caches.open('shell-v1')).match('/')));
+    await page.waitForLoadState('networkidle');
+    // the first Book on Home this browser can decode: Playwright's Chromium has no AAC, so no .m4b
+    run.book = await page.evaluate(async () => {
+      const audio = document.createElement('audio');
+      for (const item of new Set([...document.querySelectorAll('a[data-listen]')].map((a) => a.dataset.listen))) {
+        const r = await fetch('/api/listen/' + item, { headers: { Accept: 'application/json' } });
+        if (!r.ok) continue;
+        const m = await r.json(), type = (m.stream && m.stream.type) || 'audio/mpeg';
+        if (m.stream && /^(ready|joining)$/.test(m.stream.state) && audio.canPlayType(type === 'audio/mp4' ? 'audio/mp4; codecs="mp4a.40.2"' : type)) return { item, position: m.position };
+      }
+      return null;
+    });
+    if (!run.book) throw new Error('no Book on Home can be played by this browser');
+    await run.listen(page);
+    if (!await run.plays(page, run.book.position)) throw new Error('Listen did not play the Book from the Reader’s place');
+  },
+  // The bar opened: chapters, speed, the sleep timer and Save for offline.
+  sheet: async (page) => {
+    await page.locator('.l-open').click();
+    await page.locator('#player.open').waitFor({ state: 'attached' });
+  },
+  // The Book kept on the device.
+  saved: async (page) => {
+    await page.locator('.l-save [data-l="save"]').click();
+    await page.waitForFunction(() => /^Saved · /.test(document.querySelector('.l-save p').textContent), null, { timeout: 30000 });
+    await page.locator('.l-save').scrollIntoViewIfNeeded();
+  },
+  // The hub out of reach: the kept bookcase opens and marks the Saved Book.
+  offline: async (page, reader, run) => {
+    await page.locator('.l-sheet [data-l="quit"]').click();
+    await page.waitForLoadState('networkidle');
+    await run.cut();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator(`a[data-listen="${run.book.item}"][data-saved]`).first().waitFor({ state: 'attached' });
+  },
+  // The Saved Book plays from its copy; then the hub is back and the place returns to where the seed left it.
+  kept: async (page, reader, run) => {
+    await run.listen(page);
+    if (!await run.plays(page, 0)) throw new Error('with the hub out of reach, the Saved Book did not play');
+    await page.locator('.l-bar [data-l="toggle"]').click();
+    await run.mend(page);
+    await run.listen(page);
+    await run.plays(page, 0);
+    await page.locator('.l-bar [data-l="toggle"]').click();
+    await page.locator('.l-open').click();
+    await page.locator('.l-range').evaluate((r, at) => { r.value = String(at); r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); }, Math.round(run.book.position));
+    await page.locator('.l-save [data-l="unsave"]').click();
+    await page.locator('.l-save [data-l="save"]').waitFor();
+    const sent = page.waitForResponse((r) => /\/progress$/.test(new URL(r.url()).pathname));
+    await page.locator('.l-sheet [data-l="quit"]').click();
+    if (!(await sent).ok()) throw new Error('the place was not put back');
+  },
+  // The sign-in trial page for a phone.
+  trial: async (page, reader) => {
+    await page.goto(reader.url + '/trial', { waitUntil: 'networkidle' });
+  },
 };
+
+// The steps that play a Book, in the order they depend on each other.
+const player = ['bar', 'sheet', 'saved', 'offline', 'kept'];
+
+// A Reader who plays a Book is reached through a relay on a loopback port of
+// its own, so the hub can be put out of reach by closing the relay. Both
+// browsers then see a real refused connection. (Playwright's offline switch is
+// not used: in its WebKit a page that is "offline" has every request failed
+// before the service worker is asked, so a Saved Book could never answer.)
+function relay(port, to) {
+  const open = new Set();
+  const server = net.createServer((near) => {
+    const far = net.connect(to, '127.0.0.1');
+    const end = () => { near.destroy(); far.destroy(); open.delete(near); open.delete(far); };
+    open.add(near); open.add(far);
+    for (const socket of [near, far]) { socket.on('error', end); socket.on('close', end); }
+    near.pipe(far); far.pipe(near);
+  });
+  return {
+    up: () => new Promise((done, fail) => { server.once('error', fail); server.listen(port, '127.0.0.1', done); }),
+    down: () => new Promise((done) => { server.close(done); for (const socket of open) socket.destroy(); }),
+  };
+}
 
 // Width over height of every cover (ADR 0022), and the widest image the hub
 // may serve as one (hub/app/covers.go).
@@ -100,6 +190,24 @@ function measure({ COVER, WIDEST, expect }) {
   }
   document.querySelectorAll('.bay > .run').forEach((r) => { r.scrollLeft = 0; r.scrollTop = 0; });
   scrollTo(0, 0);
+
+  // the player: every control big enough to tap, and the bar whole at the foot of the screen, clear of Listen and Read
+  const player = document.getElementById('player');
+  if (player && !player.hidden) {
+    for (const e of player.querySelectorAll('button, a, input')) {
+      const r = box(e);
+      if (shown(e) && (r.width < 43.5 || r.height < 43.5)) wrong.push(`player control "${name(e)}" is ${at(r)}: smaller than 44px`);
+    }
+    const bar = player.querySelector('.l-bar');
+    if (bar && shown(bar)) {
+      const r = box(bar);
+      if (!inside(r, screen)) wrong.push(`the player bar is not whole on the screen (${at(r)})`);
+      for (const t of document.querySelectorAll('.now .tab')) {
+        const o = box(t);
+        if (o.bottom > r.top + 1 && o.top < r.bottom - 1 && o.right > r.left + 1 && o.left < r.right - 1) wrong.push(`the player bar covers control "${name(t)}"`);
+      }
+    }
+  }
   return wrong;
 }
 
@@ -108,7 +216,7 @@ const readers = [
   // The seed gives these two a Book in progress held as an ebook too, which
   // has a Book cover, and one held only as an audiobook, whose cover is square.
   { name: 'admin-reader', about: 'an Admin', url: origin(port('E2E_ADMIN_PORT', 18101)), steps: ['home', 'workshop'], expect: 'both' },
-  { name: 'reader-one', about: 'the existing Reader', url: origin(port('E2E_READER_ONE_PORT', 18102)), steps: ['home', 'workshop'], expect: 'both' },
+  { name: 'reader-one', about: 'the existing Reader', url: origin(port('E2E_READER_ONE_PORT', 18102)), steps: ['home', 'workshop', ...player, 'trial'], expect: 'both', relay: port('E2E_RELAY_PORT', 18192) },
   { name: 'reader-two', about: 'signed in, no Service accounts', url: origin(port('E2E_READER_TWO_PORT', 18103)), steps: ['home'] },
   { name: 'young-reader', about: 'signed in, no Service accounts', url: origin(port('E2E_YOUNG_READER_PORT', 18104)), steps: ['home'] },
 ];
@@ -147,14 +255,32 @@ async function main() {
   for (const name of browsers) {
     if (!playwright[name]) throw new Error(`unknown browser ${name}`);
     const browser = await playwright[name].launch(name === 'chromium' ? { args: ['--no-sandbox'] } : {});
-    for (const reader of chosen) for (const [size, device] of Object.entries(sizes)) for (const scheme of schemes) {
+    for (const seeded of chosen) for (const [size, device] of Object.entries(sizes)) for (const scheme of schemes) {
+      const link = seeded.relay ? relay(+seeded.relay, +new URL(seeded.url).port) : null;
+      const reader = link ? { ...seeded, url: origin(seeded.relay) } : seeded;
+      if (link) await link.up();
+      // what the player steps share: the Book being played, and the way to and from the hub
+      const run = {
+        away: false,
+        cut: async () => { run.away = true; await link.down(); },
+        mend: async (page) => { await link.up(); await page.reload({ waitUntil: 'networkidle' }); run.away = false; },
+        // the Book may stand along the shelf: bring its Listen into reach, tap it, and let the shelf run back
+        listen: async (page) => {
+          const tab = page.locator(`a.tab[data-listen="${run.book.item}"]`).first();
+          await tab.scrollIntoViewIfNeeded(); await tab.click();
+          await page.evaluate(() => document.querySelectorAll('.bay > .run').forEach((r) => { r.scrollLeft = 0; }));
+        },
+        plays: (page, after) => page.waitForFunction((t) => { const a = document.querySelector('#player audio'); return !a.paused && !a.seeking && a.currentTime > t; }, after, { timeout: 20000 }).then(() => true, () => false),
+      };
       // isMobile is a Chromium and WebKit option; Firefox would reject it.
       const context = await browser.newContext({ ...device, colorScheme: scheme, ...session });
       const page = await context.newPage();
       page.setDefaultTimeout(10000);
       const where = `${name}/${reader.name}/${size}/${scheme}`;
       const note = (what) => problems.push(`${where}: ${what}`);
-      page.on('pageerror', (e) => note(`script error: ${e.message}`));
+      // With the hub out of reach, WebKit reports each load the worker could not
+      // answer as an error on the page, in two lines: the failure, then the address.
+      page.on('pageerror', (e) => { if (!(run.away && /^(TypeError: Load failed|\/[^ ]+\.)$/.test(e.message))) note(`script error: ${e.message}`); });
       // While it takes a picture, Playwright's WebKit adds a stylesheet of its
       // own, which the hub's style-src 'self' policy refuses. That one message
       // comes from the test tool, not the page, so it is not a failure.
@@ -166,18 +292,24 @@ async function main() {
         if (m.type() !== 'error') return;
         if (picturing && /^Refused to apply a stylesheet/.test(m.text())) return;
         if (/^Failed to load resource/.test(m.text()) && /404/.test(m.text()) && noCover(m.location().url || reader.url, 404)) return;
+        // with the hub out of reach, what the device does not keep fails to load, as it should
+        if (run.away && /^Failed to load resource/.test(m.text())) return;
         note(`console error: ${m.text()}`);
       });
-      page.on('requestfailed', (r) => note(`request failed: ${r.method()} ${r.url()} (${r.failure()?.errorText})`));
+      // A stream the player let go of, or a place it was sending when the page
+      // was left, is a request given up, not one that failed.
+      const givenUp = (r) => /^\/api\/listen\/[^/]+\/(stream|progress)$/.test(new URL(r.url()).pathname) && /ERR_ABORTED|cancelled/.test(r.failure()?.errorText || '');
+      page.on('requestfailed', (r) => { if (!run.away && !givenUp(r)) note(`request failed: ${r.method()} ${r.url()} (${r.failure()?.errorText})`); });
       page.on('response', (r) => { if (r.status() >= 400 && !noCover(r.url(), r.status())) note(`${r.status()} from ${r.request().method()} ${r.url()}`); });
 
       for (const step of reader.steps) {
         try {
-          await steps[step](page, reader);
-          await settle(page);
+          await steps[step](page, reader, run);
+          if (!run.away) await settle(page); else await page.waitForTimeout(1500);
           const file = path.join(out, name, `${reader.name}-${step}-${size}-${scheme}.png`);
           fs.mkdirSync(path.dirname(file), { recursive: true });
           for (const what of await page.evaluate(measure, { COVER, WIDEST, expect: step === 'home' ? reader.expect : '' })) note(`${step}: ${what}`);
+          if (step === 'kept') continue;   // nothing new to see: the same bar, played from the Saved copy
           if (live && !await page.locator('#case').count()) note(`${step}: the bookcase is not there; the session in LIVE_STATE is probably signed out`);
           // on a running hub, say how many Books facing out still show the cover the page drew
           if (live) {
@@ -202,6 +334,7 @@ async function main() {
         }
       }
       await context.close();
+      if (link && !run.away) await link.down();
     }
     await browser.close();
   }
