@@ -15,6 +15,8 @@ import (
 type GrimmoryCopy struct {
 	ID, Library int
 	File, Type  string
+	Title       string
+	Authors     []string
 }
 
 // LibraryBooks lists the records of one library.
@@ -28,6 +30,10 @@ func (g *GrimmoryAdmin) LibraryBooks(ctx context.Context, library int) ([]Grimmo
 			Path string `json:"filePath"`
 			Type string `json:"bookType"`
 		} `json:"primaryFile"`
+		Metadata *struct {
+			Title   string   `json:"title"`
+			Authors []string `json:"authors"`
+		} `json:"metadata"`
 	}
 	if err := g.do(ctx, http.MethodGet, "/api/v1/libraries/"+strconv.Itoa(library)+"/book", nil, &listed); err != nil {
 		return nil, err
@@ -44,6 +50,9 @@ func (g *GrimmoryAdmin) LibraryBooks(ctx context.Context, library int) ([]Grimmo
 		// A record whose file Grimmory has lost is listed without one.
 		if entry.File != nil {
 			copy.File, copy.Type = entry.File.Path, entry.File.Type
+		}
+		if entry.Metadata != nil {
+			copy.Title, copy.Authors = entry.Metadata.Title, entry.Metadata.Authors
 		}
 		copies = append(copies, copy)
 	}

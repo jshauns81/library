@@ -29,6 +29,8 @@ const (
 type LibraryCopy struct {
 	Source, ItemID, Library, Folder, File string
 	Tags                                  []string
+	// Title and Author are what the Service calls the copy.
+	Title, Author string
 }
 
 // ReplaceLibraryCopies keeps what one Service lists now, in place of what
@@ -52,9 +54,9 @@ func (s *Store) ReplaceLibraryCopies(ctx context.Context, source string, copies 
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO library_copies (source, item_id, library, folder, file, tags, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO library_copies (source, item_id, library, folder, file, tags, seen_at, title, author) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(source, item_id) DO NOTHING
-		`, source, copy.ItemID, copy.Library, copy.Folder, copy.File, string(packed), timeUnix(at)); err != nil {
+		`, source, copy.ItemID, copy.Library, copy.Folder, copy.File, string(packed), timeUnix(at), copy.Title, copy.Author); err != nil {
 			return err
 		}
 	}
@@ -63,7 +65,7 @@ func (s *Store) ReplaceLibraryCopies(ctx context.Context, source string, copies 
 
 // LibraryCopies returns every copy the Services listed at the last sharing pass.
 func (s *Store) LibraryCopies(ctx context.Context) ([]LibraryCopy, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT source, item_id, library, folder, file, tags FROM library_copies ORDER BY source, item_id")
+	rows, err := s.db.QueryContext(ctx, "SELECT source, item_id, library, folder, file, tags, title, author FROM library_copies ORDER BY source, item_id")
 	if err != nil {
 		return nil, err
 	}
@@ -72,7 +74,7 @@ func (s *Store) LibraryCopies(ctx context.Context) ([]LibraryCopy, error) {
 	for rows.Next() {
 		var copy LibraryCopy
 		var tags string
-		if err := rows.Scan(&copy.Source, &copy.ItemID, &copy.Library, &copy.Folder, &copy.File, &tags); err != nil {
+		if err := rows.Scan(&copy.Source, &copy.ItemID, &copy.Library, &copy.Folder, &copy.File, &tags, &copy.Title, &copy.Author); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(tags), &copy.Tags); err != nil {
@@ -281,6 +283,47 @@ func (s *Store) ReaderCopies(ctx context.Context, reader, absLibrary, grimmoryLi
 		here[key] = true
 	}
 	return here, rows.Err()
+}
+
+// StandingCopy is a copy that stands on a Reader's bookcase whether or not
+// they have opened it. ReaderItem is the record the Reader opens: Grimmory's
+// second record of a Shared ebook, or the copy itself.
+type StandingCopy struct {
+	LibraryCopy
+	ReaderItem string
+}
+
+// ReaderStanding returns the copies that are a Reader's by name: the ones in
+// their Personal library, and each Book or Series Shared with them. A whole
+// library or everything Shared with them is not listed, as the bookcase
+// never lists a whole library.
+func (s *Store) ReaderStanding(ctx context.Context, reader, absLibrary, grimmoryLibrary string) ([]StandingCopy, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT c.source, c.item_id, c.library, c.title, c.author, c.item_id FROM library_copies c
+		WHERE (c.source = 'abs' AND c.library = ? AND c.library != '') OR (c.source = 'grimmory' AND c.library = ? AND c.library != '')
+		UNION
+		SELECT c.source, c.item_id, c.library, c.title, c.author, CASE WHEN i.reader_item != '' THEN i.reader_item ELSE c.item_id END
+		FROM share_items i JOIN shares s ON s.id = i.share_id JOIN library_copies c ON c.source = i.source AND c.item_id = i.item_id
+		WHERE s.reader = ? AND s.ended_at = 0 AND i.state = ? AND s.kind IN (?, ?)
+		ORDER BY 4, 1, 2
+	`, absLibrary, grimmoryLibrary, reader, ShareItemApplied, ShareBook, ShareSeries)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var copies []StandingCopy
+	seen := make(map[[2]string]bool)
+	for rows.Next() {
+		var copy StandingCopy
+		if err := rows.Scan(&copy.Source, &copy.ItemID, &copy.Library, &copy.Title, &copy.Author, &copy.ReaderItem); err != nil {
+			return nil, err
+		}
+		if key := [2]string{copy.Source, copy.ItemID}; !seen[key] {
+			seen[key] = true
+			copies = append(copies, copy)
+		}
+	}
+	return copies, rows.Err()
 }
 
 // BookAsk is a Book a Reader asked for. EbookAt and AudioAt say when each

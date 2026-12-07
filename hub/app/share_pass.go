@@ -146,7 +146,8 @@ func (p *sharePass) readAudiobookshelf() error {
 			return err
 		}
 		for _, copy := range listed {
-			copies = append(copies, store.LibraryCopy{Source: absID, ItemID: copy.ID, Library: copy.Library, Folder: copy.Folder, Tags: copy.Tags})
+			copies = append(copies, store.LibraryCopy{Source: absID, ItemID: copy.ID, Library: copy.Library, Folder: copy.Folder, Tags: copy.Tags,
+				Title: copy.Title, Author: copy.Author})
 		}
 	}
 	if err := p.h.db.ReplaceLibraryCopies(p.ctx, absID, copies, p.now); err != nil {
@@ -178,7 +179,8 @@ func (p *sharePass) readGrimmory() error {
 			if copy.File != "" {
 				folder = path.Dir(copy.File)
 			}
-			copies = append(copies, store.LibraryCopy{Source: grimmoryID, ItemID: strconv.Itoa(copy.ID), Library: id, Folder: folder, File: copy.File})
+			copies = append(copies, store.LibraryCopy{Source: grimmoryID, ItemID: strconv.Itoa(copy.ID), Library: id, Folder: folder, File: copy.File,
+				Title: copy.Title, Author: strings.Join(copy.Authors, ", ")})
 		}
 	}
 	if err := p.h.db.ReplaceLibraryCopies(p.ctx, grimmoryID, copies, p.now); err != nil {

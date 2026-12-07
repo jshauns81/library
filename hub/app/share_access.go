@@ -27,6 +27,9 @@ type readerAccess struct {
 	// follows holds the Series the Reader follows, and asked the Books they
 	// asked for, which may show as being looked for.
 	follows, asked map[int]bool
+	// stand lists the copies that stand on the case unopened: the Reader's
+	// Personal library, and each Book or Series Shared with them.
+	stand []store.StandingCopy
 }
 
 // accessFor returns what is here for a Reader. It has no error to return:
@@ -52,6 +55,10 @@ func (h *Server) accessFor(ctx context.Context, cfg config, who reader) readerAc
 	}
 	if access.copies, err = h.db.ReaderCopies(ctx, name, record.ABSLibrary, record.GrimmoryLibrary); err != nil {
 		poll.LogFailure("read what is here for a Reader", err)
+		return readerAccess{limited: true}
+	}
+	if access.stand, err = h.db.ReaderStanding(ctx, name, record.ABSLibrary, record.GrimmoryLibrary); err != nil {
+		poll.LogFailure("read what stands on a Reader's bookcase", err)
 		return readerAccess{limited: true}
 	}
 	if access.follows, err = h.db.ReaderFollows(ctx, name); err != nil {
