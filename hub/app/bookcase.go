@@ -574,7 +574,9 @@ func (h *Server) bookcase(r *http.Request, cfg config, who reader, services []se
 	b := caseBuilder{h: h, ctx: ctx, now: h.pageNow(), services: services, reading: make(map[int]continueCard),
 		play: h.canListen(cfg, who), access: h.accessFor(ctx, cfg, who),
 		view: caseView{Books: make(map[string]*caseBook), Shelves: []caseShelf{}, Pile: []caseFinished{}}}
-	copies := h.personalCopies(cfg, who, services)
+	// A Service goes on listing a Reader's place in a Book that is no longer
+	// Shared with them; only copies still here for them stand.
+	copies := b.access.mine(h.personalCopies(cfg, who, services))
 	if h.series == nil {
 		b.loose(buildContinue(copies, seriesReader{}, nil, nil, services), nil, nil, nil)
 		return b.finish(nil), nil
