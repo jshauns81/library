@@ -1,1 +1,11 @@
-/* Book Hoard: placeholder. Package A replaces this file. */
+/* Book Hoard: the setup page, the only page a person sees before an Admin
+   has Approved them. One sheet of paper on the wall and nothing else. The
+   colours, the type and the button are the bookcase's own (case.css). */
+body{min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:max(20px,env(safe-area-inset-top)) 16px max(20px,env(safe-area-inset-bottom))}
+#setup{width:100%;max-width:460px;background:var(--paper);color:var(--ink);border-radius:10px;box-shadow:0 0 0 1px var(--edge);padding:28px 24px;display:grid;gap:14px}
+#setup h1{font:400 26px/1.2 var(--serif);margin:0}
+#setup p{margin:0;font:400 16px/1.5 var(--ui);overflow-wrap:anywhere}
+#setup .aside{color:var(--quiet);font-size:15px}
+#setup form{margin:6px 0 0}
+#setup .btn{justify-content:center}
+@media (max-width:480px){#setup .btn{width:100%}}
