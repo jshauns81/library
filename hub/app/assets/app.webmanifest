@@ -1,0 +1,8 @@
+{
+  "name": "Book Hoard",
+  "short_name": "Book Hoard",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone"
+}

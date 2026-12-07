@@ -69,7 +69,7 @@ func assetURL(name string) (string, error) {
 	return path + "?v=" + version, nil
 }
 
-const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; media-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 var page = template.Must(template.Must(template.Must(template.New("hub").Funcs(template.FuncMap{
 	"asset":      assetURL,
@@ -103,6 +103,7 @@ type Server struct {
 	journeyLimits journeyLimits
 	shelf         caseMemory
 	covers        *coverShelf
+	listen        *listenHub
 	csrfKey       [32]byte
 	stop          context.CancelFunc
 	run           context.Context
@@ -156,6 +157,14 @@ func (h *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(path, "/series/") {
 		h.serveSeries(w, r, who)
+		return
+	}
+	if path == "/api/listen" || strings.HasPrefix(path, "/api/listen/") {
+		h.serveListen(w, r, who)
+		return
+	}
+	if path == "/trial" || path == "/api/trial" {
+		h.serveTrial(w, r, who)
 		return
 	}
 	if strings.HasPrefix(path, "/case/") {
@@ -342,17 +351,24 @@ func executeTemplate(w http.ResponseWriter, code int, name string, data any) err
 	return nil
 }
 
+// serviceWorkerPath is the service worker script of the installable app.
+const serviceWorkerPath = "/assets/sw.js"
+
 // assetTypes lists the media types the hub serves from its embedded assets.
 var assetTypes = map[string]string{
-	".css":   "text/css; charset=utf-8",
-	".js":    "text/javascript; charset=utf-8",
-	".webp":  "image/webp",
-	".woff2": "font/woff2",
+	".css":         "text/css; charset=utf-8",
+	".js":          "text/javascript; charset=utf-8",
+	".png":         "image/png",
+	".webmanifest": "application/manifest+json",
+	".webp":        "image/webp",
+	".woff2":       "font/woff2",
 }
 
 // serveAsset sends an embedded asset. Only a request carrying the asset's
 // current version may be cached long-term; unversioned or stale-version URLs
-// keep the short lifetime so they pick up a new release.
+// keep the short lifetime so they pick up a new release. The service worker
+// script is always checked again, and is allowed to control the whole site
+// although it is served from /assets/.
 func serveAsset(w http.ResponseWriter, r *http.Request, path string) {
 	contentType := assetTypes[pathpkg.Ext(path)]
 	if _, known := assetVersions[path]; !known || contentType == "" {
@@ -367,6 +383,10 @@ func serveAsset(w http.ResponseWriter, r *http.Request, path string) {
 	cache := assetCacheShort
 	if version := r.URL.Query().Get("v"); version != "" && version == assetVersions[path] {
 		cache = assetCacheImmutable
+	}
+	if path == serviceWorkerPath {
+		cache = "no-cache"
+		w.Header().Set("Service-Worker-Allowed", "/")
 	}
 	w.Header().Set("Cache-Control", cache)
 	send(w, http.StatusOK, contentType, data)

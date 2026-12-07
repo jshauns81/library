@@ -350,3 +350,41 @@ func TestTrustedProxiesRefuseOtherPeers(t *testing.T) {
 		t.Fatalf("spoofed identity from an untrusted peer returned %d", w.Code)
 	}
 }
+
+func TestAppShellRoutesAndServiceWorkerHeaders(t *testing.T) {
+	handler := &Server{}
+	for _, path := range []string{"/api/listen", "/api/listen/item-one", "/trial", "/api/trial"} {
+		request := testRequest(http.MethodGet, path, nil)
+		request.Header.Set("X-authentik-username", "test-alpha")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusNotFound || strings.TrimSpace(response.Body.String()) != "not found" ||
+			response.Header().Get("Content-Type") != "text/plain" {
+			t.Errorf("%s: got %d %q %q, want the placeholder's 404", path, response.Code, response.Header().Get("Content-Type"), response.Body.String())
+		}
+	}
+
+	versioned, err := assetURL("sw.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"/assets/sw.js", versioned} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, testRequest(http.MethodGet, target, nil))
+		if response.Code != http.StatusOK || response.Header().Get("Service-Worker-Allowed") != "/" ||
+			response.Header().Get("Cache-Control") != "no-cache" {
+			t.Errorf("%s: got %d %v", target, response.Code, response.Header())
+		}
+	}
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, testRequest(http.MethodGet, "/assets/app.webmanifest", nil))
+	if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "application/manifest+json" ||
+		!json.Valid(response.Body.Bytes()) {
+		t.Errorf("manifest: got %d %v", response.Code, response.Header())
+	}
+	for _, directive := range []string{"media-src 'self'", "manifest-src 'self'", "worker-src 'self'"} {
+		if !strings.Contains(contentSecurityPolicy, directive) {
+			t.Errorf("content security policy lacks %q", directive)
+		}
+	}
+}

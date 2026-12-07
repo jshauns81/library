@@ -6,10 +6,18 @@
 <meta name="color-scheme" content="light dark">
 <title>Book Hoard</title>
 <link rel="icon" href="{{asset "dragon-32.webp"}}" type="image/webp" sizes="32x32">
-<link rel="apple-touch-icon" href="{{asset "dragon-192.webp"}}">
+<meta name="theme-color" content="#5d3a5a" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1d1220" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="/assets/app.webmanifest">
+<link rel="apple-touch-icon" href="/assets/icon-180.png">
 <link rel="preload" href="/assets/font-instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{asset "case.css"}}">
+<link rel="stylesheet" href="{{asset "listen.css"}}">
 <script src="{{asset "case.js"}}" defer></script>
+<script src="{{asset "shell.js"}}" defer></script>
+<script src="{{asset "saved.js"}}" defer></script>
+<script src="{{asset "listen.js"}}" defer></script>
 </head>
 <body>
 <main id="case" data-version="{{.Version}}" data-csrf="{{.CSRF}}" data-dragon="{{asset "dragon.webp"}}" data-case="{{.JSON}}">
@@ -23,6 +31,7 @@
 </main>
 <div id="veil"></div>
 <section id="pull" role="dialog" aria-modal="true" aria-hidden="true"></section>
+<section id="player" hidden></section>
 </body>
 </html>
 {{end}}
