@@ -400,13 +400,20 @@ func TestAReaderLinkedToAnAdministratorIsSaidNotToBeNarrowed(t *testing.T) {
 
 // S4. A user that still opens everything is narrowed even when the tags cannot be written.
 func TestAWideUserIsNarrowedEvenWhenTheTagsCannotBeWritten(t *testing.T) {
-	h, _, fake := shareFixture(t)
+	h, db, fake := shareFixture(t)
 	two := fake.absUsers[2]
 	two.allLibraries, two.allTags = true, true
+	// A third Reader's user opens the household library, which nothing Shares with them.
+	saveReader(t, db, store.ReaderRecord{Reader: "reader-three", State: store.ReaderReady, ABSAccount: "user-three"})
+	three := &fakeABSUser{id: "user-three", username: "reader-three", kind: "user", libraries: []string{"lib-house"}, tags: []string{"Favourite"}}
+	fake.absUsers = append(fake.absUsers, three)
 	fake.refuse("abs POST /api/items/batch/update", http.StatusServiceUnavailable)
 	wrote := failedPass(t, h, fake)
 	if two.allLibraries || two.allTags || len(two.libraries) != 0 || !slices.Equal(two.tags, []string{h.sharing.readerTag("reader-two")}) {
 		t.Errorf("the user that opened everything = %+v", *two)
+	}
+	if len(three.libraries) != 0 || !slices.Equal(three.tags, []string{h.sharing.readerTag("reader-three")}) {
+		t.Errorf("the user that opened a library nothing Shares with it = %+v", *three)
 	}
 	for _, call := range wrote {
 		if strings.Contains(call, "/api/users/user-one") {
