@@ -129,8 +129,8 @@ BookBridge's own settings are in
 
 An Admin can use **Want this** for one Missing Format of an English Book with an
 unambiguous LazyLibrarian Match in a Followed series. Want this, the bookcase's
-Get and Get series, and the Keeper never ask for a Book that is not English: Want
-this and Get answer with 422, and Get series and the Keeper pass it by. These
+Get it and Get series, and the Keeper never ask for a Book that is not English: Want
+this and Get it answer with 422, and Get series and the Keeper pass it by. These
 need LazyLibrarian's full API key. Every form checks its origin, which relies on
 the [proxy headers](../authentik/README.md).
 
