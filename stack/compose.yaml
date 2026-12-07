@@ -87,7 +87,7 @@ services:
     restart: unless-stopped
 
   library-hub:
-    image: ghcr.io/jshauns81/library-hub:0.17.4   # pin the digest once the release workflow publishes it
+    image: ghcr.io/jshauns81/library-hub:0.17.5   # pin the digest once the release workflow publishes it
     container_name: library-hub
     read_only: true
     cap_drop: [ALL]

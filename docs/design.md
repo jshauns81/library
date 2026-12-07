@@ -206,6 +206,10 @@ before they reach Audiobookshelf.
   Book's cover in the background and reports the totals on the Workshop page for Admins, at `/api/health` and in a
   `health` log line, which `scripts/live-check.sh` reads after a release. A Reader's recent Books come only from
   libraries their own account opens.
+- **0.17.5** lights the bookcase from one side: spines have a rounded back, shelf boards catch the light and
+  shade the panel below, and a cover has a hinge and a deeper shadow. A ring replaces the bookmark bar. It shows
+  the percentage while a Reader is in a Book, a tick once it is finished and NEW on the card of a held Book they
+  have not opened.
 
 ## What's next
 
