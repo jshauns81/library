@@ -1,6 +1,8 @@
 # A Shared ebook is a Share library in Grimmory
 
-**Status:** Proposed, not built.
+**Status:** Accepted. Built, not released. The household library is every library an Admin marked as the household's on
+the Sharing page; nothing is Shared from a library that is not marked. Grimmory refuses a user with no library, so a
+Reader with nothing Shared is assigned one empty library the hub keeps for that.
 
 Grimmory opens Books by library and by nothing smaller: its tag restrictions leave every title in the library
 listed. To share one Book or one Series the hub makes a Share library, a Grimmory library whose only folder is that
