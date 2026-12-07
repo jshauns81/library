@@ -299,8 +299,8 @@ BookBridge progress checks.
   `app/assets/sw-saved.js` is the part of the service worker that answers for a Saved Book.
   `scripts/listen-click-test.js` drives them against `scripts/listen-stand-in.js`.
 - `app/assets/app.webmanifest`, `app/assets/shell.js` and `app/assets/sw.js` are the installable app: the manifest,
-  the script that registers the service worker and clears a device for a different Reader, and the service worker
-  that keeps the bookcase. `scripts/shell-check.js` checks them. `app/trial_routes.go`, `app/trial.html` and
+  the script that registers the service worker and tells it who is signed in, and the service worker that keeps the
+  bookcase and clears a device for a different Reader. `scripts/shell-check.js` checks them. `app/trial_routes.go`, `app/trial.html` and
   `app/assets/trial.*` are the sign-in trial page.
 - `match` classifies file extensions and resolves Book identity for Followed
   series, Journeys, Bookdrop and Syncthing. It also holds the Keeper's rules for a
