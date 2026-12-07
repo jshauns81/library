@@ -338,3 +338,43 @@ func TestNoticeAssetsKeepTheirPromises(t *testing.T) {
 		}
 	}
 }
+
+// Send a test goes to every device a Reader has, so one a minute is all a
+// Reader may ask for. Another Reader's minute is their own.
+func TestSendATestOnceAMinute(t *testing.T) {
+	service := newPushService(t)
+	h := noticeServer(t, service)
+	now := noticeTime
+	h.notices.now = func() time.Time { return now }
+	keepDevice(t, h, "reader-one", false, "https://fcm.googleapis.com/fcm/send/reader-one-phone")
+	keepDevice(t, h, "reader-two", false, "https://fcm.googleapis.com/fcm/send/reader-two-phone")
+	test := func(reader string) *httptest.ResponseRecorder {
+		t.Helper()
+		response := hubRequest(h, http.MethodPost, "/notices/test", reader, false, nil)
+		h.workers.Wait()
+		return response
+	}
+	if response := test("reader-one"); response.Code != http.StatusAccepted {
+		t.Fatalf("the first test: %d %s", response.Code, response.Body)
+	}
+	for range 5 {
+		now = now.Add(10 * time.Second)
+		response := test("reader-one")
+		if response.Code != http.StatusTooManyRequests || errorCode(response) != "too_soon" || response.Header().Get("Retry-After") != "60" {
+			t.Fatalf("a test %v after the last: %d %s %v", now.Sub(noticeTime), response.Code, response.Body, response.Header())
+		}
+	}
+	if got := service.requests(); len(got) != 1 {
+		t.Fatalf("the push service was asked %d times", len(got))
+	}
+	if response := test("reader-two"); response.Code != http.StatusAccepted {
+		t.Errorf("another Reader's test: %d %s", response.Code, response.Body)
+	}
+	now = noticeTime.Add(time.Minute)
+	if response := test("reader-one"); response.Code != http.StatusAccepted {
+		t.Errorf("a test a minute after the last: %d %s", response.Code, response.Body)
+	}
+	if got := service.requests(); len(got) != 3 {
+		t.Errorf("the push service was asked %d times", len(got))
+	}
+}

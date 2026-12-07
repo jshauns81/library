@@ -209,7 +209,8 @@ async function stop() {
 async function test() {
   busy = true; said = ''; drawTell();
   const r = await post('/notices/test', {});
-  setTell('on', r.ok ? 'Sent. It should reach this phone in a moment.' : trouble(r));
+  // the hub sends one test a minute
+  setTell('on', r.ok ? 'Sent. It should reach this phone in a moment.' : r.code === 'too_soon' ? 'A test was sent a moment ago. Try again in a minute.' : trouble(r));
 }
 
 /* ───────── the sheet ───────── */

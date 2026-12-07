@@ -6,8 +6,8 @@
 // synthetic Books, and the Notices routes as the page expects them. It then
 // drives the real notices.js at phone and desktop size, in both themes: the
 // corner, the sheet, what is marked New and seen, "Tell me on this phone",
-// "Send a test", "Stop", a Notice that arrives while the page is open, and
-// the corner of an Admin. It fails on a script error, a blocked inline
+// "Send a test" and a second one too soon, "Stop", a Notice that arrives
+// while the page is open, and the corner of an Admin. It fails on a script error, a blocked inline
 // style, a control under 44px, a corner that lies over a Book, a page that
 // scrolls sideways, or permission asked for without a tap.
 //
@@ -87,7 +87,7 @@ function startStandIn() {
   const reset = more => {
     const now = Math.floor(Date.now() / 1000);
     st = Object.assign({ csrf: crypto.randomBytes(12).toString('hex'), reader: 'reader-one', admin: false, on: true, push: true, key: signingKey(), now, next: 10,
-      posts: [], devices: [], notices: [
+      posts: [], devices: [], tested: {}, notices: [
         { id: 3, to: 'reader-one', kind: 'book_here', title: 'Glass Tide is here', body: 'The audiobook you asked for is on your bookcase.', url: '/', at: now - 240, seen: false },
         { id: 2, to: 'reader-one', kind: 'shared', title: 'Ember Ledger is Shared with you', body: 'The ebook is on your bookcase.', url: '/', at: now - 5 * HOUR, seen: false },
         { id: 1, to: 'reader-one', kind: 'ready', title: 'Your library is ready', body: 'Find a Book or a Series and ask for it.', url: '/', at: now - 3 * 24 * HOUR, seen: true }
@@ -125,7 +125,13 @@ function startStandIn() {
         return done(204);
       }
       if (p === '/notices/unsubscribe') { st.devices = st.devices.filter(d => !(d.reader === st.reader && d.endpoint === f.get('endpoint'))); return done(204); }
-      if (p === '/notices/test') return st.push ? done(202) : done(503, 'off');
+      if (p === '/notices/test') {
+        if (!st.push) return done(503, 'off');
+        // as the hub: one test a minute for each Reader
+        if (Date.now() - (st.tested[st.reader] || 0) < 60000) return done(429, 'too_soon');
+        st.tested[st.reader] = Date.now();
+        return done(202);
+      }
       done(404, 'not_found');
     });
   }
@@ -300,6 +306,11 @@ async function tour({ browser, browserName, hub, name, scheme }) {
   check(where, await t.says('.n-say', 'Sent. It should reach this phone in a moment.'), 'Send a test said nothing');
   check(where, t.posts('/notices/test').length === 1 && t.posts('/notices/test')[0].status === 202, 'Send a test did not reach the hub');
   await t.shot('told');
+  // a second test within the minute is turned away, and the Reader is told why
+  await page.locator('[data-n="test"]').click();
+  check(where, await t.says('.n-say', 'A test was sent a moment ago. Try again in a minute.'), `a test too soon after the last said "${await page.locator('.n-say').textContent()}"`);
+  check(where, t.posts('/notices/test').length === 2 && t.posts('/notices/test')[1].status === 429, 'the second test was not turned away');
+  check(where, await page.locator('[data-n="test"]').isEnabled() && await t.small('#notices') === '', `after a test too soon: under 44px ${await t.small('#notices')}`);
 
   // ── shut with Escape; what was new is new no longer; the device is still told after a reload, without asking
   await t.shut();
