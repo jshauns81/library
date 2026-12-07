@@ -63,6 +63,10 @@ type joinStack struct {
 	calls []string
 	// down names the stand-ins that drop every connection.
 	down map[string]bool
+	// held names the stand-ins that keep every caller waiting until the channel is closed.
+	held map[string]chan struct{}
+	// waiting counts the callers each held stand-in keeps waiting.
+	waiting map[string]int
 
 	sso, abs, grimmory, bridge *httptest.Server
 
@@ -82,6 +86,12 @@ type joinStack struct {
 	grimEnded bool
 	syncLogin map[string][2]string
 	syncOn    map[string]bool
+	// grimAdmins are Grimmory's admins beside fixture-admin, and grimMarked
+	// the users that carry its default-password mark, by id.
+	grimAdmins []string
+	grimMarked map[int]bool
+	// grimKeepsMark makes Grimmory refuse a user's change of their own password.
+	grimKeepsMark bool
 
 	bridgeUsers  map[string]string
 	bridgeAdmins []string
@@ -90,7 +100,7 @@ type joinStack struct {
 
 func newJoinStack(t *testing.T) *joinStack {
 	t.Helper()
-	s := &joinStack{t: t, down: map[string]bool{},
+	s := &joinStack{t: t, down: map[string]bool{}, held: map[string]chan struct{}{}, waiting: map[string]int{}, grimMarked: map[int]bool{},
 		people: map[int]*joinPerson{
 			4: {4, "admin-reader", "Admin Reader", "admin-reader@example.org", true, "users", false},
 			5: {5, "reader-one", "Reader One", "reader-one@example.org", true, "users", false},
@@ -125,6 +135,15 @@ func (s *joinStack) serve(name string, answer func(w http.ResponseWriter, r *htt
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		s.mutex.Lock()
+		wait := s.held[name]
+		if wait != nil {
+			s.waiting[name]++
+		}
+		s.mutex.Unlock()
+		if wait != nil {
+			<-wait
+		}
+		s.mutex.Lock()
 		defer s.mutex.Unlock()
 		if s.down[name] {
 			panic(http.ErrAbortHandler)
@@ -143,6 +162,36 @@ func (s *joinStack) setDown(name string, down bool) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	s.down[name] = down
+}
+
+// hold keeps every caller of a stand-in waiting until the func it returns is called.
+func (s *joinStack) hold(name string) (release func()) {
+	wait := make(chan struct{})
+	s.mutex.Lock()
+	s.held[name] = wait
+	s.mutex.Unlock()
+	return func() {
+		s.mutex.Lock()
+		delete(s.held, name)
+		s.mutex.Unlock()
+		close(wait)
+	}
+}
+
+// reached waits until a held stand-in keeps a caller waiting.
+func (s *joinStack) reached(name string) {
+	s.t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		s.mutex.Lock()
+		waiting := s.waiting[name]
+		s.mutex.Unlock()
+		if waiting > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			s.t.Fatalf("nothing called %s", name)
+		}
+	}
 }
 
 // count is how many calls so far begin with prefix.
@@ -351,6 +400,13 @@ func (s *joinStack) serveABS(w http.ResponseWriter, r *http.Request, body []byte
 		user.libraries, user.tags = change.Libraries, change.Tags
 		user.allLibraries, user.allTags, user.explicit = change.Permissions["accessAllLibraries"], change.Permissions["accessAllTags"], change.Permissions["accessExplicitContent"]
 		joinJSON(w, http.StatusOK, map[string]any{"success": true})
+	case r.Method == http.MethodDelete && len(parts) == 3 && parts[1] == "users":
+		if s.absUser(parts[2]) == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		s.absUsers = slices.DeleteFunc(s.absUsers, func(u *joinABSUser) bool { return u.id == parts[2] })
+		joinJSON(w, http.StatusOK, map[string]any{"success": true})
 	case route == "GET /api/libraries":
 		libraries := []map[string]any{}
 		for _, l := range s.absLibraries {
@@ -411,6 +467,10 @@ func (s *joinStack) grimByName(username string) *joinGrimUser {
 	return s.grimUser(func(u *joinGrimUser) bool { return u.username == username })
 }
 
+func (s *joinStack) grimIsAdmin(username string) bool {
+	return username == "fixture-admin" || slices.Contains(s.grimAdmins, username)
+}
+
 func (s *joinStack) serveGrimmory(w http.ResponseWriter, r *http.Request, body []byte) {
 	route := r.Method + " " + r.URL.Path
 	if route == "POST /api/v1/auth/login" {
@@ -438,7 +498,18 @@ func (s *joinStack) serveGrimmory(w http.ResponseWriter, r *http.Request, body [
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	switch {
 	case route == "GET /api/v1/users/me":
-		joinJSON(w, http.StatusOK, map[string]any{"id": who.id, "username": who.username, "name": who.name, "email": who.email})
+		joinJSON(w, http.StatusOK, map[string]any{"id": who.id, "username": who.username, "name": who.name, "email": who.email,
+			"permissions": map[string]bool{"admin": s.grimIsAdmin(who.username)}, "defaultPassword": s.grimMarked[who.id]})
+	case route == "PUT /api/v1/users/change-password":
+		var change struct{ CurrentPassword, NewPassword string }
+		if s.grimKeepsMark || json.Unmarshal(body, &change) != nil || change.CurrentPassword != who.password || len(change.NewPassword) < 6 ||
+			change.NewPassword == who.password {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		// Only a user's own change takes the mark off.
+		who.password = change.NewPassword
+		delete(s.grimMarked, who.id)
 	case route == "PUT /api/v1/koreader-users/me":
 		var login struct{ Username, Password string }
 		if json.Unmarshal(body, &login) != nil || login.Username == "" || login.Password == "" {
@@ -465,7 +536,8 @@ func (s *joinStack) serveGrimmory(w http.ResponseWriter, r *http.Request, body [
 				assigned = append(assigned, map[string]any{"id": id, "name": "Library " + strconv.Itoa(id)})
 			}
 			users = append(users, map[string]any{"id": u.id, "username": u.username, "name": u.name, "email": u.email,
-				"permissions": map[string]bool{"admin": u.username == "fixture-admin", "canDownload": true}, "assignedLibraries": assigned})
+				"permissions": map[string]bool{"admin": s.grimIsAdmin(u.username), "canDownload": true}, "assignedLibraries": assigned,
+				"defaultPassword": s.grimMarked[u.id]})
 		}
 		joinJSON(w, http.StatusOK, users)
 	case route == "POST /api/v1/auth/register":
@@ -479,7 +551,10 @@ func (s *joinStack) serveGrimmory(w http.ResponseWriter, r *http.Request, body [
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		s.grimUsers = append(s.grimUsers, &joinGrimUser{id: 20 + len(s.grimUsers), username: made.Username, name: made.Name, email: made.Email, password: made.Password})
+		// A user an admin makes carries the default-password mark.
+		user := &joinGrimUser{id: 20 + len(s.grimUsers) + s.tally("grimmory DELETE"), username: made.Username, name: made.Name, email: made.Email, password: made.Password}
+		s.grimUsers = append(s.grimUsers, user)
+		s.grimMarked[user.id] = true
 		w.WriteHeader(http.StatusNoContent)
 	case route == "PUT /api/v1/users/change-user-password":
 		var change struct {
@@ -495,6 +570,14 @@ func (s *joinStack) serveGrimmory(w http.ResponseWriter, r *http.Request, body [
 			return
 		}
 		user.password = change.Password
+	case r.Method == http.MethodDelete && len(parts) == 4 && parts[2] == "users":
+		id, _ := strconv.Atoi(parts[3])
+		if s.grimUser(func(u *joinGrimUser) bool { return u.id == id }) == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		s.grimUsers = slices.DeleteFunc(s.grimUsers, func(u *joinGrimUser) bool { return u.id == id })
+		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodPut && len(parts) == 4 && parts[2] == "users":
 		id, _ := strconv.Atoi(parts[3])
 		user := s.grimUser(func(u *joinGrimUser) bool { return u.id == id })

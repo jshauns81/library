@@ -31,8 +31,13 @@ type joinStep struct {
 }
 
 // buildSteps lists the steps for the Services this hub has an admin for.
+// The sign-in is switched on last. Until then the person cannot sign in to
+// anything, so a step that stops at an account a Service already holds
+// under their name leaves that account out of their reach whatever the
+// Admin answers. An Approve begun when the sign-in came first has that step
+// done already and goes on with the rest.
 func (j *joinHub) buildSteps() []joinStep {
-	steps := []joinStep{{"sign_on", "Sign-in switched on", (*Server).joinSignOn}}
+	var steps []joinStep
 	if j.abs != nil {
 		steps = append(steps, joinStep{"abs_user", "Audiobookshelf user", (*Server).joinABSUser})
 		if j.audioRoot != "" {
@@ -50,7 +55,7 @@ func (j *joinHub) buildSteps() []joinStep {
 	if j.bridge != nil {
 		steps = append(steps, joinStep{"bridge", "BookBridge reader", (*Server).joinBridge})
 	}
-	return append(steps, joinStep{"ready", "Ready", (*Server).joinReady})
+	return append(steps, joinStep{"sign_on", "Sign-in switched on", (*Server).joinSignOn}, joinStep{"ready", "Ready", (*Server).joinReady})
 }
 
 // joinRun runs every step of one Reader that is not done, in order, and
@@ -77,6 +82,8 @@ func (h *Server) joinRun(ctx context.Context, admin, name string) {
 			continue
 		}
 		state, detail := step.run(h, ctx, record)
+		// A step may have made an account: the page reads the Services again.
+		j.joinForget()
 		if ctx.Err() != nil {
 			// The hub is stopping. The step is left as it was and runs again at the next start.
 			return
@@ -143,8 +150,11 @@ var joinServiceNames = map[string]string{joinSSO: "The sign-on", absID: "Audiobo
 // why says in plain words what a step that is not done is waiting for.
 func (j *joinHub) why(step, state, detail string, record store.ReaderRecord) string {
 	if state == store.StepChoice {
-		if step == "grimmory_user" {
+		switch step {
+		case "grimmory_user":
 			return "A Grimmory user with this name is there already. Link it only if it is this person's own. Linking gives it a new password that nobody types."
+		case "bridge":
+			return "A BookBridge reader with this name is there already. Link it only if it is this person's own. Linking gives it a new password that nobody types and new logins for the other Services."
 		}
 		return "An Audiobookshelf user with this name or email address is there already. Link it only if it is this person's own."
 	}
@@ -175,7 +185,13 @@ func (j *joinHub) why(step, state, detail string, record store.ReaderRecord) str
 	case "no_group":
 		return "The sign-on has no group named " + j.readerGroup + "."
 	case "ambiguous":
-		return "More than one Audiobookshelf user has this email address."
+		return "More than one Audiobookshelf user has this name or email address, so the hub cannot tell which one a sign-in would reach."
+	case "abs_admin":
+		return "The Audiobookshelf user with this name or email address is an admin there. The hub never links an admin's account, and nothing was changed. Decline, and ask the person to choose another name."
+	case "grimmory_admin":
+		return "The Grimmory user with this name is an admin there. The hub never links an admin's account, and nothing was changed. Decline, and ask the person to choose another name."
+	case "bridge_admin":
+		return "The BookBridge account with this name is not a reader's. The hub never links an admin's account, and nothing was changed. Decline, and ask the person to choose another name."
 	case "reserved":
 		return "This name is one the hub signs in to Grimmory with. It is never linked to a Reader."
 	case "no_email":
@@ -199,14 +215,28 @@ func joinSecret() string {
 	return base64.RawURLEncoding.EncodeToString(raw[:])
 }
 
-// joinOption reports whether an Admin's choice is kept for a Reader.
-func (h *Server) joinOption(ctx context.Context, name, option string) (bool, error) {
-	kept, err := h.db.ReaderSteps(ctx, name)
-	return kept[option].State == store.StepDone, err
-}
-
 func (h *Server) joinSetOption(ctx context.Context, name, option string) error {
 	return h.db.SaveReaderStep(ctx, store.ReaderStep{Reader: name, Step: option, State: store.StepDone, UpdatedAt: h.join.now()}, false)
+}
+
+// joinMayUse reports whether a step may go on with an account it found in
+// a Service: an Admin said to link it, or the hub made it in an earlier run
+// of the same step.
+func (h *Server) joinMayUse(ctx context.Context, name, link, made string) (bool, error) {
+	kept, err := h.db.ReaderSteps(ctx, name)
+	return kept[link].State == store.StepDone || kept[made].State == store.StepDone, err
+}
+
+// joinNotMade takes back the mark that the hub made an account, when the
+// Service refused outright to make it. A call that got no answer may still
+// have made one, so then the mark stays.
+func (h *Server) joinNotMade(ctx context.Context, name, made string, err error) {
+	if joinStatus(err) == 0 {
+		return
+	}
+	if err := h.db.DeleteReaderStep(ctx, name, made); err != nil {
+		poll.LogFailure("join: forget an account that was not made", err)
+	}
 }
 
 // joinSignOn lets the person sign in and puts them in the Reader group. A
@@ -274,27 +304,35 @@ func (h *Server) joinABSUser(ctx context.Context, record store.ReaderRecord) (st
 		mine = find(func(u adapters.ABSUser) bool { return u.ID == record.ABSAccount })
 	}
 	if len(mine) == 0 {
-		found := find(func(u adapters.ABSUser) bool { return strings.EqualFold(u.Username, record.Reader) })
-		if len(found) == 0 && record.Email != "" {
-			found = find(func(u adapters.ABSUser) bool { return strings.EqualFold(u.Email, record.Email) })
-		}
+		// The name and the address are looked for together: a sign-in reaches
+		// whichever user holds the address, so two users are never one choice.
+		found := find(func(u adapters.ABSUser) bool {
+			return strings.EqualFold(u.Username, record.Reader) || record.Email != "" && strings.EqualFold(u.Email, record.Email)
+		})
 		if len(found) > 1 {
 			return joinFailed("ambiguous")
 		}
-		linked, err := h.joinOption(ctx, record.Reader, joinLinkABS)
-		if err != nil {
-			return joinFailure(absID, err)
-		}
-		if len(found) == 1 && !linked {
-			return store.StepChoice, joinFound
+		if len(found) == 1 {
+			// An admin's account is never a Reader's, whatever an Admin answers.
+			if joinABSAdmin(found[0].Type) {
+				return joinFailed("abs_admin")
+			}
+			may, err := h.joinMayUse(ctx, record.Reader, joinLinkABS, joinMadeABS)
+			if err != nil {
+				return joinFailure(absID, err)
+			}
+			if !may {
+				return store.StepChoice, joinFound
+			}
 		}
 		if len(found) == 0 {
 			// From here a user of this name is one the hub made: a step that
 			// stops before it can record the user finds it again without asking.
-			if err := h.joinSetOption(ctx, record.Reader, joinLinkABS); err != nil {
+			if err := h.joinSetOption(ctx, record.Reader, joinMadeABS); err != nil {
 				return joinFailure(absID, err)
 			}
 			if err := j.abs.CreateUser(ctx, record.Reader, record.Email, joinSecret(), !record.Young); err != nil {
+				h.joinNotMade(ctx, record.Reader, joinMadeABS, err)
 				return joinFailure(absID, err)
 			}
 			if users, err = j.abs.Users(ctx); err != nil {
@@ -307,6 +345,9 @@ func (h *Server) joinABSUser(ctx context.Context, record store.ReaderRecord) (st
 		mine = found
 	}
 	user := mine[0]
+	if joinABSAdmin(user.Type) {
+		return joinFailed("abs_admin")
+	}
 	if record.Young && user.Explicit {
 		user.Explicit = false
 		if err := j.abs.UpdateUser(ctx, user); err != nil {
@@ -431,21 +472,27 @@ func (h *Server) joinGrimmoryUser(ctx context.Context, record store.ReaderRecord
 	if j.isReserved(record.Reader) {
 		return joinFailed("reserved")
 	}
-	users, err := j.grimmory.Users(ctx)
+	users, err := j.grimmory.Accounts(ctx)
 	if err != nil {
 		return joinFailure(grimmoryID, err)
 	}
-	byName := func(u adapters.GrimmoryUser) bool { return strings.EqualFold(u.Username, record.Reader) }
-	at := slices.IndexFunc(users, func(u adapters.GrimmoryUser) bool {
+	byName := func(u adapters.GrimmoryAccount) bool { return strings.EqualFold(u.Username, record.Reader) }
+	at := slices.IndexFunc(users, func(u adapters.GrimmoryAccount) bool {
 		return record.GrimmoryAccount != "" && strconv.Itoa(u.ID) == record.GrimmoryAccount
 	})
 	if at < 0 {
-		linked, err := h.joinOption(ctx, record.Reader, joinLinkGrimmory)
-		if err != nil {
-			return joinFailure(grimmoryID, err)
-		}
-		if at = slices.IndexFunc(users, byName); at >= 0 && !linked {
-			return store.StepChoice, joinFound
+		if at = slices.IndexFunc(users, byName); at >= 0 {
+			// An admin's account is never a Reader's, whatever an Admin answers.
+			if users[at].Admin {
+				return joinFailed("grimmory_admin")
+			}
+			may, err := h.joinMayUse(ctx, record.Reader, joinLinkGrimmory, joinMadeGrimmory)
+			if err != nil {
+				return joinFailure(grimmoryID, err)
+			}
+			if !may {
+				return store.StepChoice, joinFound
+			}
 		}
 	}
 	password := ""
@@ -454,7 +501,7 @@ func (h *Server) joinGrimmoryUser(ctx context.Context, record store.ReaderRecord
 			return joinFailed("no_email")
 		}
 		// As in Audiobookshelf: from here a user of this name is the hub's own making.
-		if err := h.joinSetOption(ctx, record.Reader, joinLinkGrimmory); err != nil {
+		if err := h.joinSetOption(ctx, record.Reader, joinMadeGrimmory); err != nil {
 			return joinFailure(grimmoryID, err)
 		}
 		name := record.Name
@@ -463,9 +510,10 @@ func (h *Server) joinGrimmoryUser(ctx context.Context, record store.ReaderRecord
 		}
 		password = joinSecret()
 		if err := j.grimmory.CreateUser(ctx, record.Reader, password, name, record.Email); err != nil {
+			h.joinNotMade(ctx, record.Reader, joinMadeGrimmory, err)
 			return joinFailure(grimmoryID, err)
 		}
-		if users, err = j.grimmory.Users(ctx); err != nil {
+		if users, err = j.grimmory.Accounts(ctx); err != nil {
 			return joinFailure(grimmoryID, err)
 		}
 		if at = slices.IndexFunc(users, byName); at < 0 {
@@ -476,12 +524,18 @@ func (h *Server) joinGrimmoryUser(ctx context.Context, record store.ReaderRecord
 	if j.isReserved(user.Username) {
 		return joinFailed("reserved")
 	}
+	if user.Admin {
+		return joinFailed("grimmory_admin")
+	}
 	account := strconv.Itoa(user.ID)
 	if password == "" {
-		// The login the hub keeps may still be good: then nothing changes.
+		// The login the hub keeps may still be good: then the password stays.
 		if kept, login, err := h.joinOpenGrimmory(ctx, record.Reader); err == nil && kept == account {
-			me, err := j.grimmory.Login(login.Username, login.Password).Me(ctx)
+			me, err := j.grimmory.Login(login.Username, login.Password).Account(ctx)
 			if err == nil && me.ID == user.ID {
+				if state, detail := h.joinOwnPassword(ctx, record.Reader, user, me, login.Password); state != store.StepDone {
+					return state, detail
+				}
 				return h.joinKeepGrimmory(ctx, record.Reader, account)
 			}
 			if err != nil && joinStatus(err) != http.StatusUnauthorized {
@@ -493,22 +547,77 @@ func (h *Server) joinGrimmoryUser(ctx context.Context, record store.ReaderRecord
 			return joinFailure(grimmoryID, err)
 		}
 	}
-	plain, err := json.Marshal(joinGrimmoryLogin{user.Username, password})
-	if err == nil {
-		err = h.sealCredential(ctx, record.Reader, grimmoryID, account, "", plain)
-	}
-	if err != nil {
+	if err := h.joinSealGrimmory(ctx, record.Reader, user, password); err != nil {
 		return joinFailure(grimmoryID, err)
 	}
 	// The login is kept only as one that signs in as this user.
-	me, err := j.grimmory.Login(user.Username, password).Me(ctx)
+	me, err := j.grimmory.Login(user.Username, password).Account(ctx)
 	if err == nil && me.ID != user.ID {
 		err = adapters.Failure{Code: "invalid_response"}
 	}
 	if err != nil {
 		return joinFailure(grimmoryID, err)
 	}
+	if state, detail := h.joinOwnPassword(ctx, record.Reader, user, me, password); state != store.StepDone {
+		return state, detail
+	}
 	return h.joinKeepGrimmory(ctx, record.Reader, account)
+}
+
+func (h *Server) joinSealGrimmory(ctx context.Context, name string, user adapters.GrimmoryAccount, password string) error {
+	plain, err := json.Marshal(joinGrimmoryLogin{user.Username, password})
+	if err != nil {
+		return err
+	}
+	if err := h.sealCredential(ctx, name, grimmoryID, strconv.Itoa(user.ID), "", plain); err != nil {
+		return err
+	}
+	// BookBridge signs in to Grimmory with this login. If it was given an
+	// older one, its step runs again in the same run and gives it this one.
+	if h.join.bridge == nil {
+		return nil
+	}
+	kept, err := h.db.ReaderSteps(ctx, name)
+	if err != nil || kept["bridge"].State != store.StepDone {
+		return err
+	}
+	return h.db.SaveReaderStep(ctx, store.ReaderStep{Reader: name, Step: "bridge", State: store.StepWaiting, UpdatedAt: h.join.now()}, false)
+}
+
+// joinOwnPassword takes Grimmory's default-password mark off a user. A user
+// an admin made carries the mark, and Grimmory's own sign-in page then makes
+// the person choose a password, though nobody types this one. Only the user
+// can take it off, by changing their own password, so the hub does that as
+// them and keeps the new one. me is the user as their own sign-in sees it,
+// and current the password that sign-in was made with.
+//
+// A Grimmory that refuses the change leaves the user as it was, mark and
+// all: the step goes on, because the login the hub keeps is still good.
+func (h *Server) joinOwnPassword(ctx context.Context, name string, user, me adapters.GrimmoryAccount, current string) (string, string) {
+	j := h.join
+	if !me.DefaultPassword {
+		return joinDone()
+	}
+	next := joinSecret()
+	if err := j.grimmory.Login(user.Username, current).ChangePassword(ctx, current, next); err != nil {
+		if status := joinStatus(err); status == 0 || status == http.StatusUnauthorized {
+			// No answer, or a sign-in that no longer holds: the password may have changed. The step runs again.
+			return joinFailure(grimmoryID, err)
+		}
+		log.Print("join: Grimmory kept its default-password mark on a user")
+		return joinDone()
+	}
+	if err := h.joinSealGrimmory(ctx, name, user, next); err != nil {
+		return joinFailure(grimmoryID, err)
+	}
+	again, err := j.grimmory.Login(user.Username, next).Account(ctx)
+	if err == nil && again.ID != user.ID {
+		err = adapters.Failure{Code: "invalid_response"}
+	}
+	if err != nil {
+		return joinFailure(grimmoryID, err)
+	}
+	return joinDone()
 }
 
 func (h *Server) joinKeepGrimmory(ctx context.Context, name, account string) (string, string) {
@@ -647,16 +756,45 @@ func (h *Server) joinSyncLogin(ctx context.Context, record store.ReaderRecord) (
 // joinBridge makes the Reader's BookBridge reader and tells BookBridge how
 // to reach Audiobookshelf and Grimmory as them. BookBridge gets an
 // Audiobookshelf key of its own, made again each time the step runs.
+//
+// A reader that is there already under the person's name is theirs only
+// when an Admin says so, as in the other Services: setting it up gives it a
+// new password and new logins. One the hub holds a password for is one it
+// set up before. An account that is not a reader's is never touched.
 func (h *Server) joinBridge(ctx context.Context, record store.ReaderRecord) (string, string) {
 	j := h.join
 	kept, err := h.joinOpenBridge(ctx, record.Reader)
 	if err != nil {
 		return joinFailure(bookBridgeID, err)
 	}
+	users, err := j.bridge.Users(ctx)
+	if err != nil {
+		return joinFailure(bookBridgeID, err)
+	}
+	username := record.Reader
+	at := slices.IndexFunc(users, func(u adapters.BridgeUser) bool { return strings.EqualFold(u.Username, record.Reader) })
+	if at >= 0 {
+		if !joinBridgeReader(users[at].Role) {
+			return joinFailed("bridge_admin")
+		}
+		may, err := h.joinMayUse(ctx, record.Reader, joinLinkBridge, joinMadeBridge)
+		if err != nil {
+			return joinFailure(bookBridgeID, err)
+		}
+		if !may && kept.Password == "" {
+			return store.StepChoice, joinFound
+		}
+		username = users[at].Username
+	} else if err := h.joinSetOption(ctx, record.Reader, joinMadeBridge); err != nil {
+		return joinFailure(bookBridgeID, err)
+	}
 	if kept.Password == "" {
 		kept.Password = joinSecret()
 	}
-	if err := j.bridge.PutUser(ctx, record.Reader, kept.Password); err != nil {
+	if err := j.bridge.PutUser(ctx, username, kept.Password); err != nil {
+		if at < 0 {
+			h.joinNotMade(ctx, record.Reader, joinMadeBridge, err)
+		}
 		return joinFailure(bookBridgeID, err)
 	}
 	fields := map[string]any{}
@@ -703,7 +841,7 @@ func (h *Server) joinBridge(ctx context.Context, record store.ReaderRecord) (str
 		return state, detail
 	}
 	if len(fields) > 0 {
-		if err := j.bridge.SetIntegrations(ctx, record.Reader, fields); err != nil {
+		if err := j.bridge.SetIntegrations(ctx, username, fields); err != nil {
 			return abandon(joinFailure(bookBridgeID, err))
 		}
 	}
@@ -715,8 +853,15 @@ func (h *Server) joinBridge(ctx context.Context, record store.ReaderRecord) (str
 
 // joinReady opens the bookcase to the Reader and tells them.
 func (h *Server) joinReady(ctx context.Context, record store.ReaderRecord) (string, string) {
-	if _, err := h.joinUpdate(ctx, record.Reader, func(r *store.ReaderRecord) error { r.State = store.ReaderReady; return nil }); err != nil {
+	moved, err := h.joinMove(ctx, record.Reader, store.ReaderApproving, store.ReaderReady)
+	if err != nil {
 		return joinFailure(joinSSO, err)
+	}
+	if !moved {
+		// Try again on a Reader who is ready already changes nothing. Anyone else is no longer being set up.
+		if now, err := h.db.ReaderRecord(ctx, record.Reader); err != nil || now.State != store.ReaderReady {
+			return joinFailed("hub")
+		}
 	}
 	h.notify(ctx, store.Notice{Reader: record.Reader, Kind: "ready", Subject: record.Reader,
 		Title: "Your library is ready", Body: "Find a Book or a Series on the bookcase.", URL: "/"})

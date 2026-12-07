@@ -2,7 +2,9 @@
 //
 // Three plain lists drawn from /api/readers: Join requests with Approve and
 // Decline, each Reader being set up with every step of Approve in words and
-// Try again, and the Readers with what is Shared with each. The page asks
+// Try again, and the Readers with what is Shared with each. A Join request
+// names every account a Service already holds under the person's name or
+// email address, and a step that waits to link an account names that account. The page asks
 // again every five seconds while a step is waiting, and never otherwise.
 (() => {
   'use strict';
@@ -29,6 +31,8 @@
     not_asked: 'This Join request was answered already.',
     already_ready: 'This person is a Reader already.',
     already_approved: 'This Join request was Approved already.',
+    running: 'The hub is still setting this Reader up. Wait until a step stops.',
+    unfinished: 'A Service did not answer, so the Decline is not finished. Press Decline again.',
     not_found: 'The hub no longer knows this.',
     service: 'A Service did not answer. Nothing was changed.',
     busy: 'The hub is busy. Nothing was changed.',
@@ -104,6 +108,11 @@
 
   // the first step that is not done says whether anything is still running
   const running = r => { const s = r.steps.find(s => s.state !== 'done'); return r.state === 'approving' && !!s && s.state === 'waiting'; };
+  // or whether Approve has stopped and waits for the Admin
+  const stopped = r => { const s = r.steps.find(s => s.state !== 'done'); return !!s && (s.state === 'failed' || s.state === 'choice'); };
+  // an account as a Service holds it: its name, then its email address and its kind where the Service gives them
+  const account = a => [`<b>${esc(a.username)}</b>`, esc(a.email), esc(a.kind)].filter(Boolean).join(' · ');
+  const links = { abs_user: 'link_abs', grimmory_user: 'link_grimmory', bridge: 'link_bridge' };
 
   function plan() {
     clearTimeout(timer);
@@ -115,11 +124,27 @@
     if (s.state === 'done' && s.detail === 'skipped') how = 'not wanted';
     let act = '';
     if (s.state === 'failed') act = `<button class="btn line" data-do="retry" data-step="${esc(s.step)}">Try again</button>`;
+    let found = '';
     if (s.state === 'choice') {
-      const link = s.step === 'grimmory_user' ? 'link_grimmory' : 'link_abs';
-      act = `<button class="btn line" data-do="link" data-link="${link}">Link this user</button>`;
+      // the account is named before it can be linked; one the hub cannot name is not offered
+      const t = s.target;
+      if (t && t.linkable && links[s.step]) {
+        found = ` ${esc(t.service)} holds it as ${account(t)}.`;
+        act = `<button class="btn line" data-do="link" data-link="${links[s.step]}" data-service="${esc(t.service)}" data-account="${esc(t.username)}">Link ${esc(t.username)}</button>`;
+      } else {
+        found = ' The hub cannot read which account this is just now. Open this page again in a moment.';
+      }
     }
-    return `<li class="${esc(s.state)}"><p><b>${esc(s.say)}:</b> ${esc(how)}${s.why ? '. ' + esc(s.why) : ''}</p>${act}</li>`;
+    return `<li class="${esc(s.state)}"><p><b>${esc(s.say)}:</b> ${esc(how)}${s.why ? '. ' + esc(s.why) : ''}${found}</p>${act}</li>`;
+  }
+
+  // what the Services already hold under the name or the email address of a person who asks to join
+  function foundLines(r) {
+    const lines = (r.found || []).map(f => f.linkable
+      ? `<li><p>${esc(f.service)} already has ${account(f)}. Approve stops there and asks you before it links that account. Link it only if it is this person's own.</p></li>`
+      : `<li class="stop"><p>${esc(f.service)} already has ${account(f)}. The hub never links that account, so Approve cannot finish under this name. Decline, and ask the person to choose another name.</p></li>`);
+    for (const name of r.unchecked || []) lines.push(`<li><p>The hub could not ask ${esc(name)} whether it holds an account with this name. Look there before you Approve.</p></li>`);
+    return lines.length ? `<ul class="held">${lines.join('')}</ul>` : '';
   }
 
   const who = r => `<div class="who"><h3>${esc(r.name || r.reader)}</h3><p>${esc(r.reader)}${r.email ? ' · ' + esc(r.email) : ''}</p>`;
@@ -128,14 +153,16 @@
   function requestRow(r) {
     const p = picked[r.reader] || (picked[r.reader] = { young: false, personal: true });
     const from = r.kind === 'existing' ? 'Signed in already, asked' : 'Asked';
-    return `<article data-reader="${esc(r.reader)}">${who(r)}<p>${from} ${esc(day(r.asked))}</p></div>
+    return `<article data-reader="${esc(r.reader)}">${who(r)}<p>${from} ${esc(day(r.asked))}</p></div>${foundLines(r)}
       <div class="ticks-row"><label><input type="checkbox" data-pick="young"${p.young ? ' checked' : ''}><span>Young Reader</span></label>
       <label><input type="checkbox" data-pick="personal"${p.personal ? ' checked' : ''}><span>Personal library</span></label></div>
       <div class="acts"><button class="btn" data-do="approve">Approve</button><button class="btn line" data-do="decline">Decline</button></div>${trouble(r.reader)}</article>`;
   }
 
   function approvingRow(r) {
-    return `<article data-reader="${esc(r.reader)}">${who(r)}</div><ol class="steps">${r.steps.map(s => stepLine(r, s)).join('')}</ol>${trouble(r.reader)}</article>`;
+    // an Approve that has stopped can be declined: the hub takes away what it made
+    const decline = stopped(r) ? '<div class="acts"><button class="btn line" data-do="decline">Decline</button></div>' : '';
+    return `<article data-reader="${esc(r.reader)}">${who(r)}</div><ol class="steps">${r.steps.map(s => stepLine(r, s)).join('')}</ol>${decline}${trouble(r.reader)}</article>`;
   }
 
   function sharedBlock(r) {
@@ -201,8 +228,14 @@
     let failed = '';
     if (what === 'decline') {
       const r = view.requests.find(r => r.reader === reader);
-      const gone = r && r.kind === 'new' ? ' Their sign-in is removed; they can ask again.' : '';
-      if (!window.confirm(`Decline the Join request of ${r ? r.name : reader}?${gone}`)) return;
+      const set = view.readers.find(r => r.reader === reader && r.state === 'approving');
+      let gone = r && r.kind === 'new' ? ' Their sign-in is removed; they can ask again.' : '';
+      if (set) gone = ' The hub removes the sign-in, the users and the keys it made for them. An account you linked stays.';
+      if (!window.confirm(`Decline the Join request of ${(r || set || {}).name || reader}?${gone}`)) return;
+    }
+    if (what === 'link') {
+      const r = view.readers.find(r => r.reader === reader);
+      if (!window.confirm(`Link the ${button.dataset.service} account ${button.dataset.account} to ${(r && r.name) || reader}? They will be signed in as it.`)) return;
     }
     button.disabled = true;
     switch (what) {
