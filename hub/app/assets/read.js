@@ -18,6 +18,8 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&am
 const BOOK = /^[0-9]{1,12}$/;
 const CACHE = 'saved-read-v1', DB = 'hoard.read', STORE = 'books';
 const SIZES = 5;
+// the most targets laid over the links of one chapter
+const LINKS = 1500;
 const FACES = [['serif', 'Serif'], ['sans', 'Sans']];
 const THEMES = [['auto', 'Device'], ['light', 'Light'], ['sepia', 'Sepia'], ['dark', 'Dark']];
 const canSave = 'caches' in window && 'indexedDB' in window && 'serviceWorker' in navigator;
@@ -117,6 +119,9 @@ async function ask(path) {
     return { ok: r.ok, status: r.status, body };
   } catch (e) { return { away: true }; }
 }
+/* The hub's word that a Book is not this Reader's to open. A 404 without it is somebody else's:
+   a proxy that lost its way, a hub part-way through starting. Nothing Saved is removed for that. */
+const gone = r => r.status === 404 && !!r.body && r.body.error === 'gone';
 /* GET /api/read says whether the hub opens Books for this Reader and renews the token */
 function hello() {
   if (asking) return asking;
@@ -160,6 +165,37 @@ function store(mode, work) {
   });
 }
 const marker = book => '/_read/' + book;
+/* One Book is saved or removed by one tab at a time: the browser's own lock is held for it, which
+   every tab of this site shares. A browser without locks takes the turns within this page only,
+   and there save() counts on its last look at the cache, made after the marker is written. */
+const turns = {};
+function alone(book, work) {
+  if (navigator.locks && navigator.locks.request) return navigator.locks.request('hoard.read.saved:' + book, () => work());
+  const mine = (turns[book] || Promise.resolve()).then(() => work());
+  turns[book] = mine.catch(() => { /* the next turn is taken all the same */ });
+  return mine;
+}
+/* Another tab is told when a Book is Saved or removed here, and looks at what the device holds. */
+const CHANGED = 'hoard.read.changed';
+const tell = book => mem.set(CHANGED, book + ' ' + Date.now());
+async function recheck(book) {
+  try {
+    const rec = await (await caches.open(CACHE)).match(marker(book)) ? await store('readonly', s => s.get(book)) : null;
+    if (rec && rec.reader === who) REC[book] = rec; else delete REC[book];
+  } catch (e) { return; }
+  markSaved();
+  if (S.book === book && !(saving && saving.book === book)) drawSave();
+}
+addEventListener('storage', e => {
+  const book = e.key === CHANGED && e.newValue ? e.newValue.split(' ')[0] : '';
+  if (canSave && BOOK.test(book)) recheck(book);
+});
+/* Is every one of these files in the cache? Asked of the cache itself, not of what was put there. */
+async function whole(cache, urls) {
+  const key = u => { const at = new URL(u, location.href); return at.pathname + at.search; };
+  const have = new Set((await cache.keys()).map(k => key(k.url)));
+  return urls.every(u => have.has(key(u)));
+}
 async function wipe(book) {
   const cache = await caches.open(CACHE);
   // the marker goes first, so the service worker stops answering before a file is missing
@@ -178,9 +214,15 @@ const ready = !canSave ? Promise.resolve() : (async () => {
 })().catch(() => { /* private browsing: nothing can be Saved, and nothing is */ });
 async function unsave(book) {
   delete REC[book];
-  try { await store('readwrite', s => s.delete(book)); } catch (e) { /* nothing recorded */ }
-  try { await wipe(book); } catch (e) { /* nothing left to free */ }
-  markSaved();
+  try {
+    // after a save of the same Book that is under way, in this tab or another, never in the middle of it
+    await alone(book, async () => {
+      delete REC[book];
+      try { await store('readwrite', s => s.delete(book)); } catch (e) { /* nothing recorded */ }
+      try { await wipe(book); } catch (e) { /* nothing left to free */ }
+    });
+  } catch (e) { /* the turn could not be taken: nothing was removed */ }
+  tell(book); markSaved();
 }
 /* The hub has said who is signed in: nothing Saved for another Reader stays on this device. */
 async function savedAs(name) {
@@ -190,46 +232,60 @@ async function savedAs(name) {
   markSaved();
 }
 /* Every file of the Book is fetched from the hub and kept as the hub answered it, with the
-   policy it came with. The marker is written last: a Book is Saved only when all of it is here. */
+   policy it came with. The marker is written last, and only when the cache is seen to hold every
+   file that was fetched: a Book is Saved only when all of it is here. */
 async function save() {
   if (!canSave || !M || !who || saving) return;
   const m = M, book = S.book, list = spine().map(c => [c.url, true]).concat((m.files || []).map(c => [c.url, false]));
   saving = { book, n: 0, of: list.length }; refused = ''; drawSave();
   let failed = '';
+  const why = e => e && e.message === 'signin' ? 'Sign in again to save this Book.'
+    : e && e.message === 'changed' ? 'This Book has changed. Close it and open it again to save it.'
+      : e && e.name === 'QuotaExceededError' ? 'Not enough room on this device.'
+        : navigator.onLine === false ? 'Saving needs a connection.' : 'Couldn’t save this Book.';
   try {
     // ask the browser not to clear this site's storage when space runs low
     try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (e) { /* asked, not required */ }
-    await wipe(book);
-    const cache = await caches.open(CACHE);
-    let size = 0, style = '';
-    for (const [url, must] of list) {
-      const r = await fetch(url, { redirect: 'manual' });
-      if (r.type === 'opaqueredirect' || r.status === 401) throw new Error('signin');
-      if (r.status === 409) throw new Error('changed');
-      // a chapter must be here; a picture the hub cannot pass on is left out, as it is when reading
-      if (!r.ok && must) throw new Error('error');
-      if (r.ok) {
-        const copy = r.clone(), blob = await r.blob();
-        size += blob.size;
-        if (must && !style) { const at = /\/assets\/read-page\.css\?v=[A-Za-z0-9_-]+/.exec(await blob.text()); if (at) style = at[0]; }
-        await cache.put(url, copy);
+    await alone(book, async () => {
+      try {
+        await wipe(book);
+        const cache = await caches.open(CACHE), kept = [];
+        let size = 0, style = '';
+        for (const [url, must] of list) {
+          const r = await fetch(url, { redirect: 'manual' });
+          if (r.type === 'opaqueredirect' || r.status === 401) throw new Error('signin');
+          if (r.status === 409) throw new Error('changed');
+          // a chapter must be here; a picture the hub cannot pass on is left out, as it is when reading
+          if (!r.ok && must) throw new Error('error');
+          if (r.ok) {
+            const copy = r.clone(), blob = await r.blob();
+            size += blob.size;
+            if (must && !style) { const at = /\/assets\/read-page\.css\?v=[A-Za-z0-9_-]+/.exec(await blob.text()); if (at) style = at[0]; }
+            await cache.put(url, copy);
+            kept.push(url);
+          }
+          saving.n++; drawSave();
+        }
+        // the stylesheet every chapter links: fetched through the worker, which keeps it with the app's own files
+        if (style) { try { await fetch(style); } catch (e) { /* kept already, or the chapters open plain */ } }
+        // something else may have cleared files away meanwhile: no marker goes on a copy with a file missing
+        if (!await whole(cache, kept)) throw new Error('error');
+        await cache.put(marker(book), new Response(JSON.stringify({ book, reader: who, version: m.version }), { headers: { 'Content-Type': 'application/json' } }));
+        const rec = { book, reader: who, version: m.version, size, at: Date.now(), manifest: Object.assign({}, m, { csrf: '', place: null }) };
+        await store('readwrite', s => s.put(rec));
+        // and once more with the marker written, for a browser where nothing held the other tabs back
+        if (!await whole(cache, kept.concat(marker(book)))) throw new Error('error');
+        REC[book] = rec;
+      } catch (e) {
+        failed = why(e);
+        delete REC[book];
+        try { await wipe(book); } catch (x) { /* nothing was kept */ }
+        try { await store('readwrite', s => s.delete(book)); } catch (x) { /* nothing recorded */ }
       }
-      saving.n++; drawSave();
-    }
-    // the stylesheet every chapter links: fetched through the worker, which keeps it with the app's own files
-    if (style) { try { await fetch(style); } catch (e) { /* kept already, or the chapters open plain */ } }
-    await cache.put(marker(book), new Response(JSON.stringify({ book, reader: who, version: m.version }), { headers: { 'Content-Type': 'application/json' } }));
-    const rec = { book, reader: who, version: m.version, size, at: Date.now(), manifest: Object.assign({}, m, { csrf: '', place: null }) };
-    await store('readwrite', s => s.put(rec));
-    REC[book] = rec;
-  } catch (e) {
-    failed = e && e.message === 'signin' ? 'Sign in again to save this Book.'
-      : e && e.message === 'changed' ? 'This Book has changed. Close it and open it again to save it.'
-        : e && e.name === 'QuotaExceededError' ? 'Not enough room on this device.'
-          : navigator.onLine === false ? 'Saving needs a connection.' : 'Couldn’t save this Book.';
-    try { await wipe(book); } catch (x) { /* nothing was kept */ }
-  }
+    });
+  } catch (e) { failed = failed || why(e); }
   saving = null; refused = failed;
+  tell(book);
   drawSave(failed || 'Saved'); markSaved();
 }
 /* A Read control on the bookcase says when its Book is Saved: offline, that is the Book that
@@ -348,7 +404,8 @@ async function send(book, keepalive) {
       return;
     }
     // a Book that is gone or was never the Reader's, or a place the hub cannot read, will not be taken later either
-    if ((r.status === 400 || r.status === 404 || r.status === 409 || r.status === 415) && now && now.t === t) { now.u = 0; keepAt(); }
+    let code = ''; try { code = (await r.json()).error || ''; } catch (e) { /* not the hub's answer */ }
+    if ((r.status === 400 || (r.status === 404 && code === 'gone') || r.status === 409 || r.status === 415) && now && now.t === t) { now.u = 0; keepAt(); }
     return;
   }
 }
@@ -387,13 +444,13 @@ async function load() {
   }
   const code = r.body && r.body.error;
   // the Book is no longer this Reader's to open: a copy Saved here goes with it
-  if (r.status === 404) { if (kept) await unsave(book); delete AT[book]; keepAt(); return notice('gone'); }
+  if (gone(r)) { if (kept) await unsave(book); delete AT[book]; keepAt(); return notice('gone'); }
   if (r.status === 503 && code === 'off') { hub = 'off'; return link(); }
   if (r.status === 409 && code === 'no_account') { account = false; return link(); }
   // not an EPUB: Grimmory's own reader opens it
   if (r.status === 415) return S.href ? link() : notice('none');
   // no answer from the hub: a Saved copy opens as it was Saved, at the place this device remembers
-  if (kept && (r.away || r.lapsed || r.ok || r.status >= 500)) return start(kept.manifest, true, null);
+  if (kept && (r.away || r.lapsed || r.ok || r.status >= 500 || r.status === 404)) return start(kept.manifest, true, null);
   // an answer that is no manifest, with nothing wrong said: the sign-on's own page, shown where a session has ended
   if (r.lapsed || r.ok) { hub = 'lapsed'; return notice('signin'); }
   if (r.away) return notice('offline');
@@ -479,16 +536,24 @@ function links() {
   const doc = page();
   over.textContent = '';
   if (!doc) return;
+  const made = document.createDocumentFragment();
+  let n = 0, looked = 0;
   for (const a of doc.links) {
+    // A chapter can hold more links than a page can carry targets for, and one written to do harm
+    // holds nothing else. Past the limit a link is left to the frame, which follows it by itself.
+    if (n >= LINKS || ++looked > 20 * LINKS) break;
     const to = a.getAttribute('href') || '';
     if (!to || to.startsWith('#')) continue;
     for (const r of a.getClientRects()) {
+      if (n >= LINKS) break;
+      n++;
       const t = document.createElement('i');
       t.className = 'r-link'; t.dataset.to = to;
       t.style.left = r.left + 'px'; t.style.top = r.top + 'px'; t.style.width = r.width + 'px'; t.style.height = r.height + 'px';
-      over.appendChild(t);
+      made.appendChild(t);
     }
   }
+  over.appendChild(made);
 }
 async function follow(to) {
   let u; try { u = new URL(to, location.href); } catch (e) { return; }
@@ -623,7 +688,7 @@ async function trouble(why) {
   if (!why || why === 'what') {
     const r = await ask('/api/read/' + book);
     if (mine !== turn || S.book !== book) return;
-    why = r.lapsed ? 'lapsed' : r.away ? 'away' : r.status === 404 ? 'gone' : !r.ok ? 'service' : !(r.body && r.body.version) ? 'lapsed' : M && r.body.version !== M.version ? 'changed' : 'missing';
+    why = r.lapsed ? 'lapsed' : r.away ? 'away' : gone(r) ? 'gone' : !r.ok ? 'service' : !(r.body && r.body.version) ? 'lapsed' : M && r.body.version !== M.version ? 'changed' : 'missing';
   }
   if (why === 'lapsed') { hub = 'lapsed'; return notice('signin'); }
   if (why === 'away') return notice('offline');
@@ -631,7 +696,7 @@ async function trouble(why) {
     // one chapter is missing, or the whole Book is gone: the hub says which
     const r = await ask('/api/read/' + book);
     if (mine !== turn || S.book !== book) return;
-    if (r.status === 404) { if (REC[book]) await unsave(book); delete AT[book]; keepAt(); return notice('gone'); }
+    if (gone(r)) { if (REC[book]) await unsave(book); delete AT[book]; keepAt(); return notice('gone'); }
     why = r.ok ? 'changed' : r.lapsed ? 'lapsed' : r.away ? 'away' : 'service';
     if (why === 'lapsed') { hub = 'lapsed'; return notice('signin'); }
     if (why === 'away') return notice('offline');

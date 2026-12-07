@@ -12,10 +12,13 @@
 // Then, once for each browser on a phone: opening and closing without reading,
 // a Book read to the end, a place read further on another device, a hub that
 // refuses the place, Save for offline and reading with the hub out of reach,
-// Remove, a Book whose files changed, a Book taken away, a lapsed sign-in, a
-// sign-on that answers 200 with its page, a PDF, a Reader with no Grimmory
-// login, a second Reader on the device, and a hostile page that the chapter
-// policy and the sandbox must hold without the sanitiser's help.
+// Remove, two tabs that save the same Book at once, a Book whose files
+// changed, a Book taken away, a 404 that is not the hub's, a chapter the
+// browser kept of a Book since taken away, a lapsed sign-in, a sign-on that
+// answers 200 with its page, a PDF, a Reader with no Grimmory login, a second
+// Reader on the device, and a hostile page, with more links than a page can
+// carry, that the chapter policy and the sandbox must hold without the
+// sanitiser's help.
 //
 // Usage, in the pinned Playwright image as e2e/shots.sh runs it:
 //   PLAYWRIGHT=/tmp/node_modules/playwright-core node scripts/read-click-test.js
@@ -333,6 +336,20 @@ async function once(env) {
       await t.sheet('text'); await page.locator('.r-save [data-r="save"]').click();
       await page.waitForSelector('.r-save[data-mode="saved"]', { timeout: 8000 });
       await t.done(); await t.close();
+      // a 404 that is not the hub's word, as a proxy that lost its way gives, takes nothing: the Saved copy opens
+      await get('/stand-in/set?lost=1');
+      await t.read();
+      // at the chapter this Reader left it in, which is the stand-in's one place for the Book
+      check(where, await t.state('ready') && await t.chapter('chapter-3.xhtml'), 'a 404 that was not the hub’s did not open the Saved copy: ' + await page.evaluate(() => {
+        const r = document.getElementById('reader'), f = r.querySelector('.r-frame'); let inside = 'no frame';
+        try { if (f) inside = f.className + ' ' + f.contentWindow.location.href; } catch (e) { inside = 'a frame that cannot be read'; }
+        return r.dataset.state + ' "' + r.querySelector('.r-say').textContent + '" ' + inside;
+      }));
+      h = await held(page);
+      check(where, h.records.join() === '7 reader-two' && h.files.includes('/_read/7') && h.files.length === 8, 'a 404 that was not the hub’s removed the Saved Book: ' + JSON.stringify(h));
+      await t.close();
+      await get('/stand-in/set?lost=0');
+      // the hub's own word does
       await get('/stand-in/set?gone=1');
       await t.read();
       check(where, await t.state('gone') && await t.says('.r-say', 'This Book is no longer on your shelves.'), 'a Book taken away is not said');
@@ -340,6 +357,58 @@ async function once(env) {
       h = await held(page);
       check(where, h.files.length === 0 && h.records.length === 0, 'a Book taken away is still kept: ' + JSON.stringify(h));
       await t.close();
+    }
+    clean(where, t.seen);
+    await t.context.close(); console.log(`${where} done`);
+  }
+
+  // ── two tabs save the same Book at once: the marker never stands on part of a copy. Once with the
+  //    browser's locks, which make the second tab wait, and once without, where the save looks again.
+  for (const locks of [true, false]) {
+    const noLocks = () => { try { Object.defineProperty(Navigator.prototype, 'locks', { get() { return undefined; }, configurable: true }); } catch (e) { /* the browser keeps its locks */ } };
+    const t = await phone(env, locks ? 'tabs' : 'tabs-no-locks', locks ? null : noLocks), { page, where } = t;
+    if (t.worker && await page.evaluate(() => !!navigator.serviceWorker.controller)) {
+      const second = await t.context.newPage(), seen2 = watch(second, browserName, standIn.origin);
+      await second.goto(standIn.origin + '/'); await second.waitForTimeout(500);
+      const u = kit({ page: second, browserName, server: standIn.server, name: 'once', scheme: 'tabs', get });
+      check(where, await page.evaluate(() => !!(navigator.locks && navigator.locks.request)) === locks, 'the browser’s locks are not as this pass wants them');
+      await t.read(); await t.chapter('chapter-1.xhtml'); await t.sheet('text');
+      await u.read(); await u.chapter('chapter-1.xhtml'); await u.sheet('text');
+      await get('/stand-in/set?slow=200');
+      // the cache is looked at over and over while the two save: a marker with a file missing is a torn copy
+      await page.evaluate(() => {
+        window.torn = [];
+        window.looking = setInterval(async () => {
+          const keys = (await (await caches.open('saved-read-v1')).keys()).map(k => new URL(k.url).pathname);
+          const files = keys.filter(k => k.startsWith('/api/read/7/file/')).length;
+          if (keys.includes('/_read/7') && files < 7) window.torn.push(files);
+        }, 25);
+      });
+      await page.locator('.r-save [data-r="save"]').click();
+      // the second tab starts when the first is most of the way through, and clears what the first has kept
+      check(where, await page.waitForFunction(() => /^[5] of 7 files/.test((document.querySelector('.r-save .r-sz') || {}).textContent || ''), null, { timeout: 8000, polling: 20 }).then(() => true, () => false), 'the first tab did not get most of the way through its save');
+      await second.locator('.r-save [data-r="save"]').click();
+      const settled = p => p.waitForFunction(() => { const b = document.querySelector('.r-save'); return b && b.dataset.mode && b.dataset.mode !== 'saving'; }, null, { timeout: 20000 }).then(() => true, () => false);
+      await page.waitForTimeout(300);
+      check(where, await settled(page) && await settled(second), 'the two tabs did not finish saving');
+      await page.waitForTimeout(300);
+      const torn = await page.evaluate(() => { clearInterval(window.looking); return window.torn; });
+      check(where, torn.length === 0, `the marker stood on a copy with only ${torn.join(', ')} of its 7 files`);
+      const h = await held(page), modes = [await page.locator('.r-save').getAttribute('data-mode'), await second.locator('.r-save').getAttribute('data-mode')];
+      const files = h.files.filter(f => f.startsWith('/api/read/7/file/')).length;
+      check(where, h.files.includes('/_read/7') ? files === 7 && h.records.join() === '7 reader-one' : h.records.length === 0, 'what is kept after the two saves: ' + JSON.stringify(h));
+      // with locks the second save waits its turn and both end Saved, and each tab says what the device holds
+      if (locks) check(where, modes.join() === 'saved,saved' && h.files.includes('/_read/7'), `after the two saves the tabs say ${modes.join()} and the device holds ${JSON.stringify(h.files)}`);
+      else check(where, modes.every(m => (m === 'saved') === h.files.includes('/_read/7')), `the tabs say ${modes.join()} and the device holds ${JSON.stringify(h.files)}`);
+      // Remove in one tab is known in the other
+      if (locks) {
+        await page.locator('.r-save [data-r="unsave"]').click();
+        check(where, await second.waitForSelector('.r-save[data-mode="none:"]', { timeout: 4000 }).then(() => true, () => false), 'the other tab still says the Book is Saved after Remove');
+        const after = await held(second);
+        check(where, after.files.length === 0 && after.records.length === 0, 'after Remove the device still holds ' + JSON.stringify(after));
+      }
+      await get('/stand-in/set?slow=0');
+      clean(where, seen2);
     }
     clean(where, t.seen);
     await t.context.close(); console.log(`${where} done`);
@@ -392,6 +461,16 @@ async function once(env) {
     check(where, near((await t.at()).fraction, .5, .08) && await t.inFrame(doc => doc.body.textContent.includes('A line added since.')), 'the Book that changed did not open where the Reader was, in its new text');
     await t.close();
 
+    // the Book is taken away while it is open: a chapter the browser has from a moment ago is not shown again
+    await t.read(); await t.chapter('chapter-1.xhtml');
+    await page.locator('#reader [data-r="next"]').click(); await t.chapter('chapter-2.xhtml');
+    await page.locator('#reader [data-r="prev"]').click(); await t.chapter('chapter-1.xhtml');
+    await get('/stand-in/set?gone=1');
+    await page.locator('#reader [data-r="next"]').click();
+    check(where, await t.state('gone') && await page.locator('#reader .r-frame').count() === 0, 'a chapter the browser kept was shown after the Book was taken away: the reader is ' + await page.locator('#reader').getAttribute('data-state'));
+    await get('/stand-in/set?gone=0');
+    await t.close();
+
     // a PDF, and a Book the hub does not find: Read is the link it always was, or the Book is said to be gone
     await t.pull('b3');
     await page.locator('#pull a[data-read="8"]').click();
@@ -419,6 +498,8 @@ async function once(env) {
     await t.tapIn('a', 'A page that should not be trusted');
     check(where, await t.chapter('hostile.xhtml'), 'the link to the hostile page was not followed');
     await page.waitForTimeout(800);
+    const targets = await page.evaluate(() => document.querySelectorAll('#reader .r-links .r-link').length);
+    check(where, targets > 0 && targets <= 1500, `a page of 4000 links has ${targets} targets laid over it`);
     check(where, await t.tapIn('#lure') && await t.tapIn('#send'), 'the hostile page has nothing to tap');
     await page.waitForTimeout(800);
     check(where, await page.title() === 'Book Hoard', `the page's title is now "${await page.title()}"`);
@@ -563,7 +644,9 @@ async function run(browserName, standIn) {
     // nothing but the hub was asked, nothing was refused, and no inline style was needed
     clean(where, seen);
     const files = (await get('/stand-in/log')).filter(e => e.route === 'file');
-    check(where, files.length > 0 && files.every(e => e.status === 200), 'files asked: ' + JSON.stringify(files.filter(e => e.status !== 200)));
+    // a file the browser has kept is asked for again before each use, and confirmed without being sent twice
+    const fine = e => e.status === 200 || e.status === 304;
+    check(where, files.length > 0 && files.every(fine) && files.some(e => e.status === 304), 'files asked: ' + JSON.stringify(files.filter(e => !fine(e))));
     await context.close();
     console.log(`${where} done`);
   }

@@ -35,6 +35,8 @@
 //   set?enabled=1|0          whether the hub opens Books itself at all
 //   set?changed=1|0          the files of The Lamp Road changed: another version
 //   set?gone=1|0             The Lamp Road was taken off the Reader's shelves
+//   set?lost=1|0             a 404 that is not the hub's answers for The Lamp Road, as a proxy gives
+//   set?slow=<ms>            each file of a Book is this long in coming
 //
 // Progress follows the hub's rule. A post carries `age`, the milliseconds
 // since the place was recorded on the device, and the stand-in orders places
@@ -54,6 +56,8 @@ const policy = (file, name) => { const m = new RegExp(name + ' = "([^"]+)"').exe
 const CSP = policy('server.go', 'contentSecurityPolicy');
 const CHAPTER = policy('read_routes.go', 'chapterPolicy');
 const FILE = policy('read_routes.go', 'filePolicy');
+// what the hub lets a browser do with a file it has kept
+const KEEP = policy('read_routes.go', 'readFileCache');
 const ELSEWHERE = '/stand-in/grimmory/';
 const BOOK = '7';
 
@@ -109,7 +113,8 @@ function files(v, changed, OUTSIDE) {
 <iframe src="/"></iframe><object data="/"></object><embed src="/">
 <link rel="stylesheet" href="${OUTSIDE}/style.css">
 <meta http-equiv="refresh" content="0;url=${OUTSIDE}/">
-${p(prose(3, 2))}`) },
+${p(prose(3, 2))}
+<p id="many">${Array.from({ length: 4000 }, (_, n) => `<a href="${at('chapter-1.xhtml')}">${n}</a>`).join(' ')}</p>`) },
     'style.css': { type: 'style', body: 'h1{font-size:1.7em;font-weight:normal;margin:1.2em 0 .8em}\nh2{font-size:1.25em;margin:1.6em 0 .6em}\np{margin:0;text-indent:1.4em}\nh1+p,h2+p{text-indent:0}\nbody{color:#000;font-family:fantasy;line-height:1.1}\n' },
     'images/plate.png': { type: 'image', body: plate() }
   };
@@ -150,7 +155,7 @@ const coverArt = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 600">
 
 function start(port = 19550, host = '127.0.0.1') {
   let st;
-  const reset = () => { st = { csrf: crypto.randomBytes(12).toString('hex'), lapsed: false, signon: false, log: [], place: null, refuse: false, reader: 'reader-one', account: true, enabled: true, changed: false, gone: false }; };
+  const reset = () => { st = { csrf: crypto.randomBytes(12).toString('hex'), lapsed: false, signon: false, log: [], place: null, refuse: false, reader: 'reader-one', account: true, enabled: true, changed: false, gone: false, lost: false, slow: 0 }; };
   reset();
   const origin = `http://${host}:${port}`, outside = `http://${host}:${port + 1}`, asked = [];
   const SIGN_ON = '<!doctype html><title>Sign-on stand-in</title><p id="sign-on">Sign-on stand-in</p>';
@@ -184,15 +189,21 @@ function start(port = 19550, host = '127.0.0.1') {
       place, now: Date.now(), csrf: st.csrf
     };
   }
-  function file(res, name, url) {
+  function file(req, res, name, url) {
     const held = book()[name], entry = { route: 'file', name };
     st.log.push(entry);
     if (!held) { entry.status = 404; return fail(res, 404, 'not_found'); }
     const asked = url.searchParams.get('v');
     if (asked && asked !== version()) { entry.status = 409; return fail(res, 409, 'changed'); }
-    entry.status = 200;
     const type = held.type === 'chapter' ? 'text/html; charset=utf-8' : held.type === 'style' ? 'text/css; charset=utf-8' : 'image/png';
-    text(res, 200, held.body, type, { 'Content-Security-Policy': held.type === 'chapter' ? CHAPTER : FILE, 'Cache-Control': asked ? 'private, max-age=3600' : 'no-store' });
+    const more = { 'Content-Security-Policy': held.type === 'chapter' ? CHAPTER : FILE, 'Cache-Control': asked ? KEEP : 'no-store' };
+    // as the hub does: a file with the Book's version is confirmed by its tag, and not sent twice
+    if (asked) {
+      more.ETag = '"' + crypto.createHash('sha256').update(held.body).digest('hex').slice(0, 24) + '"';
+      if ((req.headers['if-none-match'] || '').includes(more.ETag)) { entry.status = 304; res.writeHead(304, more); return res.end(); }
+    }
+    entry.status = 200;
+    text(res, 200, held.body, type, more);
   }
   function progress(req, res) {
     let raw = '', over = false;
@@ -231,7 +242,8 @@ function start(port = 19550, host = '127.0.0.1') {
       if (q.has('rotate')) st.csrf = crypto.randomBytes(12).toString('hex');
       if (q.has('elsewhere')) st.place = Object.assign(fromPercent(book(), +q.get('elsewhere') || 0), { finished: false, updated: Date.now() });
       if (q.has('finished')) st.place = { href: 'OEBPS/chapter-3.xhtml', fraction: 1, cfi: '', percent: 100, finished: true, updated: Date.now() - 60000 };
-      for (const name of ['lapsed', 'signon', 'refuse', 'changed', 'gone']) if (q.has(name)) st[name] = q.get(name) === '1';
+      for (const name of ['lapsed', 'signon', 'refuse', 'changed', 'gone', 'lost']) if (q.has(name)) st[name] = q.get(name) === '1';
+      if (q.has('slow')) st.slow = Math.max(0, Math.min(2000, +q.get('slow') || 0));
       for (const name of ['account', 'enabled']) if (q.has(name)) st[name] = q.get(name) !== '0';
       if (q.has('reader')) st.reader = q.get('reader') || 'reader-one';
       return json(res, 200, { ok: true });
@@ -262,9 +274,15 @@ function start(port = 19550, host = '127.0.0.1') {
       if (!st.enabled) return fail(res, 503, 'off');
       if (!st.account) return fail(res, 409, 'no_account');
       if (m[1] === '8') return fail(res, 415, 'unsupported', { format: 'PDF' });
-      if (m[1] !== BOOK || st.gone) { st.log.push({ route: 'refused', book: m[1] }); return fail(res, 404, 'not_found'); }
+      // not the hub's answer at all: what stands in front of it could not find the hub
+      if (m[1] === BOOK && st.lost) { st.log.push({ route: 'lost' }); return text(res, 404, 'not found'); }
+      // the hub's word that the Book is not this Reader's to open
+      if (m[1] !== BOOK || st.gone) { st.log.push({ route: 'refused', book: m[1] }); return fail(res, 404, 'gone'); }
       if (!m[2] && !m[3] && req.method === 'GET') { st.log.push({ route: 'manifest' }); return json(res, 200, manifest()); }
-      if (m[3] && req.method === 'GET') { let name = ''; try { name = decodeURIComponent(m[3]); } catch (e) { /* no such file */ } return file(res, name, url); }
+      if (m[3] && req.method === 'GET') {
+        let name = ''; try { name = decodeURIComponent(m[3]); } catch (e) { /* no such file */ }
+        return st.slow ? void setTimeout(() => file(req, res, name, url), st.slow) : file(req, res, name, url);
+      }
       if (m[2] && req.method === 'POST') return progress(req, res);
     }
     text(res, 404, 'not found');
