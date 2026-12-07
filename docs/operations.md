@@ -86,6 +86,8 @@ curl -fsS "https://$READER_HOST/api/v1/public-settings" # look for "oidcEnabled"
 
 `authentik/setup.py` sets the library proxy's Unauthenticated Paths to `^/assets/`, so the static files load
 without a session and a CDN in front of the hub can cache them. Every other hub path still needs sign-in.
+The installable app depends on this: its manifest, its icons and its service worker script are all under `/assets/`,
+and a phone fetches them with no session. See [Listen and the installable app](#listen-and-the-installable-app).
 
 ```sh
 curl -sS -o /dev/null -D - "https://$HUB_HOST/assets/hoard.css" | grep -iE '^(HTTP|cache-control|cf-cache-status)'
@@ -263,6 +265,113 @@ does not unqueue a Format against a Rejected pairing, or one an Admin asked for 
 bookcase, and it does not want again a Format an Admin let go with I'll find it myself. Ask for such a Format
 yourself, from the bookcase or with Want this. A Format the Keeper unqueued as held shows on the bookcase as here
 while the library still lists the copy.
+
+### Listen and the installable app
+
+Listen plays an audiobook in the app's own player, and the hub fetches it from Audiobookshelf as the Reader
+([ADR 0020](adr/0020-the-hub-acts-as-the-reader.md),
+[ADR 0024](adr/0024-the-first-build-of-listen-narrows-earlier-decisions.md)). It needs Audiobookshelf configured
+(`ABS_URL` and an admin `ABS_TOKEN`) and one new secret.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `HUB_SECRET_KEY` | Empty | 32 random bytes in base64. Seals the Audiobookshelf key the hub keeps for each Reader. Empty leaves Listen off. |
+| `HUB_LISTEN_JOIN_BYTES` | `4294967296` (4 GiB) | Most space joined audiobooks may take beside the database, in bytes. A Book whose files add up to more is not joined. |
+| `HUB_LISTEN_JOIN_KEEP` | `168h` | A joined audiobook nobody has played for this long is removed. |
+
+**The secret.** Make one and set it as a secret variable of the stack, never in a tracked file.
+
+```sh
+openssl rand -base64 32
+```
+
+A value that does not decode to exactly 32 bytes stops the hub at startup with
+`HUB_SECRET_KEY must be 32 bytes in base64 (openssl rand -base64 32)`. Without the secret the hub starts, Listen stays
+a link to Audiobookshelf, and the log says so once after the startup line:
+
+```text
+Listen is off: HUB_SECRET_KEY is not set, so audiobooks open in Audiobookshelf.
+```
+
+Listen is also off, with no line of its own, when Audiobookshelf is not configured. To check from the SSO network,
+`GET /api/listen` as a signed-in Reader answers `"enabled":true` or `"enabled":false`.
+
+Back the secret up apart from the database. The database holds each Reader's key only in sealed form, and a copy of
+the database together with the secret opens every one of them. Losing or changing the secret loses nothing a Reader
+notices: a sealed key that no longer opens counts as none, and on that Reader's next Listen the hub removes the old
+key in Audiobookshelf and makes a new one. The secret also signs the Reader token on forms, so tokens outlive a
+restart. A change of secret ends them: the player asks for a new token by itself, and any other open page needs a
+reload.
+
+**Per-Reader keys.** The first time a Reader Listens, the hub makes an Audiobookshelf API key bound to their user and
+logs `listen: made an Audiobookshelf key for a Reader`. Audiobookshelf lists it under Settings, API Keys as
+`book-hoard:<sign-on username in lower case>`, with no expiry. The hub matches a Reader to an Audiobookshelf user by
+the alias in `identity_mappings`, then the username, then the email, and only among active, unlocked users. The
+sealed key is a row in the `reader_credentials` table of `HUB_DB`, with the Reader, the Audiobookshelf user ID and
+the key's ID.
+
+- To replace a Reader's key, delete it in Audiobookshelf. Audiobookshelf refuses the old key on the hub's next call
+  as that Reader, and the hub drops its row and makes a new key.
+- To stop the hub acting as a Reader, deactivate or remove their Audiobookshelf user first, then delete the key.
+  The hub makes no key for a user that is not active. It answers `no_account`, and the page offers
+  **Open in Audiobookshelf**.
+- A Reader with no Audiobookshelf user, or with two that both fit, gets no player. `GET /api/listen/<item>` answers
+  409 `no_account` for them.
+
+**Joined audiobooks.** A Book held as one audio file is relayed from Audiobookshelf as it is and takes no space. A
+Book held as several MP3 files of one sample rate is joined once into one file, kept in a `joined` folder beside
+`HUB_DB`: `/data/joined/` in the `library-hub-data` volume of the supplied stack. Files are named
+`<item>-<version>.mp3`, and a join in progress ends in `.part`. Size the volume for `HUB_LISTEN_JOIN_BYTES` on top
+of the database and covers. Before each join, and once an hour, the hub removes files nobody has played for
+`HUB_LISTEN_JOIN_KEEP`, then the least recently played until the next one fits. Deleting a file by hand is safe: the
+next Listen joins it again. The folder needs no backup.
+
+```text
+listen: joined a Book files=3 bytes=<size> seconds=<time taken>
+listen: a Book was not joined state=unsupported reason=sample_rate
+```
+
+Reasons are `sample_rate` (the files differ), `format` (a file holds no MP3 audio), `too_large` and `join` (a file
+could not be fetched; the hub tries again after two minutes). A Book held as several files of another format is
+never joined. In each case the page offers **Open in Audiobookshelf**.
+
+**The sign-on proxy and the tunnel.** Three things must hold between the phone and the hub.
+
+1. `/assets/` stays open without a session, as `authentik/setup.py` already sets it. `/assets/sw.js` is served with
+   `Service-Worker-Allowed: /` and `Cache-Control: no-cache`; a CDN must pass both through and must not keep the
+   script longer.
+
+   ```sh
+   curl -sS -o /dev/null -D - "https://$HUB_HOST/assets/sw.js" | grep -iE '^(HTTP|cache-control|service-worker-allowed)'
+   curl -sS -o /dev/null -w '%{http_code} %{content_type}\n' "https://$HUB_HOST/assets/app.webmanifest"
+   # expect 200 for both, with no redirect to the sign-on, and application/manifest+json for the manifest
+   ```
+
+2. Long responses are not buffered or cut short. `GET /api/listen/<item>/stream` sends a whole audiobook or one byte
+   range of it and can stay open for as long as a Reader listens. The hub lifts its own write limit for that route.
+   Every hop in front of it must pass `Range` and `If-Range` to the hub, pass `206`, `Content-Range` and
+   `Accept-Ranges` back, send bytes on as they arrive and not cache the answer, which is sent `private, no-store`.
+   At the time of writing this has been checked only on the test stack in `e2e/`, not through a real sign-on proxy
+   or tunnel, and a tunnel provider's terms for large media are unchecked.
+3. The sign-on session for the hub is long-lived. When it lapses mid-Book the player says
+   **Sign in again to keep listening** and a save in progress waits.
+
+**What a device keeps.** The app keeps the bookcase page, its assets and up to 900 covers so it opens with no
+connection, and each Saved Book. That copy of the bookcase opens without sign-in on that device. When a different
+Reader signs in there, the app clears all of it. The hub keeps no record of what is Saved, and a phone that runs
+short of space may clear it.
+
+**The phone trial.** Nothing here has been tried on a real phone, and Listen is not released until the sign-in trial
+passes. Follow [the sign-in trial on a phone](trial-on-a-phone.md): it takes one Reader ten minutes, one look an hour
+later and one the next day. The trial page is `/trial` and nothing links to it. Each check logs one line that names
+no Reader:
+
+```sh
+docker logs library-hub 2>&1 | grep 'trial sign-in check'
+```
+
+To try Listen without a phone, [the test stack](../e2e/README.md#trying-listen) plays a Book in one file, joins
+one held as three MP3 files and refuses one held as three M4A files.
 
 ### Needs attention
 

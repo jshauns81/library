@@ -87,3 +87,59 @@ An automatic Match requires full author agreement, a shared Series with the same
 Audiobook durations must be within 15% of a known duration and ebook page counts within 25% of a known count.
 When both comparisons are available, both must pass. Conflicting identifiers block automatic acceptance. Undo
 blocks automatic acceptance of that pairing on later refreshes, and a Reader can still settle it from Continue.
+
+## Listen and the installable app
+
+```
+player on the bookcase ──https──▶ tunnel ──▶ sign-on proxy ──SSO network──▶ library-hub ──as the Reader──▶ Audiobookshelf
+   │                                                                          ├─ reader_credentials: sealed keys, in HUB_DB
+   └─ service worker: bookcase, assets, covers, Saved Books                   └─ joined/: joined MP3 files, beside HUB_DB
+```
+
+Audio takes a new path. The page asks only the hub, and the hub asks Audiobookshelf with the Reader's own key, so
+Audiobookshelf applies that Reader's library access and keeps their progress
+([ADR 0020](adr/0020-the-hub-acts-as-the-reader.md)). The older path, a link that opens Audiobookshelf at
+`AUDIO_HOST`, stays as the fallback ([ADR 0024](adr/0024-the-first-build-of-listen-narrows-earlier-decisions.md)).
+Read still opens Grimmory at `READER_HOST`.
+
+| Route | What the hub does |
+|---|---|
+| `GET /api/listen` | Says whether Listen is on and who is signed in, and gives a Reader token. |
+| `GET /api/listen/{item}` | Asks Audiobookshelf as the Reader for the Book and their place. Answers with chapters, length, place and how the Book will reach the player. |
+| `GET /api/listen/{item}/stream` | Sends the audio, whole or one byte range. One file is relayed from Audiobookshelf with the range passed through. Several MP3 files are served from the joined file. |
+| `POST /api/listen/{item}/progress` | Saves the Reader's place to Audiobookshelf, unless Audiobookshelf holds a newer one, which is sent back instead. |
+
+A Book that Audiobookshelf refuses the Reader answers 404, the same as one that does not exist. The stream carries a
+version made from each file's ID, size and modification time. A request for an older version answers 409, and the
+page starts again from the current files. The server's 10-second write limit is lifted for the stream alone.
+
+**Sealed credentials.** The `reader_credentials` table has one row for each Reader and Service: the Reader's sign-on
+username in lower case, the Service (`abs` today), the Service's user ID, the key's ID there, the sealed key and two
+times. The key is sealed with AES-256-GCM under a key derived from `HUB_SECRET_KEY`, which is never stored or logged.
+The Reader, Service and user ID are bound into the seal, so a row copied to another Reader does not open. The hub
+makes a key on a Reader's first Listen with its admin token, one request at a time for each Reader, and keeps it only
+after Audiobookshelf confirms whose it is. When Audiobookshelf refuses a stored key, the hub drops it, makes another
+and repeats the call once. Without `HUB_SECRET_KEY` none of this runs and the routes under `/api/listen/` answer 503.
+
+**Joining.** A Book held as several MP3 files of one sample rate is joined in the background: each file's tags and
+length header are dropped, the frames are written in order, and one new length header with a seek table goes in
+front. The files are read one at a time as the Reader and never held in memory. Until the join is done the page asks
+again every two seconds. The result lives in `joined/` beside the database, as covers do, and is cleared by age and
+total size. Nothing about a join is stored in SQLite.
+
+**The service worker.** `/assets/sw.js` is served without a session and is allowed to control the whole site. It
+keeps, in the browser's Cache Storage on that device:
+
+- versioned assets, for good, and the page fonts;
+- up to 900 covers, each answered from the kept copy and fetched again behind it;
+- the bookcase page, used only when the network fails. A redirect to the sign-on is passed to the browser untouched;
+- each Saved Book, as 4 MiB pieces with a marker written once every piece is there. A request for that Book's stream
+  is answered from the pieces, whole or as one range of at most 8 MiB.
+
+Apart from a Saved Book's stream it never handles `/api/*`, a POST, or any page but the bookcase. The page keeps the
+record of each save in IndexedDB, and each Book's place and the chosen speed in local storage under the Reader's
+name, so a place one Reader has not sent yet is never sent as another. A different Reader signing in on the device
+clears the caches and every Saved Book. The hub keeps nothing about a device.
+
+None of this has run on a real phone. Playing a Saved Book with no connection is unproven in WebKit at the time of
+writing.

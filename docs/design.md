@@ -216,6 +216,34 @@ before they reach Audiobookshelf.
   holds at 5.5 to 1. The page draws the spine in them once they are read and in its own colours until then. A Book
   in a Series keeps the Series design whatever its cover, so a shelf still reads as one Series. Cover art itself is
   not put on a spine: at spine width it is noise behind the title.
+- **Next release** also makes Book Hoard an app a Reader can add to a phone's home screen, with its own player
+  ([ADR 0021](adr/0021-an-installable-web-app-with-its-own-player-and-reader.md), narrowed by
+  [ADR 0024](adr/0024-the-first-build-of-listen-narrows-earlier-decisions.md)). It needs `HUB_SECRET_KEY`; without it
+  the hub runs as before and Listen stays a link to Audiobookshelf.
+  - **The app.** The bookcase carries an app manifest and a service worker. Added to the home screen it opens on the
+    bookcase, and with no connection it opens the bookcase as it last was, with its covers. When a different Reader
+    signs in on the device, everything kept there for the last one is cleared.
+  - **Listen** on the bookcase opens the app's own player instead of Audiobookshelf. A bar at the foot of the page
+    opens to a sheet with chapters, speed from 0.75 to 2 times, a sleep timer of 15, 30 or 60 minutes or to the end of
+    the chapter, and steps of 15 seconds back and 30 forward. Lock-screen and headphone buttons are given the same
+    steps. The hub plays the Book as the Reader, with an Audiobookshelf key it makes the first time they Listen, so
+    a Reader hears only Books their own Audiobookshelf user can open. The Reader's place is saved to Audiobookshelf
+    when listening pauses, when the app is hidden and when it comes back. A place Audiobookshelf took later from
+    another player is kept.
+  - **Save for offline** is in the player's sheet. It shows how much is saved and the space used, stops while the
+    app is hidden or has no connection and goes on afterwards, and refuses with a plain sentence when the device has
+    no room. A Saved Book plays and seeks with no connection, and listening done that way is sent on the next visit.
+    **Remove** frees the space.
+  - **The sign-in trial** is a page at `/trial` that nothing links to. A Reader follows
+    [the trial on a phone](trial-on-a-phone.md) to find out whether sign-in and passkeys work inside the home-screen
+    app and how long the sign-in lasts.
+  - **Not there yet.** A Book held as several files plays in the app only when they are MP3 files of one sample
+    rate; any other keeps its link to Audiobookshelf. The player lives on the bookcase alone, so audio stops when a
+    Reader opens a Series or Book page. Read still opens Grimmory. Join requests, Approve, Sharing, asking for
+    Books and Notices are not built.
+  - **Unverified.** Nothing above has been tried on a real phone: sign-in inside the home-screen app, audio with the
+    screen locked, the lock-screen buttons and how much a phone lets the app keep. Playing a Saved Book with no
+    connection is unproven in WebKit at the time of writing. Nothing is released until the trial passes.
 
 ## Family app (agreed 2026-12-06)
 
@@ -223,6 +251,8 @@ The hub becomes the one app the household uses for books. A person signs up, an 
 sign-in everything works: no keys, no Service names to learn, no second login.
 See [ADR 0019](adr/0019-readers-ask-to-join.md), [ADR 0020](adr/0020-the-hub-acts-as-the-reader.md) and
 [ADR 0021](adr/0021-an-installable-web-app-with-its-own-player-and-reader.md).
+[ADR 0024](adr/0024-the-first-build-of-listen-narrows-earlier-decisions.md) records where the first build of Listen
+departs from them.
 
 - **Joining.** The sign-on's public page takes a name, any email address and a password, checks the person is not a
   bot, and mails a link to confirm the address. A passkey is offered and can be skipped. The Admin gets a notice and
@@ -253,16 +283,24 @@ See [ADR 0019](adr/0019-readers-ask-to-join.md), [ADR 0020](adr/0020-the-hub-act
 
 Build order, each step released only when it works end to end with pictures of every screen:
 
-1. A sign-in trial on a real phone's home-screen app.
+1. A sign-in trial on a real phone's home-screen app. *Built, not run:* the trial page and
+   [its instructions](trial-on-a-phone.md) exist, and nobody has run the trial on a phone yet.
 2. A test stack with every Service and synthetic Books, where each screen is photographed on a phone and a desktop
-   size in both themes.
-3. Listen and Save for offline for existing Readers.
+   size in both themes. *Built* in `e2e/`. The player, a Saved Book and the trial page are not photographed yet.
+3. Listen and Save for offline for existing Readers. *Built, not released:* it waits for the trial in step 1
+   ([ADR 0024](adr/0024-the-first-build-of-listen-narrows-earlier-decisions.md)).
 4. Join requests, Approve, Personal libraries, Sharing and asking for Books.
 5. Notices.
 6. Read.
 
 ## What's next
 
+- Run [the sign-in trial](trial-on-a-phone.md) on the household's phones. Its result decides whether Listen and Save
+  for offline are released as built or wait for a one-time sign-in code, which would need a new ADR.
+- With the player on a real phone, try what a desk cannot show: audio with the screen locked, the lock-screen and
+  headphone buttons, a Saved Book with no connection, and whether the phone keeps a large Saved Book.
+- Photograph the player, a Saved Book and the trial page on the test stack, then release.
+- Then step 4 of the Family app build order.
 - Later: observe Audiobook inbox through a status file, verify Syncing observations with the
    [operations recipe](operations.md#syncthing), show e-reader Books BookBridge has not paired once it exposes them,
    and alternate Reading orders.

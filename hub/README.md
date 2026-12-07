@@ -49,6 +49,10 @@ never follows API redirects.
   `GET /api/libraries/{id}/items` for library totals and recent books. It lists
   accounts via `GET /api/users` and reads their book progress via
   `GET /api/users/{id}`. Podcast counts are separate from book counts.
+  For Listen it lists, makes and deletes API keys with the admin token
+  (`GET`, `POST` and `DELETE /api/api-keys`). With a Reader's own key it calls
+  `GET /api/me`, `GET /api/items/{id}?expanded=1`,
+  `GET /api/items/{id}/file/{ino}` and `GET` and `PATCH /api/me/progress/{id}`.
 - Grimmory 3.5 uses `POST /api/v1/auth/login` and
   `GET /api/v1/books/page?sort=-addedOn&size=6`. The book API returns progress for
   the credential's own account. The hub uses book totals, recently added Books,
@@ -248,6 +252,11 @@ A Format the Keeper unqueued as `already_held` shows on the case as here while t
 | `GET /api/case` | The bookcase read model: live shelves, their Books and the finished pile |
 | `GET /api/find?q=` | Admin search of Hardcover for a Series or Book to bring to the case. With `&book=1` it skips Series and returns up to eight English Books, most read first |
 | `GET /covers/{book}` | A cover for a Book the hub knows, fetched once and kept beside the database |
+| `GET /api/listen` | Whether Listen is on, the signed-in Reader and a Reader token. The page asks again after a 403 |
+| `GET /api/listen/{item}` | What the player needs for one audiobook: chapters, length, the Reader's place and the stream's state (`ready`, `joining`, `unsupported` or `failed`) |
+| `GET /api/listen/{item}/stream?v=` | The audio as one file, whole or one byte range. 409 `changed` when the files behind `v` have changed, 503 `joining` with `Retry-After: 2` while a join runs |
+| `POST /api/listen/{item}/progress` | Saves the Reader's place to Audiobookshelf as the Reader. The newer record wins. Form fields `position`, `duration`, `at` and `finished` |
+| `GET /trial`, `GET /api/trial?standalone=0\|1` | The sign-in trial page and its check ([the trial on a phone](../docs/trial-on-a-phone.md)). Nothing links to it |
 | `POST /case/get`, `/case/get-series`, `/case/retry`, `/case/drop` | Admin requests to LazyLibrarian from the case ([ADR 0016](../docs/adr/0016-the-bookcase-is-home.md)). Retry and drop also settle the Keeper's records ([ADR 0017](../docs/adr/0017-the-keeper-writes-to-lazylibrarian.md)) |
 | `GET /workshop` | The earlier Home with Service tiles, Journeys and Needs attention. Nothing links to it |
 | `GET /series/search` | Administrator search for a series to follow |
@@ -281,6 +290,18 @@ BookBridge progress checks.
   and observation data.
 - `app/bookcase*.go`, `app/case.html` and `app/assets/case.*` are the bookcase: the read model, its routes and
   cover cache, the BL Catalog step, and the page. `scripts/bookcase-click-test.js` drives it in a headless browser.
+- `app/listen.go`, `app/listen_routes.go` and `app/listen_stream.go` are Listen on the hub's side: a Reader's
+  Audiobookshelf key, the routes under `/api/listen`, and the stream with its `joined` folder beside the database.
+  `app/vault.go` seals what the hub keeps to act as a Reader, and `store/credentials.go` holds the sealed rows.
+- `adapters/abs_reader.go` calls Audiobookshelf as one Reader and makes and deletes their key.
+  `adapters/mp3join.go` joins several MP3 files into one without decoding them.
+- `app/assets/listen.js` and `listen.css` are the player. `app/assets/saved.js` is Save for offline, and
+  `app/assets/sw-saved.js` is the part of the service worker that answers for a Saved Book.
+  `scripts/listen-click-test.js` drives them against `scripts/listen-stand-in.js`.
+- `app/assets/app.webmanifest`, `app/assets/shell.js` and `app/assets/sw.js` are the installable app: the manifest,
+  the script that registers the service worker and clears a device for a different Reader, and the service worker
+  that keeps the bookcase. `scripts/shell-check.js` checks them. `app/trial_routes.go`, `app/trial.html` and
+  `app/assets/trial.*` are the sign-in trial page.
 - `match` classifies file extensions and resolves Book identity for Followed
   series, Journeys, Bookdrop and Syncthing. It also holds the Keeper's rules for a
   copy the library holds and for the author a source lists.

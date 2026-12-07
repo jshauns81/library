@@ -1,6 +1,6 @@
 # Book Hoard
 
-Book Hoard is a series-first family library hub for a self-hosted book stack. Readers pick up their own Books in **Continue**, see **Up next** after finishing a Book, and open a Series to browse its **Reading order** and Owned Formats. Admins use **Next in your series** to browse Followed series, **On the way** to see where each active Format is in its Journey and **Needs attention** to find stalled Journeys, Match conflicts, and Services that need a look.
+Book Hoard is a series-first family library hub for a self-hosted book stack. Readers pick up their own Books in **Continue**, see **Up next** after finishing a Book, and open a Series to browse its **Reading order** and Owned Formats. Admins use **Next in your series** to browse Followed series, **On the way** to see where each active Format is in its Journey and **Needs attention** to find stalled Journeys, Match conflicts, and Services that need a look. A Reader can add Book Hoard to a phone's home screen, **Listen** in its own player and **Save for offline**; this is built and not yet released or tried on a real phone ([design](docs/design.md#what-shipped)).
 
 | Connection | What it supplies |
 |---|---|
@@ -58,8 +58,11 @@ Defaults below are for the hub process. The supplied Compose stack defaults `HUB
 | `HUB_KEEPER_MODE` | Optional | `off` | The Keeper's mode: `off`, `observe` (record decisions, write nothing) or `act`. In every mode it pauses an author that an earlier `act` run added and left active. See [the Keeper](docs/operations.md#the-keeper). |
 | `HUB_KEEPER_REFILE_AFTER` | Optional | `6h` | Time an ebook stays Wanted with no accepted download before the Keeper considers a Refile. |
 | `HUB_KEEPER_GIVE_UP_AFTER` | Optional | `72h` | Time a Format stays Wanted before the Keeper gives up and marks its Journey as Failed. |
+| `HUB_SECRET_KEY` | Required for Listen | Empty | 32 random bytes in base64 (`openssl rand -base64 32`). Seals the Audiobookshelf key the hub keeps for each Reader. Empty leaves Listen as a link to Audiobookshelf. See [Listen](docs/operations.md#listen-and-the-installable-app). |
+| `HUB_LISTEN_JOIN_BYTES` | Optional | `4294967296` | Most space, in bytes, that joined audiobooks may take beside the database. |
+| `HUB_LISTEN_JOIN_KEEP` | Optional | `168h` | A joined audiobook nobody has played for this long is removed. |
 | `ABS_URL` | Required for Audiobookshelf | Empty | Audiobookshelf base URL reachable from the hub. |
-| `ABS_TOKEN` | Required for Audiobookshelf | Empty | Admin API token with access to the household libraries and Reader progress. |
+| `ABS_TOKEN` | Required for Audiobookshelf | Empty | Admin API token with access to the household libraries and Reader progress. Listen also uses it to make each Reader's key. |
 | `GRIMMORY_URL` | Required for Grimmory | Empty | Grimmory base URL reachable from the hub. |
 | `GRIMMORY_USERNAME` | Required for Grimmory | Empty | Local Service account with access to the household libraries. |
 | `GRIMMORY_PASSWORD` | Required for Grimmory | Empty | Password for the local Service account. |
