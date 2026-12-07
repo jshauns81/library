@@ -385,3 +385,46 @@ func TestNoticesStartFromTheirSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestTheLibraryRefreshExpiresNoticesSeenLongAgo(t *testing.T) {
+	h, db := setupSeries(t)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	old := now.Add(-store.NoticeRetention - time.Hour)
+	for _, subject := range []string{"seen-long-ago", "seen-lately", "never-seen"} {
+		if _, err := db.AddNotice(t.Context(), store.Notice{Reader: "reader-one", Kind: "shared", Subject: subject, Title: subject, Body: "A synthetic Notice.", CreatedAt: old}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listed, err := db.Notices(t.Context(), "reader-one", false, 10)
+	if err != nil || len(listed) != 3 {
+		t.Fatalf("notices = %+v, error = %v", listed, err)
+	}
+	for _, notice := range listed {
+		at := old
+		switch notice.Subject {
+		case "never-seen":
+			continue
+		case "seen-lately":
+			at = now.Add(-store.NoticeRetention + time.Hour)
+		}
+		if err := db.SeeNotices(t.Context(), "reader-one", false, []int64{notice.ID}, false, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.series.refresh(t.Context(), func() time.Time { return now }, make(map[int]time.Time)); err != nil {
+		t.Fatal(err)
+	}
+	listed, err = db.Notices(t.Context(), "reader-one", false, 10)
+	if err != nil || len(listed) != 2 {
+		t.Fatalf("after the refresh: %+v, error = %v", listed, err)
+	}
+	for _, notice := range listed {
+		if notice.Subject == "seen-long-ago" {
+			t.Error("a Notice seen more than 90 days ago was kept")
+		}
+	}
+	// A Notice is told once: the one that was deleted may be told again.
+	if added, err := db.AddNotice(t.Context(), store.Notice{Reader: "reader-one", Kind: "shared", Subject: "seen-lately", Title: "again", Body: "A synthetic Notice."}); err != nil || added {
+		t.Errorf("a kept Notice was added again: %v, %v", added, err)
+	}
+}

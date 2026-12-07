@@ -78,6 +78,16 @@ func (s *Store) SeeNotices(ctx context.Context, reader string, admin bool, ids [
 	return err
 }
 
+// NoticeRetention is how long a Notice a Reader has seen is kept.
+const NoticeRetention = 90 * 24 * time.Hour
+
+// ExpireNotices deletes the Notices that were seen longer ago than
+// NoticeRetention. A Notice nobody has seen is kept however old it is.
+func (s *Store) ExpireNotices(ctx context.Context, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM notices WHERE seen_at != 0 AND seen_at <= ?", timeUnix(now.Add(-NoticeRetention)))
+	return err
+}
+
 // NoticesToSend returns the Notices not yet sent to a device that are unseen
 // and no older than since, the oldest first.
 func (s *Store) NoticesToSend(ctx context.Context, since time.Time, limit int) ([]Notice, error) {

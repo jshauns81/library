@@ -305,6 +305,9 @@ func (h *seriesHub) refresh(ctx context.Context, observedAt func() time.Time, at
 	if err := h.db.ExpireSeriesPreviews(ctx, now.Add(-seriesPreviewTTL)); err != nil {
 		return err
 	}
+	if err := h.db.ExpireNotices(ctx, now); err != nil {
+		return err
+	}
 	followed, err := h.db.Followed(ctx)
 	if err != nil {
 		return err
