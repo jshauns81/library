@@ -1,7 +1,9 @@
 # The page talks only to the hub, and the hub acts as the Reader
 
-**Status:** Partly built: Listen acts as the Reader. Read, Sharing and the Grimmory and BookBridge parts are not built.
-Narrowed by [ADR 0024](0024-the-first-build-of-listen-narrows-earlier-decisions.md).
+**Status:** Accepted. Listen shipped in 0.18.0; Read, Sharing, asking and the Grimmory and BookBridge logins are built,
+not released. Narrowed by [ADR 0024](0024-the-first-build-of-listen-narrows-earlier-decisions.md). A young Reader
+cannot ask for a Book, and asking opens only what arrives after the ask: a Book the household already holds waits for
+an Admin.
 
 Listening, reading, saving a Book for offline use and saving progress all go through the hub. For each Reader the hub
 keeps an Audiobookshelf key bound to their user, a Grimmory password nobody types and their BookBridge sync login,
