@@ -480,6 +480,151 @@ func TestListenDoesNotJoinWhatItCannot(t *testing.T) {
 	}
 }
 
+func TestListenJoinsOnlySoManyAtOnce(t *testing.T) {
+	fake := newFakeABS(t)
+	for _, item := range []string{"item-1", "item-2", "item-3"} {
+		fake.addBook(item, "account-1", "audio/mpeg", "mp3", testMP3(10, false), testMP3(10, false))
+	}
+	fake.gate = make(chan struct{})
+	h := newListenServer(t, fake, config{})
+	if h.listen.joins.queue != joinQueueLimit || joinQueueLimit < 2 {
+		t.Fatalf("queue = %d", h.listen.joins.queue)
+	}
+	h.listen.joins.queue = 2
+
+	// One join is fetching and one waits its turn.
+	for _, item := range []string{"item-1", "item-2"} {
+		if got := readManifest(t, h, "reader-one", item).Stream; got.State != streamJoining {
+			t.Fatalf("%s stream = %+v", item, got)
+		}
+	}
+	// A third is not queued behind them. The page is told to come back.
+	for range 3 {
+		if got := readManifest(t, h, "reader-one", "item-3").Stream; got != (listenStream{State: streamFailed, Reason: "busy"}) {
+			t.Fatalf("a join too many = %+v", got)
+		}
+	}
+	if got := listenGet(h, "reader-one", "/api/listen/item-3/stream"); got.Code != http.StatusBadGateway || listenCode(t, got) != "service" {
+		t.Errorf("its stream = %d %s", got.Code, got.Body)
+	}
+	// Asking again for a join already counted takes no second place.
+	if got := readManifest(t, h, "reader-one", "item-2").Stream; got.State != streamJoining {
+		t.Errorf("a join already waiting = %+v", got)
+	}
+	close(fake.gate)
+	for _, item := range []string{"item-1", "item-2"} {
+		if got := awaitStream(t, h, item); got.State != streamReady {
+			t.Errorf("%s = %+v", item, got)
+		}
+	}
+	if fake.count("account-1 item-3/file/") != 0 {
+		t.Error("the refused join fetched files")
+	}
+	// Nothing was held against the refused Book: it joins as soon as there is a place.
+	if got := readManifest(t, h, "reader-one", "item-3").Stream; got.State != streamJoining && got.State != streamReady {
+		t.Errorf("asked again with a place free = %+v", got)
+	}
+	if got := awaitStream(t, h, "item-3"); got.State != streamReady {
+		t.Errorf("item-3 = %+v", got)
+	}
+}
+
+func TestListenJoinDoesNotClearABookBeingPlayed(t *testing.T) {
+	fake := newFakeABS(t)
+	fake.addBook("item-1", "account-1", "audio/mpeg", "mp3", testMP3(10, false), testMP3(10, false))
+	fake.addBook("item-2", "account-1", "audio/mpeg", "mp3", testMP3(10, false), testMP3(10, false))
+	h := newListenServer(t, fake, config{})
+	var later atomic.Int64
+	h.listen.joins.now = func() time.Time { return time.Now().Add(time.Duration(later.Load())) }
+	// Room for one of the two Books.
+	h.listen.joins.limit = 12000
+
+	readManifest(t, h, "reader-one", "item-1")
+	first := awaitStream(t, h, "item-1")
+	if got := listenGet(h, "reader-one", first.URL); got.Code != http.StatusOK {
+		t.Fatalf("playing the first Book = %d", got.Code)
+	}
+	// The second Book needs the room the first is using, and the first was played a moment ago.
+	readManifest(t, h, "reader-one", "item-2")
+	if got := awaitStream(t, h, "item-2"); got != (listenStream{State: streamFailed, Reason: "busy"}) {
+		t.Fatalf("a join with no room to take = %+v", got)
+	}
+	if got := listenGet(h, "reader-one", first.URL); got.Code != http.StatusOK {
+		t.Errorf("the first Book after the join = %d %s", got.Code, got.Body)
+	}
+	if entries, _ := os.ReadDir(h.listen.joins.dir); len(entries) != 1 || entries[0].Name() != joinedName("item-1", first.ETag) {
+		t.Errorf("the folder holds %v", entries)
+	}
+	// Once nobody has played the first for a few minutes it makes way.
+	later.Store(int64(joinInUse + joinRetryAfter))
+	readManifest(t, h, "reader-one", "item-2")
+	second := awaitStream(t, h, "item-2")
+	if entries, _ := os.ReadDir(h.listen.joins.dir); second.State != streamReady || len(entries) != 1 ||
+		entries[0].Name() != joinedName("item-2", second.ETag) {
+		t.Errorf("later: stream %+v, folder %v", second, entries)
+	}
+}
+
+func TestJoinShelfMarksABookWhileItIsSent(t *testing.T) {
+	now := time.Date(2026, 1, 4, 12, 0, 0, 0, time.UTC)
+	shelf := newJoinShelf(filepath.Join(t.TempDir(), "hub.db"), 250, 0, func() time.Time { return now })
+	if err := os.Mkdir(shelf.dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, age := range map[string]time.Duration{"first-1111.mp3": 3 * time.Hour, "second-2222.mp3": 2 * time.Hour} {
+		if err := os.WriteFile(shelf.path(name), make([]byte, 100), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(shelf.path(name), now.Add(-age), now.Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	used := func(name string) time.Time {
+		t.Helper()
+		info, err := os.Stat(shelf.path(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.ModTime()
+	}
+	file, _, err := shelf.open("first-1111.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	// A Reader has been listening for an hour on the one request.
+	now = now.Add(time.Hour)
+	buffer := make([]byte, 10)
+	if _, err := file.Read(buffer); err != nil || !used("first-1111.mp3").Equal(now) {
+		t.Fatalf("read: %v, marked as used at %v, want %v", err, used("first-1111.mp3"), now)
+	}
+	// Reading on does not write the time for every block.
+	now = now.Add(joinTouchEvery / 2)
+	if _, err := file.Read(buffer); err != nil || !used("first-1111.mp3").Before(now) {
+		t.Errorf("read again: %v, marked as used at %v", err, used("first-1111.mp3"))
+	}
+	// A join takes the Book nobody is playing, and no more than that.
+	if !shelf.clear(100) {
+		t.Error("there was room to make")
+	}
+	if _, ok := shelf.kept("second-2222.mp3"); ok {
+		t.Error("the Book nobody is playing was kept")
+	}
+	if shelf.clear(200) {
+		t.Error("room was promised that only the Book being played could give")
+	}
+	if _, ok := shelf.kept("first-1111.mp3"); !ok {
+		t.Fatal("a Book being played was cleared")
+	}
+	now = now.Add(joinInUse + time.Second)
+	if !shelf.clear(200) {
+		t.Error("a Book nobody plays any more did not make way")
+	}
+	if _, ok := shelf.kept("first-1111.mp3"); ok {
+		t.Error("a Book nobody plays any more was kept")
+	}
+}
+
 func TestJoinShelfClearsByAgeAndSize(t *testing.T) {
 	now := time.Date(2026, 1, 4, 12, 0, 0, 0, time.UTC)
 	if newJoinShelf("", 0, 0, time.Now) != nil || newJoinShelf(":memory:", 0, 0, time.Now) != nil {

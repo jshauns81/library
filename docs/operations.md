@@ -327,8 +327,9 @@ Book held as several MP3 files of one sample rate is joined once into one file, 
 `HUB_DB`: `/data/joined/` in the `library-hub-data` volume of the supplied stack. Files are named
 `<item>-<version>.mp3`, and a join in progress ends in `.part`. Size the volume for `HUB_LISTEN_JOIN_BYTES` on top
 of the database and covers. Before each join, and once an hour, the hub removes files nobody has played for
-`HUB_LISTEN_JOIN_KEEP`, then the least recently played until the next one fits. Deleting a file by hand is safe: the
-next Listen joins it again. The folder needs no backup.
+`HUB_LISTEN_JOIN_KEEP`, then the least recently played until the next one fits. A file played in the last five
+minutes is never removed to make room, so with the folder full of Books being played a new join waits. Deleting a
+file by hand is safe: the next Listen joins it again. The folder needs no backup.
 
 ```text
 listen: joined a Book files=3 bytes=<size> seconds=<time taken>
@@ -336,7 +337,8 @@ listen: a Book was not joined state=unsupported reason=sample_rate
 ```
 
 Reasons are `sample_rate` (the files differ), `format` (a file holds no MP3 audio), `too_large` and `join` (a file
-could not be fetched, or Audiobookshelf sent nothing for 60 seconds; the hub tries again after two minutes). A Book held as several files of another format is
+could not be fetched, or Audiobookshelf sent nothing for 60 seconds; the hub tries again after two minutes) and `busy` (four joins were already running or waiting, or the folder
+was full of Books being played; the hub tries again when the Reader next opens the Book). A Book held as several files of another format is
 never joined. In each case the page offers **Open in Audiobookshelf**.
 
 **Stream limits.** One Reader may have 6 streams open at once and the hub 32 in all. A player holds one or two and

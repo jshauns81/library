@@ -35,6 +35,14 @@ const (
 	// A join that failed is not tried again for this long.
 	joinRetryAfter = 2 * time.Minute
 	joinSweepEvery = time.Hour
+	// No more joins than this run or wait their turn at once. One more is
+	// answered as failed, and the page asks again.
+	joinQueueLimit = 4
+	// A joined Book sent this recently is being played: a join that needs
+	// its room waits instead. While a Book is sent it is marked as used
+	// this often.
+	joinInUse      = 5 * time.Minute
+	joinTouchEvery = time.Minute
 
 	// How many streams may be open at once, for one Reader and for the hub.
 	// A player holds one or two and Save for offline one more on each
@@ -47,6 +55,9 @@ const (
 	// A page refused a stream is told to ask again after this many seconds.
 	listenBusyRetry = "5"
 )
+
+// errShelfInUse means a join found no room that was not being played.
+var errShelfInUse = errors.New("every joined Book that could make room is being played")
 
 var errStalled = errors.New("nothing came from Audiobookshelf for too long")
 
@@ -253,6 +264,8 @@ type joinShelf struct {
 	now   func() time.Time
 	// stall is how long a file being fetched may send nothing.
 	stall time.Duration
+	// queue is how many joins may run or wait at once.
+	queue int
 	// turn lets one join or sweep work on the folder at a time.
 	turn  sync.Mutex
 	mutex sync.Mutex
@@ -278,7 +291,7 @@ func newJoinShelf(dbPath string, limit int64, keep time.Duration, now func() tim
 		keep = DefaultListenJoinKeep
 	}
 	return &joinShelf{dir: filepath.Join(filepath.Dir(dbPath), joinedFolder), limit: limit, keep: keep, now: now,
-		stall: listenStall,
+		stall: listenStall, queue: joinQueueLimit,
 		state: make(map[string]joinState)}
 }
 
@@ -296,9 +309,31 @@ func (s *joinShelf) kept(name string) (int64, bool) {
 	return info.Size(), true
 }
 
+// playedFile is a joined Book being sent. Reading it marks the file as used
+// every so often, so a Book someone listens to for hours on one request is
+// not taken for one nobody plays.
+type playedFile struct {
+	*os.File
+	shelf   *joinShelf
+	name    string
+	touched time.Time
+}
+
+func (f *playedFile) touch() {
+	if now := f.shelf.now(); f.touched.IsZero() || now.Sub(f.touched) >= joinTouchEvery {
+		f.touched = now
+		_ = os.Chtimes(f.shelf.path(f.name), now, now)
+	}
+}
+
+func (f *playedFile) Read(p []byte) (int, error) {
+	f.touch()
+	return f.File.Read(p)
+}
+
 // open returns a joined Book for serving and marks it as used, so it is the
 // last to be cleared away.
-func (s *joinShelf) open(name string) (*os.File, int64, error) {
+func (s *joinShelf) open(name string) (*playedFile, int64, error) {
 	file, err := os.Open(s.path(name))
 	if err != nil {
 		return nil, 0, err
@@ -308,13 +343,15 @@ func (s *joinShelf) open(name string) (*os.File, int64, error) {
 		file.Close()
 		return nil, 0, os.ErrNotExist
 	}
-	now := s.now()
-	_ = os.Chtimes(s.path(name), now, now)
-	return file, info.Size(), nil
+	played := &playedFile{File: file, shelf: s, name: name}
+	played.touch()
+	return played, info.Size(), nil
 }
 
 // begin reports a join under way or a recent failure. An empty state means
-// the caller now owns the join and must call finish.
+// the caller now owns the join and must call finish. With as many joins
+// running or waiting as there may be, one more is failed without a record,
+// so it starts as soon as it is asked for with a place free.
 func (s *joinShelf) begin(name string) (state, reason string) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
@@ -324,6 +361,15 @@ func (s *joinShelf) begin(name string) (state, reason string) {
 		return streamJoining, ""
 	case known.state == streamUnsupported, known.state == streamFailed && s.now().Sub(known.at) < joinRetryAfter:
 		return known.state, known.reason
+	}
+	pending := 0
+	for _, other := range s.state {
+		if other.running {
+			pending++
+		}
+	}
+	if pending >= s.queue {
+		return streamFailed, "busy"
 	}
 	s.state[name] = joinState{running: true}
 	return "", ""
@@ -348,6 +394,9 @@ func (s *joinShelf) finish(name string, err error) {
 		// The hub is stopping; the next one starts the join again.
 		delete(s.state, name)
 		return
+	case errors.Is(err, errShelfInUse):
+		// Tried again later, when a Book being played now may not be.
+		result = joinState{state: streamFailed, reason: "busy", at: s.now()}
 	default:
 		result = joinState{state: streamFailed, reason: "join", at: s.now()}
 		poll.LogFailure("listen: fetch a Book's files to join", err)
@@ -401,7 +450,9 @@ func (s *joinShelf) build(ctx context.Context, name string, need int64, item str
 	if err := os.MkdirAll(s.dir, 0700); err != nil {
 		return err
 	}
-	s.clear(need)
+	if !s.clear(need) {
+		return errShelfInUse
+	}
 	started := s.now()
 	parts := make([]io.Reader, len(files))
 	for i, file := range files {
@@ -441,12 +492,14 @@ func (s *joinShelf) build(ctx context.Context, name string, need int64, item str
 }
 
 // clear removes joined Books nobody has played for the keep time, then the
-// least recently played until need more bytes fit under the limit. A file
-// left half-written by a join that never finished always goes.
-func (s *joinShelf) clear(need int64) {
+// least recently played until need more bytes fit under the limit, and
+// reports whether they do. A Book played in the last few minutes is never
+// removed to make room: someone is listening to it. A file left
+// half-written by a join that never finished always goes.
+func (s *joinShelf) clear(need int64) bool {
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
-		return
+		return need <= s.limit
 	}
 	type keptFile struct {
 		path string
@@ -471,13 +524,14 @@ func (s *joinShelf) clear(need int64) {
 	}
 	slices.SortFunc(kept, func(a, b keptFile) int { return a.used.Compare(b.used) })
 	for _, file := range kept {
-		if total+need <= s.limit {
+		if total+need <= s.limit || now.Sub(file.used) < joinInUse {
 			break
 		}
 		if os.Remove(file.path) == nil {
 			total -= file.size
 		}
 	}
+	return total+need <= s.limit
 }
 
 // sweep clears the folder now and then, so a Book nobody returns to does not

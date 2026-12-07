@@ -142,7 +142,10 @@ user. Without `HUB_SECRET_KEY` none of this runs and the routes under `/api/list
 length header are dropped, the frames are written in order, and one new length header with a seek table goes in
 front. The files are read one at a time as the Reader and never held in memory. Until the join is done the page asks
 again every two seconds. The result lives in `joined/` beside the database, as covers do, and is cleared by age and
-total size. Nothing about a join is stored in SQLite.
+total size. A file sent in the last five minutes is being played and is never cleared to make room; while a file is
+sent it is marked as used once a minute. Joins run one at a time, and at most four run or wait: one more, or one
+that finds no room it may take, answers `failed` with the reason `busy` and is tried when the page next asks.
+Nothing about a join is stored in SQLite.
 
 **The service worker.** `/assets/sw.js` is served without a session and is allowed to control the whole site. It
 keeps, in the browser's Cache Storage on that device:
