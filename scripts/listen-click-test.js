@@ -15,6 +15,12 @@
 //
 // PORT picks the loopback port (default 19210). BROWSERS is "chromium" (the
 // default) or "chromium,webkit". SHOTS names a directory for screenshots.
+//
+// "The network off" is Playwright's offline switch in Chromium. In Playwright's
+// WebKit that switch fails every request of the page before the service worker
+// is asked, so a Saved Book could never answer; there the stand-in itself is
+// stopped, which is a hub that really cannot be reached, and the page is told
+// by hand when it is back.
 const playwright = require(process.env.PLAYWRIGHT || 'playwright-core');
 const path = require('path');
 const { start } = require('./listen-stand-in.js');
@@ -27,11 +33,11 @@ let failed = 0;
 const check = (where, ok, what) => { if (!ok) { failed++; console.log(`FAIL ${where}: ${what}`); } return ok; };
 const near = (x, want, slack) => Math.abs(x - want) <= slack;
 
-async function run(browserName, origin) {
+async function run(browserName, { server, origin, log: asked0 }) {
   const browser = await playwright[browserName].launch(browserName === 'chromium'
     ? { executablePath: process.env.CHROMIUM || undefined, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] } : {});
   const get = p => fetch(origin + p).then(r => r.json());
-  const log = () => get('/stand-in/log');
+  const log = async () => asked0();
   // wait until the stand-in has been asked something that fits, among what came after `from`
   const asked = async (from, fits, ms = 6000) => {
     for (const until = Date.now() + ms; Date.now() < until;) {
@@ -47,8 +53,14 @@ async function run(browserName, origin) {
     const context = await browser.newContext({ viewport, colorScheme: scheme, hasTouch: name === 'phone' });
     const page = await context.newPage();
     const errors = [];
-    page.on('pageerror', e => errors.push(String(e)));
-    page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|ERR_INTERNET_DISCONNECTED/.test(m.text())) errors.push(m.text()); });
+    // WebKit's words for a request that found no network (it reports them as errors of the page too), and the
+    // stylesheet Playwright's WebKit adds to take a picture
+    const webkitNoise = t => browserName === 'webkit' && /Fetch API cannot load |Refused to apply a stylesheet/.test(t);
+    page.on('pageerror', e => { if (!webkitNoise(String(e))) errors.push(String(e)); });
+    page.on('console', m => { if (m.type() !== 'error' || /Failed to load resource|ERR_INTERNET_DISCONNECTED/.test(m.text())) return;
+      if (webkitNoise(m.text())) return;
+      errors.push(m.text());
+    });
     const shot = async what => { if (shots) await page.screenshot({ path: path.join(shots, `${browserName === 'chromium' ? '' : browserName + '-'}${name}-${scheme}-${what}.png`) }); };
     const audio = () => page.evaluate(() => { const a = document.querySelector('#player audio'); return { paused: a.paused, t: a.currentTime, rate: a.playbackRate }; });
     const playing = (after, ms = 8000) => page.waitForFunction(t => { const a = document.querySelector('#player audio'); return !a.paused && !a.seeking && a.currentTime > t; }, after, { timeout: ms }).then(() => true, () => false);
@@ -66,6 +78,12 @@ async function run(browserName, origin) {
       for (let n = 0; n < 6 && !(await page.locator(`.bay [data-id="${id}"]`).count()); n++) { await page.locator('.bay:not(#find) .fold:not(.shut)').first().click(); await page.waitForTimeout(450); }
       const el = page.locator(`.bay [data-id="${id}"] [data-open], .bay [data-id="${id}"][data-open]`).first(); await el.scrollIntoViewIfNeeded(); await el.click(); await page.waitForTimeout(380); };
     const listenTab = page.locator('.now a.tab[data-listen="item-ready"]');
+    const network = async on => {
+      if (browserName === 'chromium') return context.setOffline(!on);
+      if (!on) return new Promise(ok => { server.close(ok); server.closeAllConnections(); });
+      await new Promise(ok => server.listen(port, '127.0.0.1', ok));
+      await page.evaluate(() => dispatchEvent(new Event('online')));
+    };
 
     await page.goto(origin + '/');
     const worker = await page.evaluate(() => 'serviceWorker' in navigator ? Promise.race([navigator.serviceWorker.ready.then(() => true), new Promise(ok => setTimeout(() => ok(false), 4000))]) : false);
@@ -215,7 +233,7 @@ async function run(browserName, origin) {
       check(where, !(await log()).slice(mark).some(e => e.route === 'stream'), `a Saved Book was still streamed from the hub: ${JSON.stringify((await log()).slice(mark))}`);
       await page.locator('.l-sheet [data-l="quit"]').click();
       const left = await page.evaluate(() => JSON.parse(localStorage.getItem('hoard.listen.at:reader-one'))['item-ready'].p);
-      await context.setOffline(true);
+      await network(false);
       mark = (await log()).length;
       await listenTab.click();
       check(where, await state('ready'), 'offline, Listen did not open the Saved Book');
@@ -231,7 +249,7 @@ async function run(browserName, origin) {
       await page.waitForTimeout(500);
       check(where, !(await log()).slice(mark).length, 'offline, something still reached the hub');
       check(where, await page.evaluate(() => JSON.parse(localStorage.getItem('hoard.listen.at:reader-one'))['item-ready'].u === 1), 'listening done offline is not kept to send later');
-      await context.setOffline(false);
+      await network(true);
       post = await asked(mark, e => e.route === 'progress' && e.status === 200 && e.applied && near(e.position, 362, 6));
       check(where, post, 'listening done offline was not sent when the connection came back');
 
@@ -249,7 +267,7 @@ async function run(browserName, origin) {
     mark = (await log()).length;
     await page.goto(origin + '/stand-in/audiobookshelf/away');
     post = await asked(mark, e => e.route === 'progress' && !/json/.test(e.accept) && e.status === 200);
-    check(where, post, 'leaving the page did not send the place as a beacon');
+    check(where, post, `leaving the page did not send the place as a beacon: ${JSON.stringify((await log()).slice(mark))}`);
     await page.goto(origin + '/');
     await page.waitForTimeout(400);
     await listenTab.click();
@@ -343,8 +361,8 @@ async function run(browserName, origin) {
 }
 
 (async () => {
-  const { server, origin } = await start(port);
-  try { for (const name of browsers) await run(name, origin); }
+  const standIn = await start(port), server = standIn.server;
+  try { for (const name of browsers) await run(name, standIn); }
   catch (e) { failed++; console.log(`FAIL the test itself stopped: ${e && e.stack || e}`); }
   server.close(); if (server.closeAllConnections) server.closeAllConnections();
   console.log(failed ? `${failed} failed` : 'all passed');

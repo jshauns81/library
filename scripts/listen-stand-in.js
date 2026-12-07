@@ -205,7 +205,8 @@ function start(port = 19210, host = '127.0.0.1') {
     }
     text(res, 404, 'not found');
   });
-  return new Promise((ok, no) => { server.once('error', no); server.listen(port, host, () => ok({ server, origin })); });
+  // log: what was asked so far, for a test that has stopped the server and cannot ask it
+  return new Promise((ok, no) => { server.once('error', no); server.listen(port, host, () => ok({ server, origin, log: () => st.log.slice() })); });
 }
 
 module.exports = { start };
