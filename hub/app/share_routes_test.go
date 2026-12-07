@@ -175,11 +175,11 @@ func TestShareSheetSaysWhatIsSharedInWords(t *testing.T) {
 		t.Errorf("before the pass: %v", got)
 	}
 	pass(t, h, fake)
-	if got := said("book=h101"); !reflect.DeepEqual(got, map[string]string{book: "pending: Being Shared", audio: "applied: Shared"}) {
+	if got := said("book=h101"); !reflect.DeepEqual(got, map[string]string{book: "pending: Being Shared", audio: "applied: "}) {
 		t.Errorf("while Grimmory scans: %v", got)
 	}
 	pass(t, h, fake)
-	if got := said("reader=reader-two"); !reflect.DeepEqual(got, map[string]string{book: "applied: Shared", audio: "applied: Shared"}) {
+	if got := said("reader=reader-two"); !reflect.DeepEqual(got, map[string]string{book: "applied: ", audio: "applied: "}) {
 		t.Errorf("after the pass: %v", got)
 	}
 	if got := said("reader=reader-one"); len(got) != 0 {
@@ -189,7 +189,7 @@ func TestShareSheetSaysWhatIsSharedInWords(t *testing.T) {
 	give(t, h, map[string]string{"reader": "reader-one", "kind": "all"})
 	pass(t, h, fake)
 	// The sheet of a Book lists every share that opens it.
-	if got := said("book=h101"); len(got) != 4 || got["reader-one series audiobook Oz"] != "applied: Shared" || got["reader-one all both Everything"] != "applied: Shared" {
+	if got := said("book=h101"); len(got) != 4 || got["reader-one series audiobook Oz"] != "applied: " || got["reader-one all  Everything"] != "applied: " {
 		t.Errorf("every share of the Book: %v", got)
 	}
 	if got := said("series=17"); len(got) != 2 {

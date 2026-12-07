@@ -427,7 +427,8 @@ func (h *Server) shareView(ctx context.Context, w http.ResponseWriter, r *http.R
 }
 
 // shareEntry is one share as the page lists it: what it is, how far the
-// Services have come with it, and that in words.
+// Services have come with it, and that in words when it is not simply
+// done. A share of everything has no Format.
 func (h *Server) shareEntry(ctx context.Context, world *shareWorld, share store.Share) shareEntryView {
 	entry := shareEntryView{ID: share.ID, Reader: share.Reader, Kind: share.Kind, Format: share.Format}
 	switch share.Kind {
@@ -443,7 +444,7 @@ func (h *Server) shareEntry(ctx context.Context, world *shareWorld, share store.
 			entry.Format = formatAudiobook
 		}
 	default:
-		entry.Title, entry.Format = "Everything", "both"
+		entry.Title, entry.Format = "Everything", ""
 	}
 	var failed, pending, applied int
 	why := ""
@@ -470,16 +471,19 @@ func (h *Server) shareEntry(ctx context.Context, world *shareWorld, share store.
 			entry.Say = "Not Shared: its folder holds another Book"
 		case shareWhyAccount:
 			entry.Say = "Not Shared: this Reader has no " + service + " user"
+			if entry.Format == "" {
+				entry.Say = "Not Shared: this Reader has no user in a Service"
+			}
 		default:
 			entry.Say = "Not Shared: " + service + " did not answer. The hub will try again"
-			if entry.Format == "both" {
+			if entry.Format == "" {
 				entry.Say = "Not Shared: a Service did not answer. The hub will try again"
 			}
 		}
 	case pending > 0:
 		entry.State, entry.Say = store.ShareItemPending, "Being Shared"
 	case applied > 0:
-		entry.State, entry.Say = store.ShareItemApplied, "Shared"
+		entry.State = store.ShareItemApplied // done: there is nothing to say
 	case share.Kind == store.ShareBook:
 		entry.State, entry.Say = store.ShareItemPending, "Being Shared"
 	default:
