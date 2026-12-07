@@ -17,19 +17,25 @@ Compose project `bookhoard-e2e`, with its own networks and named volumes, so it 
 | 18102 | Book Hoard as `reader-one`, the existing Reader with accounts and progress in both Services |
 | 18103 | Book Hoard as `reader-two`, signed in but with no Service accounts yet |
 | 18104 | Book Hoard as `young-reader`, signed in but with no Service accounts yet |
+| 18105 | Book Hoard as `new-reader`, who has asked to join and waits to be Approved |
+| 18110 | The stand-in for the sign-on's admin API |
 | 18378 | Audiobookshelf 2.38.0 |
 | 18060 | Grimmory 3.5.1 |
 | 18081 | BookBridge 7.15.0 |
 
-Set `E2E_ADMIN_PORT`, `E2E_READER_ONE_PORT`, `E2E_READER_TWO_PORT`, `E2E_YOUNG_READER_PORT`, `E2E_ABS_PORT`,
-`E2E_GRIMMORY_PORT` or `E2E_BRIDGE_PORT` to move a port.
+Set `E2E_ADMIN_PORT`, `E2E_READER_ONE_PORT`, `E2E_READER_TWO_PORT`, `E2E_YOUNG_READER_PORT`, `E2E_NEW_READER_PORT`,
+`E2E_SSO_ADMIN_PORT`, `E2E_ABS_PORT`, `E2E_GRIMMORY_PORT` or `E2E_BRIDGE_PORT` to move a port.
 
 Not started: LazyLibrarian, Hardcover, Ollama, Syncthing. The hub runs without them. Without Hardcover it has no
 Series data, so Home shows the Books a Reader is part-way through and no Series shelves. The hub's Hardcover address
 is fixed in the code, so a stand-in cannot be configured from the environment.
 
 BookBridge starts healthy after its first-run setup, which the seed completes. Its integrations stay idle: it is not
-linked to Audiobookshelf or Grimmory, and transcription never runs because it has no Books to align.
+linked to Audiobookshelf or Grimmory, and transcription never runs because it has no Books to align. The seed
+switches on two things the hub uses: remote auth by the `X-authentik-username` header, and the admin API
+(`ADMIN_API_TOKEN`). Remote auth trusts every address on the stack's own network, because the hub's address changes
+each time its container is made. That includes the loopback port, so on this machine a request to port 18081 with
+that header is that BookBridge reader. Test only.
 
 Grimmory runs with `API_DOCS_ENABLED=true` here (the deployment has it off) so the sharing trial can read the API
 description at `/api/openapi.json`.
@@ -58,6 +64,34 @@ the hub trusts (`HUB_TRUSTED_PROXIES`); the hub publishes no port, and a request
 
 It is unsafe by design. It has no login, so reaching a port is being that Reader.
 
+[`sso/admin.py`](sso/admin.py) stands in for the sign-on's admin API, which the hub asks about Join requests. It is
+a standard-library server that keeps five invented people and two groups (`readers`, `e2e admins`) in a file on the
+`sso-admin` volume. Four are the Readers above. The fifth, `new-reader`, is as the sign-on's public page leaves a
+person who asked to join and confirmed their address: not active, filed under `book-hoard/join`, in no group, with
+the attribute `book_hoard_join` set to `confirmed`. It answers the five calls the hub makes, in the sign-on's shapes:
+
+| Call | Answer |
+|---|---|
+| `GET /api/v3/core/users/?is_active=false&path=book-hoard/join&attributes={"book_hoard_join":"confirmed"}` | 200 `{"pagination":{…},"results":[{"pk":8,"username":"new-reader","name","email","is_active":false,"path","attributes","groups":[…],…}]}` |
+| `GET /api/v3/core/groups/?name=readers` | 200 `{"pagination":{…},"results":[{"pk":"<uuid>","num_pk":1,"name":"readers","users":[4,5,6,7],…}]}` |
+| `PATCH /api/v3/core/users/{pk}/` with `{"is_active":true}` | 200, the person |
+| `POST /api/v3/core/groups/{uuid}/add_user/` with `{"pk":8}` | 204, no body |
+| `DELETE /api/v3/core/users/{pk}/` | 204, no body |
+
+Every call needs `Authorization: Bearer <E2E_SSO_ADMIN_TOKEN>`; without it the answer is 403 with a `detail`. A
+person or group that is not there answers 404, and so does a path with no closing slash. The stand-in signs nobody
+in: Approving `new-reader` changes its file, and port 18105 is `new-reader` before and after. Two routes exist only
+here. `GET /-/health/live/` needs no token. `POST /e2e/reset/` puts the five people back as seeded, so a Join
+request can be Approved or Declined again:
+
+```sh
+token=$(grep '^E2E_SSO_ADMIN_TOKEN=' e2e/.generated/credentials.env | cut -d= -f2)
+curl -s -H "Authorization: Bearer $token" 'http://127.0.0.1:18110/api/v3/core/users/?is_active=false'
+curl -s -X POST -H "Authorization: Bearer $token" http://127.0.0.1:18110/e2e/reset/
+```
+
+The sign-on's public Join page, its mailed link and its bot check cannot run here. Only the hub's calls are tried.
+
 ## What the seed makes
 
 [`content.py`](content.py) invents every title, author and Series and makes the files at seed time; no binary is
@@ -65,28 +99,61 @@ committed. Audiobooks are three one-minute chapters of a synthetic voice naming 
 title, author, Series and sequence tags and a cover. Some are a single `.m4b` with chapter markers, some are one
 `.mp3` per chapter and one is one `.m4a` per chapter. Ebooks are EPUB 3 files of filler prose with Series metadata.
 
+Two household Books are there to try the app's reader:
+
+| Book | Held as | What it tries |
+|---|---|---|
+| The Understairs Atlas, by Juno Pellham | one EPUB, four chapters | A contents list nested three deep, ending at a place inside chapter 2. Chapter 1 has a picture (`images/plate.png`), a link to `chapter-2.xhtml#lamp`, a link to `https://example.org/…`, a `<script>`, an `onclick` and an inline `style`. Each line says what it tries |
+| Notes on a Paper Engine, by Aldous Renn | one two-page PDF, no EPUB | A Book the app's reader does not open. Grimmory lists it with `bookType` `PDF` |
+
+Grimmory 3.5.1 takes a nested contents list from an EPUB's `toc.ncx`, which only The Understairs Atlas carries. For
+the other ebooks, which hold the EPUB 3 list alone, it answers one flat entry for each chapter.
+
 [`seed.py`](seed.py) then uses each Service's own API:
 
 - **Audiobookshelf**: the `root` account, three libraries (Household audiobooks with 12 Books, Admin Reader's
   audiobooks with 4, Reader One's audiobooks with 13, 12 of them across three Series), the users `admin-reader` (admin) and
   `reader-one` (who opens only their own library), listening progress for both, and an API key for the hub.
-- **Grimmory**: the admin `e2e-admin`, two libraries (Household ebooks, Reader One's ebooks, 6 Books each), the hub's
-  Service account `hub-reader` and the local user `reader-one` with one ebook part-read.
-- **BookBridge**: first-run setup only.
+- **Grimmory**: the admin `e2e-admin`, two libraries (Household ebooks with 8 Books, Reader One's ebooks with 6),
+  the hub's Service account `hub-reader` and the local user `reader-one` with one ebook part-read.
+- **BookBridge**: first-run setup, remote auth and the admin API. Its only account is the admin `e2e-admin`.
+- **Personal library roots**: the empty folders `/books/readers` (Grimmory) and `/audiobooks/readers`
+  (Audiobookshelf). The hub makes a Personal library at `<root>/<reader>` when an Admin Approves a Join request.
+  Audiobookshelf makes a library's missing folder itself. Grimmory 3.5.1 accepts a library on a folder that is not
+  there and does not make it, so that folder has to be made by hand:
+  `docker exec bookhoard-e2e-grimmory-1 mkdir /books/readers/<reader>`.
 
-`reader-two` and `young-reader` get no Service accounts. They stand for Readers who join later.
+`reader-two` and `young-reader` get no Service accounts. They stand for Readers who join later. `new-reader` gets
+nothing at all from the seed; they exist only in the sign-on stand-in until an Admin Approves them.
+
+The seed also starts the sign-on's admin stand-in and makes BookBridge again once its token exists, so `e2e/seed.py`
+run by hand leaves the stack as `up.sh` does.
 
 Generated files live in `e2e/.generated/`, which Git ignores:
 
 | File | Holds |
 |---|---|
-| `credentials.env` | random passwords for this stack, each starting `e2e-test-only-` |
-| `hub.env` | the hub's environment: Service URLs, the Audiobookshelf key, the Grimmory Service account, the secret that seals each Reader's key (`HUB_SECRET_KEY`), the trusted proxy address and the admin group |
+| `credentials.env` | random passwords for this stack, each starting `e2e-test-only-`. The seed adds `E2E_BRIDGE_ADMIN_TOKEN` and `E2E_SSO_ADMIN_TOKEN` |
+| `hub.env` | the hub's environment: Service URLs, the Audiobookshelf key, the Grimmory Service account, the secret that seals each Reader's key (`HUB_SECRET_KEY`), the trusted proxy address and the admin group, and the settings below |
 | `services.json` | the hub's Service tiles, pointing at the loopback ports |
 | `media/` | the synthetic Books |
 
 To sign in to a Service by hand, read the password from `credentials.env`. For example, Audiobookshelf's `root`
 uses `E2E_ABS_ROOT_PASSWORD` and Grimmory's `e2e-admin` uses `E2E_GRIMMORY_ADMIN_PASSWORD`.
+
+For Join requests, Approve, Sharing and Notices, `hub.env` also holds:
+
+| Setting | Value here |
+|---|---|
+| `AUTHENTIK_URL`, `AUTHENTIK_TOKEN` | `http://sso-admin:9000` and `E2E_SSO_ADMIN_TOKEN` |
+| `HUB_READER_GROUP` | `readers`, the group the sign-on stand-in gives every Reader |
+| `HUB_JOIN_PATH` | `book-hoard/join` |
+| `HUB_PERSONAL_EBOOK_ROOT`, `HUB_PERSONAL_AUDIO_ROOT` | `/books/readers` and `/audiobooks/readers` |
+| `GRIMMORY_ADMIN_USERNAME`, `GRIMMORY_ADMIN_PASSWORD` | `e2e-admin` and `E2E_GRIMMORY_ADMIN_PASSWORD` |
+| `BOOKBRIDGE_ADMIN_TOKEN` | `E2E_BRIDGE_ADMIN_TOKEN`, which BookBridge gets as `ADMIN_API_TOKEN` |
+| `HUB_PUSH_SUBJECT` | `mailto:book-hoard-e2e@example.org`; no push service is reached from a test browser |
+
+A hub that does not know a setting ignores it.
 
 ## Trying Listen
 

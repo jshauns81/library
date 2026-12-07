@@ -2,7 +2,8 @@
 #
 # It runs the same pinned Service images as ../stack/compose.yaml next to a hub
 # built from ../hub, on loopback ports and its own named volumes. The sign-on
-# proxy is replaced by e2e/sso, which signs anyone in without asking.
+# proxy is replaced by e2e/sso, which signs anyone in without asking, and the
+# sign-on's admin API by e2e/sso/admin.py.
 # Start it with ./up.sh; see README.md.
 name: bookhoard-e2e
 
@@ -69,6 +70,9 @@ services:
       - TZ=Etc/UTC
       - LOG_LEVEL=INFO
       - KOSYNC_PORT=5758
+      # Switches on BookBridge's admin API, which the hub uses to set a Reader
+      # up. seed.py makes the value, so it is empty until the first seed.
+      - ADMIN_API_TOKEN=${E2E_BRIDGE_ADMIN_TOKEN:-}
     ports:
       - "127.0.0.1:${E2E_BRIDGE_PORT:-18081}:5757"
     volumes:
@@ -92,10 +96,36 @@ services:
     volumes:
       - ./.generated/services.json:/config/services.json:ro
       - hub-data:/data
+    depends_on:
+      - sso-admin
     networks:
       default: {}
       sso:
         ipv4_address: 203.0.113.3    # no host port: only e2e/sso reaches it
+
+  sso-admin:
+    # TEST ONLY. Stands in for the sign-on's admin API, which the hub asks about
+    # Join requests. It holds five invented people, one of them waiting to be
+    # Approved, in a file on its volume. See sso/admin.py.
+    image: python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+    command: ["python3", "-u", "/srv/admin.py"]
+    environment:
+      - PYTHONDONTWRITEBYTECODE=1
+      - SSO_ADMIN_TOKEN=${E2E_SSO_ADMIN_TOKEN:-}    # made by seed.py; it will not start without one
+      - SSO_ADMIN_STATE=/state/sso.json
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    volumes:
+      - ./sso/admin.py:/srv/admin.py:ro
+      - sso-admin:/state
+    ports:
+      - "127.0.0.1:${E2E_SSO_ADMIN_PORT:-18110}:9000"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/-/health/live/', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
 
   sso:
     # TEST ONLY. Stands in for the single sign-on proxy and signs every request
@@ -117,6 +147,7 @@ services:
       - "127.0.0.1:${E2E_READER_ONE_PORT:-18102}:8102"    # reader-one
       - "127.0.0.1:${E2E_READER_TWO_PORT:-18103}:8103"    # reader-two
       - "127.0.0.1:${E2E_YOUNG_READER_PORT:-18104}:8104"    # young-reader
+      - "127.0.0.1:${E2E_NEW_READER_PORT:-18105}:8105"    # new-reader
     networks:
       default: {}                    # needed to publish the loopback ports
       sso:
@@ -140,3 +171,4 @@ volumes:
   audiobooks:
   bookbridge-data:
   hub-data:
+  sso-admin:
