@@ -707,6 +707,9 @@ type sharePageView struct {
 	// Libraries, for one Reader, lists the household libraries they do not
 	// hold whole yet.
 	Libraries []shareLibraryView `json:"libraries,omitempty"`
+	// Household, for one Reader, is how many libraries are marked as the
+	// household's. With none there is nothing to share a library from.
+	Household *int `json:"household,omitempty"`
 	// Asks lists what a Reader asked for that waits for an Admin: of the
 	// Book asked about, or of the Reader asked about.
 	Asks []waitingAsk `json:"asks,omitempty"`
@@ -821,7 +824,10 @@ func (h *Server) shareView(ctx context.Context, w http.ResponseWriter, r *http.R
 			}
 		}
 		held := world.whole(name)
-		for _, key := range world.householdLibraries() {
+		household := world.householdLibraries()
+		marked := len(household)
+		view.Household = &marked
+		for _, key := range household {
 			if known, named := world.libraries[key]; named && !held[key] {
 				view.Libraries = append(view.Libraries, shareLibraryView{key[0], key[1], known.name})
 			}

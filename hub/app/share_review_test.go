@@ -438,8 +438,9 @@ func TestOnlyAMarkedLibraryIsTheHouseholds(t *testing.T) {
 	fake.grimBooks = append(fake.grimBooks, &fakeGrimBook{31, 3, "/hand/One/one.epub"})
 	settle(t, h, fake)
 
-	if view := readerSheet(t, h, "reader-two"); len(view.Libraries) != 0 {
-		t.Fatalf("with nothing marked the page offers %+v", view.Libraries)
+	// With nothing marked the page is told so, and can send the Admin to the Sharing page.
+	if view := readerSheet(t, h, "reader-two"); len(view.Libraries) != 0 || view.Household == nil || *view.Household != 0 {
+		t.Fatalf("with nothing marked the page offers %+v, household %v", view.Libraries, view.Household)
 	}
 	for _, form := range []map[string]string{
 		{"reader": "reader-two", "kind": "library", "source": absID, "library": "lib-hand"},

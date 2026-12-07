@@ -74,6 +74,21 @@ type joinHub struct {
 	accounts map[string]joinListed
 }
 
+// joinOffWhy says, for the Readers page, why Join requests stay off though
+// every setting they need is given, or "" when that is not so. Approve puts
+// a person in the Reader group. Were that the admin group, every Approve
+// would make an Admin, so the hub does not start this part.
+func joinOffWhy(opts Options, clients upstreamClients) string {
+	if opts.SecretKey == "" || clients.sso == nil || opts.ReaderGroup == "" || opts.JoinPath == "" {
+		return ""
+	}
+	if strings.EqualFold(strings.TrimSpace(opts.ReaderGroup), strings.TrimSpace(opts.AdminGroup)) {
+		return "Join requests are off. HUB_READER_GROUP names the Admins' group, so every person you Approved would become an Admin. " +
+			"Set HUB_READER_GROUP to another group of the sign-on and start the hub again."
+	}
+	return ""
+}
+
 // newJoinHub builds what Join requests need, or nothing when they are off:
 // without the secret the hub can keep no Reader's login, and without the
 // sign-on there is nobody to Approve. A Reader is set up in each Service
@@ -82,9 +97,7 @@ func newJoinHub(opts Options, clients upstreamClients, now func() time.Time) *jo
 	if opts.SecretKey == "" || clients.sso == nil || opts.ReaderGroup == "" || opts.JoinPath == "" {
 		return nil
 	}
-	// Approve puts a person in the Reader group. Were that the admin group,
-	// every Approve would make an Admin, so the hub does not start this part.
-	if strings.EqualFold(strings.TrimSpace(opts.ReaderGroup), strings.TrimSpace(opts.AdminGroup)) {
+	if joinOffWhy(opts, clients) != "" {
 		log.Print("join: HUB_READER_GROUP names the admin group. Join requests and Approve stay off until it names another group")
 		return nil
 	}
@@ -106,6 +119,7 @@ func (h *Server) startJoin(opts Options, clients upstreamClients, clock poll.Clo
 	}
 	h.join = newJoinHub(opts, clients, func() time.Time { return poll.NowUTC(clock) })
 	if h.join == nil {
+		h.joinOff = joinOffWhy(opts, clients)
 		return
 	}
 	run := h.runContext()
@@ -120,6 +134,11 @@ func (h *Server) startJoin(opts Options, clients upstreamClients, clock poll.Clo
 func (h *Server) serveReaders(w http.ResponseWriter, r *http.Request, who reader) {
 	path, get := r.URL.EscapedPath(), r.Method == http.MethodGet
 	if h.join == nil || h.db == nil {
+		// An Admin who opens the Readers page is told why there is nothing on it.
+		if h.joinOff != "" && who.Admin && path == "/readers" && get {
+			h.readersPage(w, who)
+			return
+		}
 		h.notFound(w, r, who)
 		return
 	}
@@ -157,13 +176,7 @@ func (h *Server) serveReaders(w http.ResponseWriter, r *http.Request, who reader
 	}
 	switch {
 	case path == "/readers" && get:
-		var body bytes.Buffer
-		if err := joinPages.ExecuteTemplate(&body, "readers", struct{ CSRF string }{h.csrfToken(who)}); err != nil {
-			poll.LogFailure("render the Readers page", err)
-			http.Error(w, "could not render page", http.StatusInternalServerError)
-			return
-		}
-		send(w, http.StatusOK, "text/html; charset=utf-8", body.Bytes())
+		h.readersPage(w, who)
 	case path == "/api/readers" && get:
 		if crossSite(r) {
 			apiError(w, http.StatusForbidden, "cross_site")
@@ -181,6 +194,25 @@ func (h *Server) serveReaders(w http.ResponseWriter, r *http.Request, who reader
 	default:
 		h.notFound(w, r, who)
 	}
+}
+
+// readersPage sends the Readers page. While Join requests are off it holds
+// only the reason; otherwise its script draws the lists.
+func (h *Server) readersPage(w http.ResponseWriter, who reader) {
+	var body bytes.Buffer
+	view := struct {
+		CSRF, Off string
+		Sharing   bool
+	}{h.csrfToken(who), "", h.sharing != nil}
+	if h.join == nil {
+		view.Off = h.joinOff
+	}
+	if err := joinPages.ExecuteTemplate(&body, "readers", view); err != nil {
+		poll.LogFailure("render the Readers page", err)
+		http.Error(w, "could not render page", http.StatusInternalServerError)
+		return
+	}
+	send(w, http.StatusOK, "text/html; charset=utf-8", body.Bytes())
 }
 
 // joinSetupPage is what the setup page is drawn from.

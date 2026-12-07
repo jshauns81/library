@@ -440,6 +440,54 @@ func TestJoinStaysOffWhenTheReaderGroupIsTheAdminGroup(t *testing.T) {
 	}
 }
 
+// While Join requests are off because the Reader group is the Admins', the
+// Readers page says so to an Admin, and nothing else of the part answers.
+func TestTheReadersPageSaysWhyJoinRequestsAreOff(t *testing.T) {
+	s := newJoinStack(t)
+	h := newJoinServer(t, s)
+	upstreams := Upstreams{AuthentikURL: s.sso.URL, AuthentikToken: joinSSOToken, Timeout: 5 * time.Second}
+	opts := Options{SecretKey: testSecret(1), Upstreams: upstreams, AdminGroup: "Household Admins", ReaderGroup: "household admins", JoinPath: "book-hoard/join"}
+	clients := upstreams.connect()
+	if why := joinOffWhy(opts, clients); !strings.Contains(why, "Join requests are off") || !strings.Contains(why, "HUB_READER_GROUP") {
+		t.Fatalf("why = %q", why)
+	}
+	for name, change := range map[string]func(*Options){
+		"another group": func(o *Options) { o.ReaderGroup = "readers" },
+		"no secret":     func(o *Options) { o.SecretKey = "" },
+		"no group":      func(o *Options) { o.ReaderGroup = "" },
+		"no path":       func(o *Options) { o.JoinPath = "" },
+	} {
+		other := opts
+		change(&other)
+		if why := joinOffWhy(other, clients); why != "" {
+			t.Errorf("%s: why = %q", name, why)
+		}
+	}
+	on := hubRequest(h, http.MethodGet, "/readers", "admin-reader", true, nil)
+	if on.Code != http.StatusOK || strings.Contains(on.Body.String(), "Join requests are off") || !strings.Contains(on.Body.String(), "readers.js") {
+		t.Fatalf("with Join requests on: %d", on.Code)
+	}
+	h.join, h.joinOff = nil, joinOffWhy(opts, clients)
+	off := hubRequest(h, http.MethodGet, "/readers", "admin-reader", true, nil)
+	page := off.Body.String()
+	if off.Code != http.StatusOK || !strings.Contains(page, "Join requests are off. HUB_READER_GROUP names the Admins") || strings.Contains(page, "readers.js") || strings.Contains(page, "h-requests") {
+		t.Errorf("the page of a hub with Join requests off: %d %s", off.Code, page)
+	}
+	for _, target := range []string{"/api/readers", "/api/setup"} {
+		if response := hubRequest(h, http.MethodGet, target, "admin-reader", true, nil); response.Code != http.StatusNotFound {
+			t.Errorf("%s = %d", target, response.Code)
+		}
+	}
+	if response := hubRequest(h, http.MethodGet, "/readers", "reader-one", false, nil); response.Code != http.StatusNotFound {
+		t.Errorf("a Reader who is not an Admin = %d", response.Code)
+	}
+	// Off for want of a setting, the page stays as it was: not there.
+	h.joinOff = ""
+	if response := hubRequest(h, http.MethodGet, "/readers", "admin-reader", true, nil); response.Code != http.StatusNotFound {
+		t.Errorf("with no reason to give = %d", response.Code)
+	}
+}
+
 func TestADeclineAndAnApproveOfOneRequestNeverBothTakeEffect(t *testing.T) {
 	s := newJoinStack(t)
 	h := newJoinServer(t, s)

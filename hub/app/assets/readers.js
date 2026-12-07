@@ -94,7 +94,9 @@
     if (!response.ok) return;
     let got;
     try { got = await response.json(); } catch (e) { return; }
-    shared[reader] = { shares: got.shares || [], libraries: got.libraries || [] };
+    // household is how many libraries are marked as the household's; an older hub does not say
+    shared[reader] = { shares: got.shares || [], libraries: got.libraries || [], problems: got.problems || [],
+      household: typeof got.household === 'number' ? got.household : (got.libraries || []).length };
     draw(true);
     // the hub is still at work on a share: look again in a while
     clearTimeout(again[reader]);
@@ -181,11 +183,16 @@
     const household = mine.libraries;
     const names = { abs: 'Audiobookshelf', grimmory: 'Grimmory' };
     const everything = list.some(s => s.kind === 'all');
-    const choose = household.length && !everything ? `<div class="give"><select aria-label="A library to share with ${esc(r.name || r.reader)}">${household.map(l =>
+    // with no library marked there is nothing to share a library from: the Sharing page is where one is marked
+    let choose = '';
+    if (!mine.household) choose = '<p class="none">No library is marked as the household\u2019s yet. <a href="/share/">Mark one on the Sharing page</a></p>';
+    else if (!everything) choose = `<div class="give">${household.length ? `<select aria-label="A library to share with ${esc(r.name || r.reader)}">${household.map(l =>
       `<option value="${esc(l.source)}/${esc(l.id)}">${esc(l.name)} (${names[l.source] || esc(l.source)})</option>`).join('')}</select>
-      <button class="btn line" data-do="give-library">Share a library</button>
-      <button class="btn line" data-do="give-all">Share everything</button></div>` : '';
-    return `<div class="shared"><h4>Shared</h4>${lines ? `<ul>${lines}</ul>` : '<p class="none">Nothing is Shared with them yet.</p>'}${choose}</div>`;
+      <button class="btn line" data-do="give-library">Share a library</button>` : ''}
+      <button class="btn line" data-do="give-all">Share everything</button></div>`;
+    // what the hub cannot narrow for this Reader, in its own words
+    const problems = mine.problems.length ? `<ul class="held">${mine.problems.map(p => `<li class="stop"><p><b>Not narrowed.</b> ${esc(p)}</p></li>`).join('')}</ul>` : '';
+    return `<div class="shared"><h4>Shared</h4>${problems}${lines ? `<ul>${lines}</ul>` : '<p class="none">Nothing is Shared with them yet.</p>'}${choose}</div>`;
   }
 
   function readyRow(r) {
