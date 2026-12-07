@@ -12,6 +12,11 @@
 3. **Grimmory client secret.** Read it from provider `grimmory-oidc` and pipe it into Grimmory (see
    `../docs/operations.md`); never paste it into a file in this repo.
 
+4. **The hub's proxy.** `setup.py` sets `^/assets/` as the hub's only unauthenticated path, so a CDN can cache the
+   versioned static files and the installable app can load its manifest and icons. Keep that regex if you edit the
+   provider by hand. The proxy must preserve the request Host and send `X-Forwarded-Proto: https` for HTTPS
+   requests it forwards over HTTP, or the hub refuses every form as cross-origin.
+
 Gotchas
 - Grimmory's callback is **`/oauth2-callback`** (not `/auth/oidc/callback`; both are registered).
 - Authentik's default `email` scope mapping returns `email_verified: false`; apps that check it (Audiobookshelf) need the

@@ -406,6 +406,15 @@ Use the matching startup or refresh log entry for a sanitized error code and
 HTTP status when one is available. Those entries omit Service addresses and
 credentials.
 
+## Storage
+
+The stack mounts a named volume at `/data`; Docker seeds it from the image, where `/data` is owned by 99:100 with
+mode 0700, so no host directory is needed. If you use a bind mount instead, create it with that owner and mode before
+deploying. Switching an existing deployment from a bind mount to the named volume starts with an empty database:
+stop the hub, copy `hub.db` (and any `hub.db-wal`/`hub.db-shm`) into the volume keeping owner 99:100, then start
+it; or keep the bind mount. The database contains household book metadata, Service identities and reading progress,
+so keep the volume private.
+
 ## Gotchas (all hit for real)
 
 - Dockhand `PUT /api/stacks/<name>/compose` with `restart: true` restarts **every** service in the stack.

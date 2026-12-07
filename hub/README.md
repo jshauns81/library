@@ -1,7 +1,9 @@
 # Book Hoard hub
 
 The hub serves Book Hoard as a single Go binary with SQLite and embedded pages.
-The Compose stack uses hub **0.18.1**. Local development requires Go 1.26 or newer.
+Local development requires Go 1.26 or newer. This page is for working on the hub:
+how it talks to each Service, its endpoints and its code. To deploy and run it,
+start at the [root README](../README.md).
 
 The hub trusts `X-authentik-username`, `X-authentik-email`, `X-authentik-name` and
 pipe-separated `X-authentik-groups` from the Authentik proxy. Pages and APIs require
@@ -24,8 +26,8 @@ Continue shows the viewer's own in-progress audiobooks and ebooks when the servi
 provides them. Audiobookshelf matches Authentik username, then email, without
 regard to case. A username alias in the optional `identity_mappings` object is
 used first. Ambiguous matches fall back to recently added books, as do accounts
-with no progress. Grimmory supplies recently added Books. Home combines personal progress on one shelf
-and places recents in a disclosure when that shelf has Books.
+with no progress. Grimmory supplies recently added Books. The Workshop's Continue combines personal
+progress on one shelf and places recents in a disclosure when that shelf has Books.
 
 ```json
 {
@@ -66,7 +68,7 @@ never follows API redirects.
   even if both Formats have the same status. The hub also uses `getIndex` and
   `getAuthor` for Matches, `getBook` for identifiers, `getHistory` for download
   failures, and `queueBook` for **Want this**.
-- BookBridge 7.14 uses `GET /healthcheck` with a 4-second deadline. The badge
+- BookBridge 7.15 uses `GET /healthcheck` with a 4-second deadline. The badge
   shows health. When Reader progress is configured, the hub reads KoSync positions
   from the authenticated `GET /api/status/progress` dashboard feed.
 - Hardcover uses its GraphQL `POST /v1/graphql` endpoint with a bearer token for
@@ -83,19 +85,13 @@ in-memory snapshot. A failed refresh or data older than three polling intervals
 turns the badge red and displays the last data with a stale timestamp. A restart
 loads the saved snapshot as stale until the next successful refresh.
 
-The stack mounts a named volume at `/data`; Docker seeds it from the image, where
-`/data` is owned by 99:100 with mode 0700, so no host directory is needed. If you
-use a bind mount instead, create it with that owner and mode before deploying.
-Switching an existing deployment from a bind mount to the named volume starts with an
-empty database: stop the hub, copy `hub.db` (and any `hub.db-wal`/`hub.db-shm`) into
-the volume keeping owner 99:100, then start it; or keep the bind mount. SQLite uses WAL and one writer. The database contains household
-book metadata, service identities and reading progress, so keep the directory
-private.
+SQLite uses WAL and one writer. For the `/data` volume, its owner and moving an
+existing database, see [Storage](../docs/operations.md#storage).
 
 ## Followed series
 
-An administrator can find a series by name on Home and follow it from its reading
-order page. Followed series are shared. Starting a Book can also follow its most
+An administrator follows a Series from its Series page, or by getting every
+missing Book of a Series from the bookcase. Followed series are shared. Starting a Book can also follow its most
 specific Hardcover Series. Hardcover lookups are cached and Followed metadata
 refreshes daily. Reading progress and manual Read records belong to the signed-in
 Reader, including when a Book appears in several Series.
@@ -126,19 +122,17 @@ one username in `BOOKBRIDGE_PROGRESS_READERS` are set. BookBridge usernames must
 equal the Readers' single sign-on usernames. The hub lowercases and trims the
 list entries and rejects duplicates and empty entries.
 
-Point `BOOKBRIDGE_URL` at the web listener over the private SSO network. Enable
-web login and remote auth in BookBridge, match its configured identity header,
-and add the hub's SSO address to BookBridge's trusted proxies. See
-[BookBridge remote auth](../docs/operations.md#bookbridge-remote-auth).
 The hub checks that the dashboard feed requires authentication before reading
 saved KoSync positions as the Reader. KOReader handles device synchronization.
+BookBridge's own settings are in
+[BookBridge remote auth](../docs/operations.md#bookbridge-remote-auth).
 
 An Admin can use **Want this** for one Missing Format of an English Book with an
 unambiguous LazyLibrarian Match in a Followed series. Want this, the bookcase's
 Get and Get series, and the Keeper never ask for a Book that is not English: Want
-this and Get answer with 422, and Get series and the Keeper pass it by. Use the full API key for this action. The auth proxy must
-preserve the request Host and set `X-Forwarded-Proto: https` for HTTPS requests
-that it forwards over HTTP so the hub can verify the form origin.
+this and Get answer with 422, and Get series and the Keeper pass it by. These
+need LazyLibrarian's full API key. Every form checks its origin, which relies on
+the [proxy headers](../authentik/README.md).
 
 ## Journeys and Needs attention
 
@@ -185,7 +179,8 @@ LazyLibrarian attempt for a Wanted Format when `getHistory` is accessible, and
 ambiguous or failed Matches for Books in Followed series. A failed Match requires
 evidence of a possible copy, such as the same Book name and author with conflicting identity
 details. Stale or Unavailable Services also appear here. The page links to Books
-and the Services where Admins can investigate. On Home, Needs attention appears above Continue when it has items.
+and the Services where Admins can investigate. On the Workshop, Needs attention appears above Continue when it has
+items.
 
 ### The Keeper
 
@@ -269,6 +264,8 @@ A Format the Keeper unqueued as `already_held` shows on the case as here while t
 | `GET /api/continue` | Visible library sections with personal progress or household recents |
 | `GET /api/services` | Visible service tiles with counts, health and freshness |
 | `GET /api/status` | Legacy viewer and visible tile-probe statuses |
+| `GET /api/health` | Admin only: cover-fetch totals and reasons, as in the `health` log line. 404 for anyone else |
+| `GET /api/proposals/export` | Admin only: the Proposal log as a JSON download (**Export Proposals (JSON)** on the Ollama tile). 404 for anyone else |
 | `GET /healthz` | Hub liveness, also checked by `library-hub healthcheck` |
 
 The dashboard JSON includes `updated_at` where freshness is tracked, with
@@ -334,6 +331,7 @@ docker logs library-hub-smoke
 docker stop library-hub-smoke
 ```
 
-Run `go test -race ./...` and `go vet ./...` from `hub/`. After merging a release,
-an annotated `vX.Y.Z` tag publishes `ghcr.io/<owner>/library-hub:X.Y.Z` (and `X.Y`). Deploy
-by pinning the published tag and digest in `stack/compose.yaml` and redeploying the `books` stack.
+Before pushing, run the checks listed in [AGENTS.md](../AGENTS.md). After merging a
+release, an annotated `vX.Y.Z` tag publishes `ghcr.io/<owner>/library-hub` as
+`X.Y.Z`, `X.Y` and `latest`. Deploy by pinning the published tag and digest in
+`stack/compose.yaml` and redeploying the `books` stack.
