@@ -247,6 +247,19 @@ var migrations = []string{`
 		lettering TEXT NOT NULL,
 		rule INTEGER NOT NULL
 	);
+`, `
+	-- What the hub keeps to act as one Reader in one Service. sealed is encrypted with a key from the
+	-- stack environment; reader is the lowercased sign-on username and account the Service's own id.
+	CREATE TABLE reader_credentials (
+		reader TEXT NOT NULL,
+		service TEXT NOT NULL,
+		account TEXT NOT NULL,
+		key_id TEXT NOT NULL DEFAULT '',
+		sealed BLOB NOT NULL,
+		created_at INTEGER NOT NULL,
+		checked_at INTEGER NOT NULL,
+		PRIMARY KEY (reader, service)
+	);
 `}
 
 const LazyLibrarianID = "lazylibrarian"
