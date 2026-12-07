@@ -61,7 +61,7 @@ function bookcase(admin) {
     book('b3', 'Glass Tide', { num: '3', of: 4, series: 's1', a: 'have', pages: 440, listen: '/stand-in/elsewhere' }),
     book('b4', 'The Quiet Meridian', { num: '4', of: 4, series: 's1', pages: 520 }),
     book('b5', 'Small Hours', { author: 'Ines Sample', e: 'have', pages: 180, read: '/stand-in/elsewhere' }),
-    book('b6', 'North of Nowhere', { author: 'Tomas Placeholder', e: 'have', pages: 260, read: '/stand-in/elsewhere' })
+    book('b6', 'North of the Weir', { author: 'Tomas Placeholder', e: 'have', pages: 260, read: '/stand-in/elsewhere' })
   ];
   return {
     books: Object.fromEntries(books.map(b => [b.id, b])),

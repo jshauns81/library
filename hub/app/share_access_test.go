@@ -265,7 +265,7 @@ func TestAPartReadBookLeavesTheCaseWhenItIsUnShared(t *testing.T) {
 	// listing it after the Book is un-shared.
 	now, fraction := time.Now(), 0.4
 	h.poller.Seed(absID, poll.Snapshot{UpdatedAt: now, Data: adapters.Data{Readers: []adapters.Reader{
-		{Username: "reader-two", Items: []adapters.Item{{ID: "oz-audio", Title: "The Wonderful Wizard of Oz", Kind: "Audiobook", Time: now, Progress: &fraction}}},
+		{Username: "reader-two", Items: []adapters.Item{{ID: "oz-audio", Title: "Audiobook oz-audio", Kind: "Audiobook", Time: now, Progress: &fraction}}},
 	}}})
 	book := caseModel(t, h, "reader-two", false).Books["h101"]
 	if book == nil || book.Reading == 0 || book.Audio != caseHave || book.Listen == "" {
@@ -283,7 +283,7 @@ func TestAPartReadBookLeavesTheCaseWhenItIsUnShared(t *testing.T) {
 	}
 	// An Admin and a Reader the hub never set up keep every place they have.
 	h.poller.Seed(absID, poll.Snapshot{UpdatedAt: now, Data: adapters.Data{Readers: []adapters.Reader{
-		{Username: "reader-nine", Items: []adapters.Item{{ID: "oz-audio", Title: "The Wonderful Wizard of Oz", Kind: "Audiobook", Time: now, Progress: &fraction}}},
+		{Username: "reader-nine", Items: []adapters.Item{{ID: "oz-audio", Title: "Audiobook oz-audio", Kind: "Audiobook", Time: now, Progress: &fraction}}},
 	}}})
 	if book := caseModel(t, h, "reader-nine", false).Books["h101"]; book == nil || book.Reading == 0 {
 		t.Errorf("a Reader the hub never set up lost their place: %+v", book)

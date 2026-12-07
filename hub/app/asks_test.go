@@ -64,7 +64,7 @@ func TestAnAskedBookIsSharedAndToldOnceWhenItArrives(t *testing.T) {
 	}
 
 	// The ebook arrives in the household library and its Match turns Owned.
-	fake.grimBooks = append(fake.grimBooks, &fakeGrimBook{17, 1, "/books/Baum/Short/Little/little.epub"})
+	fake.grimBooks = append(fake.grimBooks, &fakeGrimBook{17, 1, "/books/Quill/Short/Little/little.epub"})
 	matches := []store.BookMatch{
 		{BookID: 101, ItemID: "11", Ebook: "owned", Provenance: "isbn_asin"}, {BookID: 104, ItemID: "12", Ebook: "owned", Provenance: "isbn_asin"},
 		{BookID: 900, ItemID: "13", Ebook: "owned", Provenance: "isbn_asin"}, {BookID: 105, ItemID: "17", Ebook: "owned", Provenance: "isbn_asin"},
@@ -73,7 +73,7 @@ func TestAnAskedBookIsSharedAndToldOnceWhenItArrives(t *testing.T) {
 		t.Fatal(err)
 	}
 	equalCalls(t, "the pass that finds it", pass(t, h, fake), []string{
-		`grimmory POST /api/v1/libraries {"icon":"book","iconType":"LUCIDE","name":"Share: Short / Little","paths":[{"path":"/books/Baum/Short/Little"}],"watch":false}`,
+		`grimmory POST /api/v1/libraries {"icon":"book","iconType":"LUCIDE","name":"Share: Short / Little","paths":[{"path":"/books/Quill/Short/Little"}],"watch":false}`,
 		assignCall(6, "reader-two", 101),
 	})
 	for range 3 {

@@ -211,7 +211,7 @@ func TestGiveAndTakeASeries(t *testing.T) {
 		tagsCall(tagsOf("oz-audio", "Favourite", s.libraryTag("lib-house"), s.readerTag("reader-two"))),
 		userCall("user-two", true, []string{"lib-house"}, []string{s.readerTag("reader-two")}),
 		// The Series' folder holds only the Series, so it is one Share library.
-		`grimmory POST /api/v1/libraries {"icon":"book","iconType":"LUCIDE","name":"Share: Baum / Oz","paths":[{"path":"/books/Baum/Oz"}],"watch":false}`,
+		`grimmory POST /api/v1/libraries {"icon":"book","iconType":"LUCIDE","name":"Share: Quill / Oz","paths":[{"path":"/books/Quill/Oz"}],"watch":false}`,
 		assignCall(6, "reader-two", 101),
 	})
 	if again := pass(t, h, fake); len(again) != 0 {
@@ -227,7 +227,7 @@ func TestGiveAndTakeASeries(t *testing.T) {
 	}
 
 	// A Book of the Series that arrives later is Shared by the pass that finds it.
-	fake.grimBooks = append(fake.grimBooks, &fakeGrimBook{16, 1, "/books/Baum/Oz/Lion/lion.epub"})
+	fake.grimBooks = append(fake.grimBooks, &fakeGrimBook{16, 1, "/books/Quill/Oz/Lion/lion.epub"})
 	matches := []store.BookMatch{
 		{BookID: 101, ItemID: "11", Ebook: "owned", Provenance: "isbn_asin"}, {BookID: 104, ItemID: "12", Ebook: "owned", Provenance: "isbn_asin"},
 		{BookID: 102, ItemID: "16", Ebook: "owned", Provenance: "isbn_asin"},
@@ -256,12 +256,12 @@ func TestGiveAndTakeASeries(t *testing.T) {
 
 func TestASeriesWhoseFolderHoldsAnotherBookIsSharedBookByBook(t *testing.T) {
 	h, db, fake := shareFixture(t)
-	fake.grimBooks = append(fake.grimBooks, &fakeGrimBook{16, 1, "/books/Baum/Oz/Stray/stray.epub"})
+	fake.grimBooks = append(fake.grimBooks, &fakeGrimBook{16, 1, "/books/Quill/Oz/Stray/stray.epub"})
 	settle(t, h, fake)
 	give(t, h, map[string]string{"reader": "reader-two", "kind": "series", "format": "ebook", "series": "17"})
 	equalCalls(t, "give", pass(t, h, fake), []string{
-		`grimmory POST /api/v1/libraries {"icon":"book","iconType":"LUCIDE","name":"Share: Oz / Wizard","paths":[{"path":"/books/Baum/Oz/Wizard"}],"watch":false}`,
-		`grimmory POST /api/v1/libraries {"icon":"book","iconType":"LUCIDE","name":"Share: Oz / Third","paths":[{"path":"/books/Baum/Oz/Third"}],"watch":false}`,
+		`grimmory POST /api/v1/libraries {"icon":"book","iconType":"LUCIDE","name":"Share: Oz / Wizard","paths":[{"path":"/books/Quill/Oz/Wizard"}],"watch":false}`,
+		`grimmory POST /api/v1/libraries {"icon":"book","iconType":"LUCIDE","name":"Share: Oz / Third","paths":[{"path":"/books/Quill/Oz/Third"}],"watch":false}`,
 		assignCall(6, "reader-two", 101, 103),
 	})
 	pass(t, h, fake)

@@ -91,7 +91,7 @@ function bookcase(origin) {
     book('b8', 'The Cartographer’s Niece', { author: 'Ines Sample', e: 'have', pages: 350, read: abs('ebook-8') }),
     // a copy this Reader cannot open: the hub answers 404 and Listen falls back to the link
     book('b10', 'The Borrowed Atlas', { author: 'Tomas Placeholder', a: 'have', pages: 310, listen: abs('item-gone'), play: 'item-gone' }),
-    book('b9', 'North of Nowhere', { author: 'Tomas Placeholder', e: 'have', a: 'no', pages: 260, read: abs('ebook-9') })
+    book('b9', 'North of the Weir', { author: 'Tomas Placeholder', e: 'have', a: 'no', pages: 260, read: abs('ebook-9') })
   ];
   return {
     books: Object.fromEntries(books.map(b => [b.id, b])),
