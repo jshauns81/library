@@ -25,11 +25,16 @@ type joinView struct {
 	Requests []struct {
 		Reader, Name, Email, Kind string
 		Asked                     int64
+		Found                     []joinFoundView
+		Unchecked                 []string
 	} `json:"requests"`
 	Readers []struct {
 		Reader, Name, State string
 		Young               bool
-		Steps               []struct{ Step, Say, State, Detail, Why string }
+		Steps               []struct {
+			Step, Say, State, Detail, Why string
+			Target                        *joinFoundView
+		}
 	} `json:"readers"`
 	Libraries []struct{ Source, ID, Name, Kind string } `json:"libraries"`
 }
@@ -82,7 +87,8 @@ func joinApprove(t *testing.T, h *Server, form url.Values) {
 	joinSettle(h)
 }
 
-var joinEveryStep = []string{"sign_on", "abs_user", "abs_library", "abs_key", "grimmory_user", "grimmory_library", "sync_login", "bridge", "ready"}
+// The sign-in is switched on last, once nothing in a Service waits for an Admin.
+var joinEveryStep = []string{"abs_user", "abs_library", "abs_key", "grimmory_user", "grimmory_library", "sync_login", "bridge", "sign_on", "ready"}
 
 func TestJoinRequestAppears(t *testing.T) {
 	s := newJoinStack(t)
@@ -425,16 +431,17 @@ func TestStepFailsWhileAServiceIsDownAndPassesOnTryAgain(t *testing.T) {
 	joinApprove(t, h, nil)
 
 	steps := joinSteps(t, h, "new-reader")
-	want := map[string]string{"sign_on": "done", "abs_user": "done", "abs_library": "done", "abs_key": "done",
-		"grimmory_user": "failed grimmory.no_answer", "grimmory_library": "waiting", "sync_login": "waiting", "bridge": "waiting", "ready": "waiting"}
+	want := map[string]string{"abs_user": "done", "abs_library": "done", "abs_key": "done",
+		"grimmory_user": "failed grimmory.no_answer", "grimmory_library": "waiting", "sync_login": "waiting", "bridge": "waiting",
+		"sign_on": "waiting", "ready": "waiting"}
 	for step, state := range want {
 		if steps[step] != state {
 			t.Errorf("%s: %s, want %s", step, steps[step], state)
 		}
 	}
 	view, _ := joinList(t, h)
-	if len(view.Readers) != 1 || view.Readers[0].State != store.ReaderApproving || view.Readers[0].Steps[4].Say != "Grimmory user" ||
-		view.Readers[0].Steps[4].Why != "Grimmory did not answer." {
+	if len(view.Readers) != 1 || view.Readers[0].State != store.ReaderApproving || view.Readers[0].Steps[3].Say != "Grimmory user" ||
+		view.Readers[0].Steps[3].Why != "Grimmory did not answer." {
 		t.Fatalf("the page is told %+v", view.Readers)
 	}
 	if state := joinSetupState(t, h, "new-reader"); state != store.ReaderApproving {
@@ -523,7 +530,7 @@ func TestPersonalEbookFolderMustBeThere(t *testing.T) {
 	s.locked(func() { s.grimFolders = []string{"/books/readers/reader-one"} })
 	joinApprove(t, h, nil)
 	view, _ := joinList(t, h)
-	step := view.Readers[0].Steps[5]
+	step := view.Readers[0].Steps[4]
 	if step.Step != "grimmory_library" || step.State != "failed" || step.Detail != "folder_missing" ||
 		step.Why != "Grimmory does not make the folder. Make /books/readers/new-reader where Grimmory keeps its Books, then Try again." {
 		t.Fatalf("the step says %+v", step)
@@ -553,11 +560,11 @@ func TestFoundAccountWaitsForTheAdminsChoice(t *testing.T) {
 	})
 	joinApprove(t, h, nil)
 	steps := joinSteps(t, h, "new-reader")
-	if steps["sign_on"] != "done" || steps["abs_user"] != "choice found" || steps["abs_key"] != "waiting" || steps["grimmory_user"] != "waiting" {
+	if steps["sign_on"] != "waiting" || steps["abs_user"] != "choice found" || steps["abs_key"] != "waiting" || steps["grimmory_user"] != "waiting" {
 		t.Fatalf("steps = %v", steps)
 	}
 	view, _ := joinList(t, h)
-	if why := view.Readers[0].Steps[1].Why; !strings.Contains(why, "Link it only if it is this person's own") {
+	if why := view.Readers[0].Steps[0].Why; !strings.Contains(why, "Link it only if it is this person's own") {
 		t.Errorf("the choice says %q", why)
 	}
 	// Nothing was made or changed for the account that was found, and Try again alone does not take it.
@@ -758,7 +765,7 @@ func TestDeclineRemovesTheSignOnUser(t *testing.T) {
 		t.Error("the Admins were not told of each request")
 	}
 
-	// A Reader who is ready or being set up cannot be declined, and nobody is not found.
+	// A Reader who is ready cannot be declined, and nobody is not found.
 	joinApprove(t, h, nil)
 	if response := hubRequest(h, http.MethodPost, "/readers/decline", "admin-reader", true, decline); response.Code != http.StatusConflict ||
 		!strings.Contains(response.Body.String(), `"already_ready"`) {
@@ -862,7 +869,7 @@ func TestJoinNeedsItsSettings(t *testing.T) {
 	for _, step := range h.join.steps {
 		steps = append(steps, step.id)
 	}
-	if !slices.Equal(steps, []string{"sign_on", "abs_user", "abs_library", "abs_key", "grimmory_user", "sync_login", "ready"}) {
+	if !slices.Equal(steps, []string{"abs_user", "abs_library", "abs_key", "grimmory_user", "sync_login", "sign_on", "ready"}) {
 		t.Errorf("steps = %v", steps)
 	}
 }

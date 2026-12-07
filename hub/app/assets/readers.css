@@ -31,7 +31,7 @@
 #readers li p{flex:1 1 240px;overflow-wrap:anywhere}
 #readers li b{font-weight:600}
 #readers li.waiting p{color:var(--quiet)}
-#readers li.failed b,#readers .said{color:var(--ember)}
+#readers li.failed b,#readers li.stop b,#readers .said{color:var(--ember)}
 #readers .said{font-weight:600}
 #readers select{height:46px;min-width:0;max-width:100%;flex:1 1 200px;padding:0 12px;border:0;border-radius:8px;box-shadow:inset 0 0 0 1.5px var(--ghost);background:var(--paper);color:var(--ink);font:400 15px/1 var(--ui)}
 @media (max-width:480px){

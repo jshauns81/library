@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"errors"
 	"html/template"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -61,12 +62,16 @@ type joinHub struct {
 
 	// work lets one Reader be set up at a time.
 	work sync.Mutex
-	// mutex guards every change to a Reader's record, and what follows.
+	// mutex guards every change to a Reader's record and what the hub last
+	// read for the page. It is never held across a call to a Service or the
+	// sign-on.
 	mutex      sync.Mutex
 	lookedAt   time.Time
 	lookFailed bool
 	libraries  []joinLibraryView
 	listedAt   time.Time
+	// accounts is who each Service was last seen to hold, by Service.
+	accounts map[string]joinListed
 }
 
 // newJoinHub builds what Join requests need, or nothing when they are off:
@@ -77,7 +82,13 @@ func newJoinHub(opts Options, clients upstreamClients, now func() time.Time) *jo
 	if opts.SecretKey == "" || clients.sso == nil || opts.ReaderGroup == "" || opts.JoinPath == "" {
 		return nil
 	}
-	j := &joinHub{sso: clients.sso, grimmory: clients.grimmoryAdmin, bridge: clients.bridgeAdmin,
+	// Approve puts a person in the Reader group. Were that the admin group,
+	// every Approve would make an Admin, so the hub does not start this part.
+	if strings.EqualFold(strings.TrimSpace(opts.ReaderGroup), strings.TrimSpace(opts.AdminGroup)) {
+		log.Print("join: HUB_READER_GROUP names the admin group. Join requests and Approve stay off until it names another group")
+		return nil
+	}
+	j := &joinHub{sso: clients.sso, grimmory: clients.grimmoryAdmin, bridge: clients.bridgeAdmin, accounts: map[string]joinListed{},
 		readerGroup: opts.ReaderGroup, joinPath: opts.JoinPath, ebookRoot: opts.PersonalEbookRoot, audioRoot: opts.PersonalAudioRoot,
 		serviceAccount: opts.Upstreams.GrimmoryUsername, now: now,
 		reserved: []string{opts.Upstreams.GrimmoryUsername, opts.Upstreams.GrimmoryAdminUsername}}
@@ -121,7 +132,9 @@ func (h *Server) serveReaders(w http.ResponseWriter, r *http.Request, who reader
 		}
 		state, err := h.joinState(r.Context(), who)
 		if err != nil {
-			poll.LogFailure("join: read a Reader's record", err)
+			if !errors.Is(err, errJoinUnknown) {
+				poll.LogFailure("join: read a Reader's record", err)
+			}
 			apiError(w, http.StatusServiceUnavailable, "busy")
 			return
 		}
@@ -190,9 +203,17 @@ func (p joinSetupPage) Refresh() int {
 // joinNone is where a signed-in person stands who has not asked to join.
 const joinNone = "none"
 
+// errJoinUnknown says the hub cannot tell yet whether a person with no
+// record is one of the Readers a Service already knows.
+var errJoinUnknown = errors.New("a Service has not answered since the hub started")
+
 // joinState says where a signed-in person stands: store.ReaderReady lets them in.
 // An Admin is always let in. So is a person with no record whom a Service
-// already knows: the Readers of the hub before it kept records.
+// already knows: the Readers of the hub before it kept records. While a
+// Service has not answered once, the hub cannot tell such a Reader from a
+// stranger and says so with errJoinUnknown: it neither opens the bookcase
+// nor offers Ask to join, which would file a request for a Reader and keep
+// them out after the Service is back.
 func (h *Server) joinState(ctx context.Context, who reader) (string, error) {
 	if who.Admin {
 		return store.ReaderReady, nil
@@ -204,25 +225,43 @@ func (h *Server) joinState(ctx context.Context, who reader) (string, error) {
 	if !errors.Is(err, store.ErrNotFound) {
 		return "", err
 	}
-	if h.knownToAService(who) {
+	known, sure := h.knownToAService(who)
+	switch {
+	case known:
 		return store.ReaderReady, nil
+	case !sure:
+		return "", errJoinUnknown
 	}
 	return joinNone, nil
 }
 
 // knownToAService reports whether Audiobookshelf or Grimmory lists an
-// account that is this person's, by the rule the bookcase matches them with.
-func (h *Server) knownToAService(who reader) bool {
+// account under this person's username, or under the name the hub's own
+// settings map that username to. The email address is not asked: a person
+// can change their own at the sign-on, and one who took a Reader's address
+// would pass as that Reader. sure is false when a Service that could have
+// known them has never answered, so that no is not yet an answer. What a
+// Service said before it stopped answering still counts.
+func (h *Server) knownToAService(who reader) (known, sure bool) {
 	var mappings map[string]map[string]string
 	if cfg, err := loadConfig(h.configPath); err == nil {
 		mappings = cfg.IdentityMappings
 	}
+	who.Email = ""
+	sure = true
 	for _, id := range []string{absID, grimmoryID} {
-		if data, ok := h.snapshot(id, who); ok && matchReader(data.Data.Readers, who, mappings[id]) != nil {
-			return true
+		data, ok := h.snapshot(id, who)
+		if !ok {
+			continue
+		}
+		if matchReader(data.Data.Readers, who, mappings[id]) != nil {
+			return true, true
+		}
+		if data.UpdatedAt.IsZero() {
+			sure = false
 		}
 	}
-	return false
+	return false, sure
 }
 
 // serveGate answers a request from a person whose library is not ready, and
@@ -240,7 +279,7 @@ func (h *Server) serveGate(w http.ResponseWriter, r *http.Request, who reader, p
 	state, err := h.joinState(r.Context(), who)
 	if err != nil {
 		// Not knowing is not a reason to open the bookcase.
-		if r.Context().Err() == nil {
+		if r.Context().Err() == nil && !errors.Is(err, errJoinUnknown) {
 			poll.LogFailure("join: read a Reader's record", err)
 		}
 		if api {

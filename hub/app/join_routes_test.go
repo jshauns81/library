@@ -108,8 +108,7 @@ func TestGateLetsReadersAndAdminsThrough(t *testing.T) {
 	for _, who := range []struct {
 		username, email string
 		admin           bool
-	}{{"admin-reader", "", true}, {"ready-person", "", false}, {"Reader-One", "", false}, {"renamed", "reader-one@example.org", false},
-		{"asked-person", "", true}} {
+	}{{"admin-reader", "", true}, {"ready-person", "", false}, {"Reader-One", "", false}, {"asked-person", "", true}} {
 		for _, target := range []string{"/", "/workshop", "/api/case", "/api/listen", "/readers", "/api/notices", "/assets/case.js", "/healthz"} {
 			request := testRequest(http.MethodGet, target, nil)
 			request.Header.Set("X-authentik-email", who.email)
