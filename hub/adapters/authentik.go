@@ -176,6 +176,17 @@ func (a *Authentik) Activate(ctx context.Context, id int) error {
 	return err
 }
 
+// Deactivate stops a person signing in. Doing it again changes nothing.
+func (a *Authentik) Deactivate(ctx context.Context, id int) error {
+	if id <= 0 {
+		return Failure{Code: "invalid_request"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, a.timeout)
+	defer cancel()
+	_, err := a.request(ctx, http.MethodPatch, ssoUserPath(id), a.token, []byte(`{"is_active":false}`))
+	return err
+}
+
 // AddToGroup puts a person in a group. Doing it again changes nothing.
 func (a *Authentik) AddToGroup(ctx context.Context, group string, id int) error {
 	if id <= 0 || !validSSOGroup(group) {
