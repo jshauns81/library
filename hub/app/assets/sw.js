@@ -5,7 +5,8 @@ importScripts('/assets/sw-read.js', '/assets/sw-notices.js');
    It keeps what the bookcase needs to open without a connection:
      /assets/*?v=…   kept for good; the address changes when the file does
      /assets/font-*  kept, and fetched again behind the answer
-     /covers/*       kept, and fetched again behind the answer
+     /covers/*       kept, and fetched again behind the answer; a kept cover the
+                     hub then answers 404 for is forgotten
      /               from the network; the kept copy only when the network fails
                      or a proxy answers 502, 503 or 504 for a hub it cannot reach
    A redirect to the sign-on goes back to the browser untouched. /api/*, POSTs
@@ -125,7 +126,9 @@ async function versioned(request) {
   return response;
 }
 
-async function keptThenFresh(event, name, isKind, most) {
+/* gone says a kept copy is forgotten when the hub answers 404 for it: a cover of a Book that is
+   no longer on this Reader's bookcase. Any other failure leaves the kept copy where it is. */
+async function keptThenFresh(event, name, isKind, most, gone) {
   const cache = await caches.open(name);
   const kept = await cache.match(event.request);
   const fresh = fetch(event.request).then(async (response) => {
@@ -135,6 +138,8 @@ async function keptThenFresh(event, name, isKind, most) {
         const keys = await cache.keys();
         for (const old of keys.slice(0, Math.max(0, keys.length - most))) await cache.delete(old);
       }
+    } else if (gone && response.status === 404 && response.type === 'basic' && !response.redirected) {
+      await cache.delete(event.request);
     }
     return response;
   });
@@ -197,7 +202,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   if (url.pathname.startsWith('/covers/')) {
-    event.respondWith(keptThenFresh(event, COVERS, (type) => type.startsWith('image/'), MOST_COVERS));
+    event.respondWith(keptThenFresh(event, COVERS, (type) => type.startsWith('image/'), MOST_COVERS, true));
     return;
   }
   if (request.mode === 'navigate' && url.pathname === HOME) event.respondWith(home(event));
