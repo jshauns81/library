@@ -1,1 +1,49 @@
-/* Book Hoard: placeholder. Package D replaces this file. */
+/* Book Hoard: a chapter, as the reader shows it. Hand-written, no build step.
+   The hub links this file from every chapter it serves, after the Book's own
+   stylesheets, and nothing runs inside a chapter: the reader (read.js) sets
+   the classes on <html> from outside. What a Book's stylesheet may decide is
+   how its parts stand to each other. The Reader decides the typeface, the
+   size and the colours, so those are said here once and for good.
+
+   The measure is 34em: about 68 characters of the serif at any of the five
+   sizes, inside the 45 to 75 that a line of prose reads best at. The leading
+   is 1.6 on that measure. On a phone the line is some 40 characters, the eye
+   has less far to travel back, and 1.5 keeps more of the page on the screen.
+   Lines are set as the Book sets them, hyphenated where the language is known. */
+@font-face{font-family:"Instrument Sans";font-style:normal;font-weight:400 600;font-display:swap;src:url(font-instrument-sans.woff2) format("woff2")}
+
+html{--page:#fbfaf6;--words:#1c1a22;--rule:rgba(28,26,34,.2);--size:18px;
+  --face:Charter,"Bitstream Charter","Iowan Old Style","Sitka Text",Georgia,"Noto Serif",serif;
+  color-scheme:light;height:auto!important;margin:0!important;padding:0!important;overflow:hidden!important;
+  background:var(--page)!important;font-size:var(--size)!important;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+html.r-dark{--page:#26272d;--words:#eeeae2;--rule:rgba(238,234,226,.18);color-scheme:dark}
+html.r-sepia{--page:#f3ead7;--words:#3a2f23;--rule:rgba(58,47,35,.22)}
+html.r-sans{--face:"Instrument Sans",system-ui,sans-serif}
+html.r-s0{--size:16px} html.r-s1{--size:18px} html.r-s2{--size:20px} html.r-s3{--size:22px} html.r-s4{--size:25px}
+
+/* the frame is as tall as the chapter and never scrolls: the reader's own page does */
+body{display:flow-root!important;position:static!important;float:none!important;box-sizing:border-box!important;
+  width:auto!important;max-width:calc(34em + 40px)!important;height:auto!important;min-height:0!important;
+  margin:0 auto!important;padding:28px 20px 56px!important;overflow:visible!important;columns:auto!important;
+  background:none!important;color:var(--words)!important;
+  font:400 1rem/1.6 var(--face)!important;letter-spacing:normal!important;word-spacing:normal!important;
+  overflow-wrap:break-word;hyphens:auto;-webkit-hyphens:auto;font-kerning:normal;text-rendering:optimizeLegibility}
+@media (max-width:560px){body{line-height:1.5!important;padding:20px 20px 48px!important}}
+
+/* the Reader's colours and typeface hold all the way down */
+body *{color:inherit!important;background-color:transparent!important;background-image:none!important;
+  font-family:inherit!important;text-shadow:none!important;max-width:100%;box-sizing:border-box}
+body :is(pre,code,kbd,samp,tt){font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace!important;font-size:.88em}
+body :is(p,li,dd,dt,blockquote,div,td,th){line-height:inherit!important}
+body :is(h1,h2,h3,h4,h5,h6){line-height:1.25!important;text-wrap:balance;hyphens:manual;-webkit-hyphens:manual}
+/* nothing in a chapter leaves its place in the text */
+body *{position:static!important;float:none!important}
+body :is(sup,sub){position:relative!important;line-height:0!important}
+body :is(img,svg){height:auto!important;vertical-align:middle}
+body pre{white-space:pre-wrap}
+body table{display:block;overflow-x:auto;border-collapse:collapse}
+body :is(td,th){border-color:var(--rule)!important}
+body hr{border:0;border-top:1px solid var(--rule);margin:1.6em 20%}
+body a[href]{text-decoration:underline;text-decoration-thickness:.06em;text-underline-offset:.16em}
+body :focus-visible{outline:2.5px solid currentColor;outline-offset:2px}
+::selection{background:#e2a91f;color:#2a1d00}

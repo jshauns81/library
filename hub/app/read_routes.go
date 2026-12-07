@@ -17,11 +17,13 @@ import (
 
 // A chapter is shown in a frame of the bookcase page, under a policy of its
 // own that replaces the page's: nothing runs, nothing is sent, and nothing
-// loads but the hub's own stylesheets, images and fonts. The frame is
-// sandboxed without scripts, here and in the page. It keeps the hub's
-// origin, which is what lets the service worker answer for a Saved Book,
-// the sign-on admit the chapter's images, and the page measure where the
-// Reader is; with no script in it, the origin gives a chapter nothing to do.
+// loads but the hub's own stylesheets, images and fonts. The chapter is
+// sandboxed without scripts by this policy, and by the frame as well except
+// where the page must leave that off for a Saved Book (read.js says when).
+// It keeps the hub's origin, which is what lets the service worker answer
+// for a Saved Book, the sign-on admit the chapter's images, and the page
+// measure where the Reader is; with no script in it, the origin gives a
+// chapter nothing to do.
 const chapterPolicy = "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-same-origin"
 
 // filePolicy goes with every other file of a Book. Opened by itself, such a
