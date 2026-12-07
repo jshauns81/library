@@ -10,10 +10,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
+import struct
 import subprocess
+import textwrap
 import uuid
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from html import escape
 from pathlib import Path
@@ -30,9 +34,10 @@ class Book:
     title: str
     series: str | None = None
     position: int | None = None
-    kind: str = "m4b"  # m4b (one file with chapters), mp3 or m4a (one file per chapter) or epub
+    kind: str = "m4b"  # m4b (one file with chapters), mp3 or m4a (one file per chapter), epub or pdf
     genres: list[str] = field(default_factory=lambda: ["Fantasy"])
     chapters: int = 3
+    awkward: bool = False  # an EPUB holding what the app's reader must strip or refuse; see _awkward()
 
     @property
     def key(self) -> str:
@@ -114,6 +119,13 @@ EBOOKS: list[Book] = [
     *_series("household", "Bram Ostrander", "Clockwork Almanac",
              ["The Brass Sparrow", "Winding the Sun"], ["Mystery"], ("epub",)),
     Book("household", "Ines Varga", "A Field Guide to Quiet Machines", kind="epub", genres=["Essays"]),
+    # Held as an ebook only. Its contents list is nested three deep and its
+    # first chapter carries a picture, a link to another chapter, a link out
+    # of the Book, a script, an onclick and an inline style, so the app's
+    # reader is tried on a real file.
+    Book("household", "Juno Pellham", "The Understairs Atlas", kind="epub", chapters=4, awkward=True),
+    # Held only as a PDF, which the app's reader does not open.
+    Book("household", "Aldous Renn", "Notes on a Paper Engine", kind="pdf", genres=["Essays"]),
     *_series("reader-one", "Lysa Thorne", "Saffron Gate",
              ["The Spice Road Door", "Cinnamon Ash", "A Map of Warm Rooms"], ["Fantasy"], ("epub",)),
     *_series("reader-one", "Mira Dunmore", "Starling Road",
@@ -248,12 +260,111 @@ def _audiobook(book: Book, target: Path) -> None:
         _run([*cmd, str(target / f"{book.title} - {number:02d}.{book.kind}")])
 
 
+SCRIPTED = ' properties="scripted"'
+
+
+def _awkward() -> dict[int, str]:
+    """Markup added after the heading of a chapter of the awkward EPUB, by chapter number.
+
+    Each line says what it tries, so a test can look for the words. The link
+    out of the Book goes to example.org, a name reserved for examples.
+    """
+    return {
+        1: ('<figure><img src="images/plate.png" alt="Four squares of colour" width="240" height="160"/>'
+            "<figcaption>Plate 1: four squares of colour.</figcaption></figure>"
+            '<p>The lamp turns up <a href="chapter-2.xhtml#lamp">in the next chapter</a>, and the notes '
+            'are kept <a href="https://example.org/book-hoard-e2e/notes">outside this Book</a>.</p>'
+            "<p id=\"tapped\" onclick=\"document.title='onclick ran'\">Tapping this line should do nothing.</p>"
+            '<p id="styled" style="color:#c00;position:fixed;top:0">This line asks to be red and fixed to '
+            "the top of the screen.</p>"
+            "<script>document.documentElement.setAttribute('data-script-ran', 'yes');</script>"),
+        2: '<p id="lamp">This is the borrowed lamp the first chapter and the contents list point at.</p>',
+    }
+
+
+def _ncx(book_id: uuid.UUID, title: str, contents: str) -> str:
+    """The same contents list in the older form. Grimmory 3.5.1 takes a nested
+    list from here; from the EPUB 3 list alone it answers one flat entry for
+    each chapter, named by the chapter's page title."""
+    out, order = [], 0
+    for piece in re.split(r"(<li>|</li>)", contents):
+        if piece == "</li>":
+            out.append("</navPoint>")
+        link = re.search(r'<a href="([^"]+)">([^<]+)</a>', piece)
+        if link:
+            order += 1
+            out.append(f'<navPoint id="n{order}" playOrder="{order}"><navLabel><text>{link[2]}</text></navLabel>'
+                       f'<content src="{link[1]}"/>')
+    return ('<?xml version="1.0" encoding="utf-8"?>\n'
+            '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1" xml:lang="en"><head>'
+            f'<meta name="dtb:uid" content="urn:uuid:{book_id}"/><meta name="dtb:depth" content="3"/></head>'
+            f"<docTitle><text>{title}</text></docTitle><navMap>{''.join(out)}</navMap></ncx>\n")
+
+
+def _png(width: int, height: int) -> bytes:
+    """A small picture in four flat colours, made here so no binary is committed."""
+    colours = [(0xB5, 0x44, 0x3A), (0x2F, 0x6F, 0x8F), (0xD9, 0xA4, 0x41), (0x3F, 0x7D, 0x5A)]
+    rows = b"".join(
+        b"\x00" + b"".join(bytes(colours[(x * 2 >= width) + 2 * (y * 2 >= height)]) for x in range(width))
+        for y in range(height))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
+
+
+def _pdf(book: Book, target: Path) -> None:
+    """Two pages of filler text as a PDF, written out by hand."""
+    seed = int(hashlib.sha256(book.key.encode()).hexdigest(), 16)
+    place, thing = PLACES[seed % len(PLACES)], THINGS[(seed // 7) % len(THINGS)]
+
+    def text(value: str) -> str:
+        return value.replace("\\", "").replace("(", "\\(").replace(")", "\\)")
+
+    pages = []
+    for number in (1, 2):
+        lines: list[str] = []
+        for i in range(5):
+            paragraph = PARAGRAPHS[(seed + number * 3 + i) % len(PARAGRAPHS)]
+            lines += textwrap.wrap(paragraph.format(title=book.title, place=place, thing=thing), 84) + [""]
+        heading = book.title if number == 1 else f"{book.title}, page {number}"
+        pages.append(f"BT /F1 18 Tf 72 730 Td ({text(heading)}) Tj ET\nBT /F1 11 Tf 72 696 Td 15 TL\n"
+                     + "\n".join(f"({text(line)}) Tj T*" for line in lines) + "\nET\n")
+
+    kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(len(pages)))
+    objects = ["<< /Type /Catalog /Pages 2 0 R >>",
+               f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>",
+               "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>"]
+    for i, stream in enumerate(pages):
+        objects.append("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                       f"/Resources << /Font << /F1 3 0 R >> >> /Contents {5 + 2 * i} 0 R >>")
+        objects.append(f"<< /Length {len(stream.encode('latin-1'))} >>\nstream\n{stream}endstream")
+    objects.append(f"<< /Title ({text(book.title)}) /Author ({text(book.author)}) "
+                   "/Subject (Synthetic filler text generated for the Book Hoard e2e stack.) "
+                   f"/Keywords ({text(', '.join(book.genres))}) /Producer (Book Hoard e2e fixtures) "
+                   "/CreationDate (D:20200101000000Z) >>")
+    out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n{body}\nendobj\n".encode("latin-1")
+    start = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    out += "".join(f"{offset:010d} 00000 n \n" for offset in offsets).encode()
+    out += (f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R /Info {len(objects)} 0 R >>\n"
+            f"startxref\n{start}\n%%EOF\n").encode()
+    (target / f"{book.title} - {book.author}.pdf").write_bytes(bytes(out))
+
+
 def _epub(book: Book, target: Path, cover: Path) -> None:
     seed = int(hashlib.sha256(book.key.encode()).hexdigest(), 16)
     place, thing = PLACES[seed % len(PLACES)], THINGS[(seed // 7) % len(THINGS)]
     book_id = uuid.uuid5(NAMESPACE, book.key)
     numbers = list(range(1, book.chapters + 1))
     title, author = escape(book.title), escape(book.author)
+    extra = _awkward() if book.awkward else {}
 
     def page(heading: str, body: str) -> str:
         return ('<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n'
@@ -267,13 +378,22 @@ def _epub(book: Book, target: Path, cover: Path) -> None:
     for number in numbers:
         name = CHAPTER_NAMES[(number - 1) % len(CHAPTER_NAMES)]
         paragraphs = [PARAGRAPHS[(seed + number * 3 + i) % len(PARAGRAPHS)] for i in range(18)]
-        body = f'<section epub:type="chapter"><h1>Chapter {number}: {name}</h1>' + "".join(
+        body = f'<section epub:type="chapter"><h1>Chapter {number}: {name}</h1>' + extra.get(number, "") + "".join(
             f"<p>{escape(p.format(title=book.title, place=place, thing=thing))}</p>" for p in paragraphs) + "</section>"
         chapters[f"chapter-{number}.xhtml"] = page(f"Chapter {number}", body)
 
-    nav = page("Contents", '<nav epub:type="toc" id="toc"><h1>Contents</h1><ol>' + "".join(
-        f'<li><a href="chapter-{n}.xhtml">Chapter {n}: {CHAPTER_NAMES[(n - 1) % len(CHAPTER_NAMES)]}</a></li>'
-        for n in numbers) + "</ol></nav>")
+    def entry(n: int, inner: str = "") -> str:
+        return (f'<li><a href="chapter-{n}.xhtml">Chapter {n}: {CHAPTER_NAMES[(n - 1) % len(CHAPTER_NAMES)]}</a>'
+                f"{inner}</li>")
+
+    contents = "".join(entry(n) for n in numbers)
+    if book.awkward:
+        # Two parts, their chapters, and one place inside a chapter: three deep.
+        contents = ('<li><a href="chapter-1.xhtml">Part One: Downstairs</a><ol>' + entry(1)
+                    + entry(2, '<ol><li><a href="chapter-2.xhtml#lamp">The borrowed lamp itself</a></li></ol>')
+                    + '</ol></li><li><a href="chapter-3.xhtml">Part Two: Upstairs</a><ol>'
+                    + "".join(entry(n) for n in numbers[2:]) + "</ol></li>")
+    nav = page("Contents", f'<nav epub:type="toc" id="toc"><h1>Contents</h1><ol>{contents}</ol></nav>')
     series = ""
     if book.series:
         series = (f'<meta property="belongs-to-collection" id="series">{escape(book.series)}</meta>'
@@ -281,7 +401,11 @@ def _epub(book: Book, target: Path, cover: Path) -> None:
                   f'<meta refines="#series" property="group-position">{book.position}</meta>'
                   f'<meta name="calibre:series" content="{escape(book.series)}"/>'
                   f'<meta name="calibre:series_index" content="{book.position}"/>')
-    manifest = "".join(f'<item id="c{n}" href="chapter-{n}.xhtml" media-type="application/xhtml+xml"/>' for n in numbers)
+    manifest = "".join(f'<item id="c{n}" href="chapter-{n}.xhtml" media-type="application/xhtml+xml"'
+                       f'{SCRIPTED if book.awkward and n == 1 else ""}/>' for n in numbers)
+    if book.awkward:
+        manifest += ('<item id="plate" href="images/plate.png" media-type="image/png"/>'
+                     '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>')
     spine = "".join(f'<itemref idref="c{n}"/>' for n in numbers)
     opf = ('<?xml version="1.0" encoding="utf-8"?>\n'
            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="book-id" xml:lang="en">'
@@ -296,7 +420,7 @@ def _epub(book: Book, target: Path, cover: Path) -> None:
            '<manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
            '<item id="css" href="style.css" media-type="text/css"/>'
            '<item id="cover" href="cover.jpg" media-type="image/jpeg" properties="cover-image"/>'
-           + manifest + f"</manifest><spine>{spine}</spine></package>\n")
+           + manifest + f"</manifest><spine{' toc=\"ncx\"' if book.awkward else ''}>{spine}</spine></package>\n")
     container = ('<?xml version="1.0" encoding="utf-8"?>\n'
                  '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
                  '<rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>'
@@ -312,12 +436,18 @@ def _epub(book: Book, target: Path, cover: Path) -> None:
         archive.write(cover, "OEBPS/cover.jpg", **deflated)
         for name, text in chapters.items():
             archive.writestr(name if "/" in name else f"OEBPS/{name}", text, **deflated)
+        if book.awkward:
+            archive.writestr("OEBPS/images/plate.png", _png(240, 160), **deflated)
+            archive.writestr("OEBPS/toc.ncx", _ncx(book_id, title, contents), **deflated)
 
 
 def build_one(book: Book, target: Path) -> Path:
     """Make one Book's files in target, replacing whatever is there."""
     shutil.rmtree(target, ignore_errors=True)
     target.mkdir(parents=True)
+    if book.kind == "pdf":
+        _pdf(book, target)
+        return target
     cover = target / "cover.jpg"
     _cover(book, cover)
     if book.kind == "epub":

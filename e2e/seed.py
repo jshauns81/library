@@ -3,11 +3,13 @@
 
 It makes the synthetic Books (content.py), copies them into the Services'
 volumes, and then sets every Service up through its own API: accounts,
-libraries, listening and reading progress. Last, it writes the hub's
-environment and tiles under .generated/, which Git ignores.
+libraries, listening and reading progress. It starts the stand-in for the
+sign-on's admin API and switches on what the hub needs to set a Reader up.
+Last, it writes the hub's environment and tiles under .generated/, which Git
+ignores.
 
 Reader names are invented. Passwords come from .generated/credentials.env,
-which up.sh fills with random values.
+which up.sh fills with random values and this file adds two tokens to.
 """
 
 from __future__ import annotations
@@ -30,11 +32,19 @@ HERE = Path(__file__).resolve().parent
 GEN = HERE / ".generated"
 PROJECT = "bookhoard-e2e"
 
-# Invented names. The sign-on stand-in (sso/nginx.conf) uses the same four.
+# Invented names. The sign-on stand-ins (sso/nginx.conf, sso/admin.py) use the same five.
 ADMIN, READER_ONE = "admin-reader", "reader-one"
 JOIN_LATER = ["reader-two", "young-reader"]  # no Service accounts yet, on purpose
+NEW_READER = "new-reader"  # waits in sso/admin.py to be Approved; nothing is made for them here
 ADMIN_GROUP = "e2e admins"
+READER_GROUP = "readers"  # the group sso/nginx.conf gives every Reader
+JOIN_PATH = "book-hoard/join"  # where sso/admin.py files a Join request
 SSO_PROXY = "203.0.113.2"  # the stand-in's fixed address in compose.yaml (TEST-NET-3)
+SSO_ADMIN = "http://sso-admin:9000"  # sso/admin.py, as the hub reaches it
+# A Personal library is made at <root>/<reader>, as each Service sees the path.
+PERSONAL_EBOOK_ROOT, PERSONAL_AUDIO_ROOT = "/books/readers", "/audiobooks/readers"
+# Made here, not in up.sh, so a stack seeded before they existed gains them.
+TOKENS = ["E2E_BRIDGE_ADMIN_TOKEN", "E2E_SSO_ADMIN_TOKEN"]
 
 
 def log(message: str) -> None:
@@ -119,6 +129,36 @@ def container(service: str) -> str:
     if not found:
         raise SystemExit(f"seed: the {service} container is not running; start the stack with ./up.sh")
     return found[0]
+
+
+def compose(*args: str) -> None:
+    done = subprocess.run(["docker", "compose", "--env-file", str(GEN / "credentials.env"),
+                           "-f", str(HERE / "compose.yaml"), *args], capture_output=True, text=True)
+    if done.returncode:
+        raise SystemExit(f"seed: docker compose {' '.join(args)} failed: {done.stderr.strip()[-600:]}")
+
+
+def make_tokens(creds: dict) -> None:
+    """Add the tokens this file owns to credentials.env, once."""
+    missing = [name for name in TOKENS if not creds.get(name)]
+    if not missing:
+        return
+    with (GEN / "credentials.env").open("a") as out:
+        for name in missing:
+            creds[name] = "e2e-test-only-" + secrets.token_hex(24)
+            out.write(f"{name}={creds[name]}\n")
+    log(f"made {len(missing)} test tokens")
+
+
+def make_personal_roots() -> None:
+    """The empty folders Personal libraries are made under. The hub has no
+    file access, so each Service must find its root in place."""
+    for service, root, owner in (("grimmory", PERSONAL_EBOOK_ROOT, "1000:1000"),
+                                 ("audiobookshelf", PERSONAL_AUDIO_ROOT, None)):
+        box = container(service)
+        docker("exec", "-u", "0", box, "mkdir", "-p", root)
+        if owner:
+            docker("exec", "-u", "0", box, "chown", owner, root)
 
 
 def copy_books(service: str, kind: str, libraries: dict, books: list, built: dict, owner: str | None = None) -> int:
@@ -280,7 +320,10 @@ def seed_grimmory(base: str, creds: dict, built: dict) -> None:
     reader = login({"username": READER_ONE, "password": creds["E2E_GRIMMORY_READER_ONE_PASSWORD"]})
     mine = {b["metadata"]["title"]: b for b in reader.call("GET", f"/api/v1/libraries/{ids['reader-one']}/book")[1]}
     book = mine["A Map of Warm Rooms"]
-    if not (book.get("epubProgress") or {}).get("percentage"):
+    # The list of a library's Books carries no place, so ask for this Book's.
+    # Writing it again would move its time forward on every run.
+    _, place = reader.call("GET", f"/api/v1/app/books/{book['id']}/progress")
+    if not ((place or {}).get("epubProgress") or {}).get("percentage"):
         reader.call("POST", "/api/v1/books/progress", {
             "bookId": book["id"], "epubProgress": {"cfi": "epubcfi(/6/4!/4/2/1:0)", "percentage": 30.0}}, accept=(204,))
         log("grimmory: reader-one is part-way through one ebook")
@@ -288,9 +331,31 @@ def seed_grimmory(base: str, creds: dict, built: dict) -> None:
 
 # --- BookBridge -------------------------------------------------------------
 
+# Runs inside the BookBridge container. BookBridge keeps these settings in its
+# database, where they win over the environment, and reads them when it starts.
+BRIDGE_SETTINGS = """
+import json, sqlite3, sys
+want = json.loads(sys.argv[1])
+db = sqlite3.connect('/data/database.db', timeout=20)
+have = dict(db.execute('select key, value from settings'))
+changed = sorted(key for key, value in want.items() if have.get(key) != value)
+for key in changed:
+    db.execute('insert into settings (key, value) values (?, ?) '
+               'on conflict(key) do update set value = excluded.value', (key, want[key]))
+db.commit()
+print(json.dumps(changed))
+"""
+
+
 def seed_bookbridge(base: str, creds: dict) -> None:
     """BookBridge answers its health check only after first-run setup. The
-    stack leaves its integrations idle: no Audiobookshelf link, no models."""
+    stack leaves its integrations idle: no Audiobookshelf link, no models.
+
+    Two things are switched on for the hub. Remote auth lets a request carry
+    the Reader's name in X-authentik-username, as the sign-on proxy sends it.
+    The admin API (ADMIN_API_TOKEN in compose.yaml) lets the hub make a
+    BookBridge reader when an Admin Approves a Join request.
+    """
     bridge = Http(base)
 
     def health():
@@ -306,6 +371,43 @@ def seed_bookbridge(base: str, creds: dict) -> None:
         status, body = health()
     if status != 200 or body.strip() != b"OK":
         raise SystemExit(f"seed: BookBridge health check answered {status}")
+
+    # The hub's address changes each time its container is made, so the whole
+    # of this stack's own network is trusted. TEST ONLY: that includes the
+    # loopback port, so anyone on this machine can be any BookBridge reader.
+    box = container("bookbridge")
+    networks = docker("inspect", box, "--format", "{{range .NetworkSettings.Networks}}{{.NetworkID}} {{end}}").split()
+    subnets = docker("network", "inspect", *networks, "--format", "{{range .IPAM.Config}}{{.Subnet}} {{end}}").split()
+    changed = json.loads(docker("exec", box, "python3", "-c", BRIDGE_SETTINGS, json.dumps({
+        "REMOTE_AUTH_ENABLED": "true", "REMOTE_AUTH_HEADER": "X-authentik-username",
+        "REMOTE_AUTH_TRUSTED_PROXIES": ",".join(sorted(subnets))})))
+
+    # Makes BookBridge again when its token is new, and starts the stand-in for
+    # the sign-on's admin API. Neither is touched when nothing has changed.
+    compose("up", "-d", "--wait", "bookbridge", "sso-admin")
+    if changed and container("bookbridge") == box:
+        docker("restart", box)
+    if changed:
+        log(f"bookbridge: set {', '.join(changed)}")
+
+    admin = Http(base, creds["E2E_BRIDGE_ADMIN_TOKEN"])
+
+    def readers():
+        status, answer = admin.call("GET", "/api/v1/admin/users", accept=(401, 404, 429, 502, 503))
+        return answer["users"] if status == 200 else None
+
+    listed = wait_for("BookBridge's admin API", readers)
+    log(f"bookbridge: the admin API lists {len(listed)} accounts")
+
+
+def check_sso_admin(port: str, creds: dict) -> None:
+    """The stand-in must answer the hub's first question about Join requests."""
+    sso = Http(f"http://127.0.0.1:{port}", creds["E2E_SSO_ADMIN_TOKEN"])
+    query = urllib.parse.urlencode({"is_active": "false", "path": JOIN_PATH,
+                                    "attributes": json.dumps({"book_hoard_join": "confirmed"})})
+    waiting = wait_for("the sign-on stand-in", lambda: sso.call("GET", f"/api/v3/core/users/?{query}")[1], 60)
+    names = ", ".join(person["username"] for person in waiting["results"]) or "nobody"
+    log(f"sign-on stand-in: waiting to be Approved: {names}")
 
 
 # --- the hub's settings -----------------------------------------------------
@@ -327,6 +429,20 @@ def write_hub_settings(ports: dict, creds: dict, abs_token: str, secret_key: str
         "GRIMMORY_USERNAME": "hub-reader",
         "GRIMMORY_PASSWORD": creds["E2E_GRIMMORY_HUB_PASSWORD"],
         "BOOKBRIDGE_URL": "http://bookbridge:5757",
+        # Join requests and Approve. The sign-on's admin API is sso/admin.py;
+        # the hub sets a Reader up with Grimmory's admin and BookBridge's token.
+        "AUTHENTIK_URL": SSO_ADMIN,
+        "AUTHENTIK_TOKEN": creds["E2E_SSO_ADMIN_TOKEN"],
+        "HUB_READER_GROUP": READER_GROUP,
+        "HUB_JOIN_PATH": JOIN_PATH,
+        "HUB_PERSONAL_EBOOK_ROOT": PERSONAL_EBOOK_ROOT,
+        "HUB_PERSONAL_AUDIO_ROOT": PERSONAL_AUDIO_ROOT,
+        "GRIMMORY_ADMIN_USERNAME": "e2e-admin",
+        "GRIMMORY_ADMIN_PASSWORD": creds["E2E_GRIMMORY_ADMIN_PASSWORD"],
+        "BOOKBRIDGE_ADMIN_TOKEN": creds["E2E_BRIDGE_ADMIN_TOKEN"],
+        # Notices by Web Push. No push service is reached from a test browser;
+        # the subject only has to be set for the hub to switch the part on.
+        "HUB_PUSH_SUBJECT": "mailto:book-hoard-e2e@example.org",
         # Observe makes the hub read the whole of both catalogues, as a hub that
         # follows a Series does, and changes nothing. An audiobook can then be
         # shown with the cover of the ebook that shares its title and author.
@@ -365,6 +481,7 @@ def main() -> None:
     ports = {"abs": os.environ.get("E2E_ABS_PORT", "18378"),
              "grimmory": os.environ.get("E2E_GRIMMORY_PORT", "18060"),
              "bridge": os.environ.get("E2E_BRIDGE_PORT", "18081")}
+    make_tokens(creds)
     log("making synthetic Books (ffmpeg); the first run takes about half a minute")
     built = content.build(GEN / "media")
     old = load_env(GEN / "hub.env")
@@ -374,9 +491,12 @@ def main() -> None:
     secret_key = old.get("HUB_SECRET_KEY") or base64.b64encode(secrets.token_bytes(32)).decode()
     abs_token = seed_audiobookshelf(f"http://127.0.0.1:{ports['abs']}", creds, built, old_token)
     seed_grimmory(f"http://127.0.0.1:{ports['grimmory']}", creds, built)
+    make_personal_roots()
     seed_bookbridge(f"http://127.0.0.1:{ports['bridge']}", creds)
+    check_sso_admin(os.environ.get("E2E_SSO_ADMIN_PORT", "18110"), creds)
     write_hub_settings(ports, creds, abs_token, secret_key)
-    log(f"done. Readers: {ADMIN} (Admin), {READER_ONE} (existing), {', '.join(JOIN_LATER)} (no Service accounts)")
+    log(f"done. Readers: {ADMIN} (Admin), {READER_ONE} (existing), {', '.join(JOIN_LATER)} (no Service accounts), "
+        f"{NEW_READER} (asked to join)")
 
 
 if __name__ == "__main__":
