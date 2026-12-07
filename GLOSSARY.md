@@ -16,26 +16,31 @@ _Avoid_: Owner, superuser
 **Join request**:
 A person's request to become a Reader, made on the sign-on's public page and waiting for an Admin.
 _Avoid_: Sign-up (as a noun for the record), registration, invite
+_Planned_: not built yet ([ADR 0019](docs/adr/0019-readers-ask-to-join.md)).
 
 **Approve**:
 An Admin accepting a Join request. It makes the person a Reader and sets them up in every Service.
 _Avoid_: Activate, provision (in page text)
+_Planned_: not built yet ([ADR 0019](docs/adr/0019-readers-ask-to-join.md)).
 
 **Personal library**:
 A Reader's own library: one folder and one library in Grimmory and in Audiobookshelf that hold their own Books. It
 starts empty unless the Reader already had one.
 _Avoid_: Slice, quota, user library
+_Planned_: not built yet ([ADR 0019](docs/adr/0019-readers-ask-to-join.md)).
 
 **Shared**:
 A Book, Series or whole library an Admin lets a Reader open. A Book a Reader asked for is Shared with them when it
 arrives.
 _Avoid_: Granted, visible to
+_Planned_: not built yet ([ADR 0020](docs/adr/0020-the-hub-acts-as-the-reader.md)).
 
 **Share library**:
 A Grimmory library whose only folder is one Book's or one Series' folder inside the household library. Assigning it
 to a Reader is how that Book or Series is Shared in Grimmory. It holds second records of the same files, never
 copies.
 _Avoid_: Shared library (that is a whole library that is Shared), link library, mirror
+_Planned_: not built yet ([ADR 0023](docs/adr/0023-a-shared-ebook-is-a-share-library.md)).
 
 ## Services
 
@@ -62,6 +67,20 @@ _Avoid_: The arr, downloader
 **Ollama**:
 The optional local Service whose models shortlist Books and propose Matches for Book Hoard.
 
+**Syncthing**:
+The optional Service that moves finished downloads from the seedbox to the household's storage.
+
+**Seedbox**:
+The hosted server where LazyLibrarian and its download clients run, outside the household.
+_Avoid_: Remote, downloader box
+
+**BL Catalog**:
+The optional catalogue that names, numbers and covers Warhammer Series, used ahead of Hardcover for them.
+
+**Service tile**:
+A Service's entry on the Workshop, with its link, health and counts. Admin-only tiles are hidden from other Readers.
+_Avoid_: Card, widget
+
 **Hardcover**:
 The external book catalogue that supplies series membership, reading order and book categories.
 _Avoid_: Metadata provider
@@ -73,8 +92,8 @@ A single work as Hardcover identifies it, independent of how many copies or form
 _Avoid_: Title, item, edition
 
 **English Book**:
-A Book with an edition whose ISBN belongs to an English-language group, or one with no ISBN yet. Book Hoard shows and
-asks for English Books only.
+A Book with an English-language edition, or one with no ISBN yet. Book Hoard shows and asks for English Books
+only.
 _Avoid_: English title, English edition (when the Book is meant)
 
 **Format**:
@@ -113,9 +132,13 @@ _Avoid_: Compilation, box set, anthology
 ## Book state
 
 **Owned**:
-A Format of a Book that is in the household library. On a Reader's bookcase a Book is here when it is Owned in their
-Personal library or Shared with them.
+A Format of a Book that is in the household library.
 _Avoid_: Have, in library, available
+
+**Here**:
+How the bookcase shows a Book that is Owned: a spine on its shelf. Once Personal libraries are built, a Book is here
+for a Reader when it is Owned in their Personal library or Shared with them.
+_Avoid_: Available, in stock
 
 **Saved**:
 A Format of a Book kept on a Reader's device by the app, so it opens without a connection.
@@ -133,7 +156,7 @@ _Avoid_: In transit, pending, downloading
 A Format of a Book that is neither Owned, Wanted nor On the way.
 _Avoid_: Not owned, absent
 
-**Read**:
+**Read** (the state):
 A Book a Reader has finished, in any Format.
 _Avoid_: Finished, completed, done
 
@@ -163,17 +186,20 @@ A Format of a Book goes from Wanted through Downloading, Syncing and either Book
 _Avoid_: Pipeline, workflow
 
 **Downloading**:
-A Journey stage observed when LazyLibrarian reports a snatched Format.
+The Journey stage when LazyLibrarian has found the Format and is fetching it.
+_Avoid_: Snatched (in page text)
 
 **Syncing**:
 The Journey stage when a Format moves from the seedbox towards Bookdrop or Audiobook inbox.
 
 **In the library**:
-The final Journey stage, observed when a Format has a fresh Match in Grimmory or Audiobookshelf.
+The final Journey stage, reached when Grimmory or Audiobookshelf lists the Format.
 Use Owned to describe the Format outside the Journey.
 
 **Stuck**:
-A Journey whose Format remains Wanted, Downloading or pending in Bookdrop past its wait limit.
+A Journey whose Format remains Wanted, Downloading or pending in Bookdrop past its wait limit. Needs attention
+lists it.
+_Avoid_: Past wait limit, stalled
 
 **Failed**:
 A Journey whose latest download attempt failed or was rejected by LazyLibrarian, or that the Keeper gave up on.
@@ -208,16 +234,29 @@ _Avoid_: Bookdrop (for audiobooks)
 Home. One shelf for each live Series, one for live Books outside a Series, and the pile of finished Books.
 _Avoid_: Dashboard, feed
 
+**Finished pile**:
+The stack of a Reader's Read Books on the bookcase, under the dragon.
+_Avoid_: History, archive
+
 **Find**:
 The search on the bookcase's empty shelf. It looks for a Series to visit, or in Book mode for single Books, such as
 one outside any Series.
 _Avoid_: Lookup, Series search (the older Admin page)
 
 **Live Series**:
-A Series with a Book being read, on its way, being looked for or failed, or an unfinished one touched in the last 120 days.
+A Series with a Book being read, on its way, being looked for or failed, or an unfinished one touched recently. Each
+has a shelf on the bookcase.
+
+**Workshop**:
+The earlier Home, kept for Service and Journey detail and linked from nowhere. Its sections are Continue, Next in
+your series, On the way, Needs attention and the Service tiles.
+_Avoid_: Dashboard, admin page
+
+**Sign-in trial**:
+A page, linked from nowhere, that checks whether sign-in holds inside the home-screen app on a real phone.
 
 **Continue**:
-The home section showing a Reader's own in-progress Books, one card per Book across both Formats, most recently
+The Workshop section showing a Reader's own in-progress Books, one card per Book across both Formats, most recently
 active first.
 _Avoid_: Currently reading, in progress
 
@@ -226,11 +265,11 @@ The Continue card that replaces a Book once the Reader has Read it, showing the 
 _Avoid_: Queue, next up
 
 **Arrived**:
-A one-time Home notice that a Format of a Book the Reader is reading, or has Up next, is now Owned.
+A one-time Workshop notice that a Format of a Book the Reader is reading, or has Up next, is now Owned.
 _Avoid_: New, added
 
 **Coming**:
-A Home notice, shown near release, that Hardcover lists a new or upcoming Book in a Followed series.
+A Workshop notice, shown near release, that Hardcover lists a new or upcoming Book in a Followed series.
 _Avoid_: Upcoming, preorder
 
 **Weave**:
@@ -239,11 +278,11 @@ several Series show where the lines cross.
 _Avoid_: Graph, timeline, universe map
 
 **Next in your series**:
-The Admin Home section showing the first Book they have yet to Read in each Followed series.
+The Admin Workshop section showing the first Book they have yet to Read in each Followed series.
 _Avoid_: Up next, queue
 
 **Needs attention**:
-The Admin section listing Journeys, Matches, the Bookdrop queue and Services that need a person to look at them.
+The Admin Workshop section listing Stuck and Failed Journeys, Matches, the Bookdrop queue and Services that need a person to look at them.
 _Avoid_: Errors, alerts, problems
 
 **Stale**:
@@ -268,26 +307,45 @@ A Reader removing their own Mark as read from Book Hoard. Read state reported by
 An Admin asking LazyLibrarian to find one Format of one Book.
 _Avoid_: Request, download, grab
 
+**Get it**:
+An Admin asking LazyLibrarian from the bookcase for every Missing Format of one Book.
+_Avoid_: Get, Want (on the bookcase), request
+
+**Get series**:
+An Admin asking from the bookcase for every Missing Book of a Series, which also Follows it. The page labels it "Get
+every missing book of" the Series.
+_Avoid_: Get all, bulk request
+
 **Try again**:
 An Admin asking LazyLibrarian from the Bookcase to search again for the Wanted Formats of a Book. It clears the
-Keeper's gave-up mark. Logs and stored decisions call it `retry`.
+Keeper's gave-up mark.
 _Avoid_: Retry (in page text), refresh
 
 **I'll find it myself**:
 An Admin telling LazyLibrarian from the Bookcase to stop looking for the Wanted Formats of a Book. It ends their
-Journeys, and the Keeper never wants them again by itself. Logs and stored decisions call it `dismiss`.
+Journeys, and the Keeper never wants them again by itself.
 _Avoid_: Dismiss (in page text), cancel, delete
 
 **Follow**:
-An Admin adding a Series to the Followed series.
+Adding a Series to the Followed series: by an Admin, or automatically when a Reader starts one of its Books.
 _Avoid_: Subscribe, watch, track
 
 **Listen**:
 A Reader playing a Book's audiobook in the app's own player, from Audiobookshelf or from a Saved copy.
 
-**Read** (the action):
-A Reader opening a Book's ebook in the app's own reader.
+**Read** (the button):
+A Reader opening a Book's ebook. It opens Grimmory today.
+_Planned_: in the app's own reader ([ADR 0021](docs/adr/0021-an-installable-web-app-with-its-own-player-and-reader.md)).
 
 **Save for offline**:
 A Reader keeping a Format of a Book on their device. **Remove** frees the space.
 _Avoid_: Download, sync, cache
+
+**Joined audiobook**:
+An audiobook held as several MP3 files that the hub joins into one file so Listen can play it.
+_Avoid_: Merged, combined
+
+**Notices**:
+Messages an installed app shows a Reader: a Book they asked for is here, and for Admins a new Join request.
+_Avoid_: Notifications, alerts
+_Planned_: not built yet ([ADR 0019](docs/adr/0019-readers-ask-to-join.md)).
