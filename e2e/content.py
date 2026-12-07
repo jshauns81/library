@@ -30,7 +30,7 @@ class Book:
     title: str
     series: str | None = None
     position: int | None = None
-    kind: str = "m4b"  # m4b (one file with chapters), mp3 (one file per chapter) or epub
+    kind: str = "m4b"  # m4b (one file with chapters), mp3 or m4a (one file per chapter) or epub
     genres: list[str] = field(default_factory=lambda: ["Fantasy"])
     chapters: int = 3
 
@@ -102,6 +102,9 @@ AUDIOBOOKS: list[Book] = [
     *_series("reader-one", "Mira Dunmore", "Starling Road",
              ["Murmuration", "The Hedge School", "Winter Roost"],
              ["Children"], ("mp3", "m4b")),
+    # One file per chapter that is not MP3: the hub does not join these, so
+    # Listen keeps the link to Audiobookshelf for this Book.
+    Book("reader-one", "Orrin Vale", "The Quiet Ferry", kind="m4a", genres=["Essays"]),
 ]
 
 EBOOKS: list[Book] = [
@@ -234,13 +237,15 @@ def _audiobook(book: Book, target: Path) -> None:
         _run([*cmd, "-f", "mp4", str(target / f"{book.title}.m4b")])
         meta.unlink()
         return
+    codec = ["-c:a", "aac", "-b:a", "32k"] if book.kind == "m4a" else \
+        ["-c:a", "libmp3lame", "-b:a", "32k", "-id3v2_version", "4"]
     for number in numbers:
         inputs, graph = _chapter_inputs(book, [number])
         cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs, "-filter_complex", graph,
-               "-map", "[out]", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "32k", "-id3v2_version", "4"]
+               "-map", "[out]", "-ac", "1", *codec]
         for key, value in (tags | {"track": f"{number}/{len(numbers)}"}).items():
             cmd += ["-metadata", f"{key}={value}"]
-        _run([*cmd, str(target / f"{book.title} - {number:02d}.mp3")])
+        _run([*cmd, str(target / f"{book.title} - {number:02d}.{book.kind}")])
 
 
 def _epub(book: Book, target: Path, cover: Path) -> None:

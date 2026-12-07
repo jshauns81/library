@@ -62,13 +62,13 @@ It is unsafe by design. It has no login, so reaching a port is being that Reader
 
 [`content.py`](content.py) invents every title, author and Series and makes the files at seed time; no binary is
 committed. Audiobooks are three one-minute chapters of a synthetic voice naming the chapter over a quiet tone, with
-title, author, Series and sequence tags and a cover. Some are a single `.m4b` with chapter markers and some are one
-`.mp3` per chapter. Ebooks are EPUB 3 files of filler prose with Series metadata.
+title, author, Series and sequence tags and a cover. Some are a single `.m4b` with chapter markers, some are one
+`.mp3` per chapter and one is one `.m4a` per chapter. Ebooks are EPUB 3 files of filler prose with Series metadata.
 
 [`seed.py`](seed.py) then uses each Service's own API:
 
 - **Audiobookshelf**: the `root` account, three libraries (Household audiobooks with 12 Books, Admin Reader's
-  audiobooks with 4, Reader One's audiobooks with 12 across three Series), the users `admin-reader` (admin) and
+  audiobooks with 4, Reader One's audiobooks with 13, 12 of them across three Series), the users `admin-reader` (admin) and
   `reader-one` (who opens only their own library), listening progress for both, and an API key for the hub.
 - **Grimmory**: the admin `e2e-admin`, two libraries (Household ebooks, Reader One's ebooks, 6 Books each), the hub's
   Service account `hub-reader` and the local user `reader-one` with one ebook part-read.
@@ -81,12 +81,40 @@ Generated files live in `e2e/.generated/`, which Git ignores:
 | File | Holds |
 |---|---|
 | `credentials.env` | random passwords for this stack, each starting `e2e-test-only-` |
-| `hub.env` | the hub's environment: Service URLs, the Audiobookshelf key, the Grimmory Service account, the trusted proxy address and the admin group |
+| `hub.env` | the hub's environment: Service URLs, the Audiobookshelf key, the Grimmory Service account, the secret that seals each Reader's key (`HUB_SECRET_KEY`), the trusted proxy address and the admin group |
 | `services.json` | the hub's Service tiles, pointing at the loopback ports |
 | `media/` | the synthetic Books |
 
 To sign in to a Service by hand, read the password from `credentials.env`. For example, Audiobookshelf's `root`
 uses `E2E_ABS_ROOT_PASSWORD` and Grimmory's `e2e-admin` uses `E2E_GRIMMORY_ADMIN_PASSWORD`.
+
+## Trying Listen
+
+The seed writes `HUB_SECRET_KEY`, so the hub plays audiobooks in its own player as the Reader. Open Home as
+`reader-one` (port 18102) and choose Listen on a Book. The first time, the hub makes an Audiobookshelf key named
+`book-hoard:reader-one` and keeps it sealed in its database; Audiobookshelf lists it under Settings, API Keys.
+
+| Book in Reader One's library | Held as | What the hub answers |
+|---|---|---|
+| The Spice Road Door, Ink Before Dawn, The Folded Coast | one `.m4b` | the file itself, relayed from Audiobookshelf |
+| Cinnamon Ash, Last Light at the Gate, Murmuration | three `.mp3` files | `joining`, then one joined file kept in the `hub-data` volume under `joined/` |
+| The Quiet Ferry | three `.m4a` files | `unsupported`; Listen stays a link to Audiobookshelf |
+
+Home lists only the Books a Reader is part-way through, so the others are reached by their Audiobookshelf item id.
+Without a browser:
+
+```sh
+hub=http://127.0.0.1:18102                      # reader-one
+curl -s $hub/api/listen                         # {"enabled":true,"reader":"reader-one","csrf":"…"}
+curl -s $hub/api/case | grep -o '"play":"[^"]*"'            # item ids of the Books on Home
+curl -s $hub/api/listen/<item>                  # the Listen manifest: chapters, position, stream
+curl -s -H 'Range: bytes=0-999' -o /dev/null -D - "$hub/api/listen/<item>/stream"
+curl -s -H "Origin: $hub" -d csrf=<csrf> -d position=30 -d duration=180 -d at=$(date +%s000) -d finished=0 \
+  $hub/api/listen/<item>/progress               # moves reader-one's place in Audiobookshelf
+```
+
+`reader-two` (port 18103) has no Audiobookshelf account and gets `409 no_account`. A Household Book asked for as
+`reader-one` answers 404, as Audiobookshelf does not let that Reader open it.
 
 ## Screenshots
 
