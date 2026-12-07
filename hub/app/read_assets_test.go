@@ -130,10 +130,15 @@ func TestReadAssetsAgreeWithEachOther(t *testing.T) {
 	if !strings.Contains(worker, `/^\/api\/read\/([0-9]{1,12})\/file\/./`) {
 		t.Error("sw-read.js does not answer the file route")
 	}
-	if !strings.Contains(bookcase, `data-read="${esc(b.open)}"`) {
-		t.Error("case.js does not give the Read link the Book to open")
+	// Both Read controls carry the record to open: the one in a Book's panel
+	// and the tab on the shelf, so the reader need not find the Book by its link.
+	if strings.Count(bookcase, "` data-read=\"${esc(b.open)}\"`") != 2 {
+		t.Error("case.js does not give both Read controls the Book to open")
 	}
-	for _, want := range []string{"a[data-read]", "'/api/read'", "/progress", "redirect: 'manual'", "keepalive: true", "window.hoardShell", "window.hoardCase", "'hoard:case'", "'hoard:pull'", "navigator.storage.persist"} {
+	if strings.Contains(page, "x.read === a.getAttribute('href')") {
+		t.Error("read.js still finds a Book by its Read link")
+	}
+	for _, want := range []string{"a[data-read]", "'/api/read'", "/progress", "redirect: 'manual'", "keepalive: true", "window.hoardShell", "'hoard:case'", "'hoard:pull'", "navigator.storage.persist"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("read.js lacks %s", want)
 		}

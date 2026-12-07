@@ -233,14 +233,8 @@ async function save() {
   drawSave(failed || 'Saved'); markSaved();
 }
 /* A Read control on the bookcase says when its Book is Saved: offline, that is the Book that
-   still opens. The shelf's own Read tabs are given the record to open, as the Book's panel has it. */
+   still opens. */
 function markSaved() {
-  const D = window.hoardCase, books = D && D.books ? Object.values(D.books) : [];
-  document.querySelectorAll('#case a.tab:not([data-read]):not([data-listen])').forEach(a => {
-    if (!(a.getAttribute('aria-label') || '').startsWith('Read ')) return;
-    const b = books.find(x => x && x.open && x.read === a.getAttribute('href'));
-    if (b && BOOK.test(b.open)) a.dataset.read = b.open;
-  });
   document.querySelectorAll('a[data-read]').forEach(a => {
     const on = !!REC[a.dataset.read];
     if (on === a.hasAttribute('data-saved')) return;
