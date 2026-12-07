@@ -119,7 +119,9 @@ times. The key is sealed with AES-256-GCM under a key derived from `HUB_SECRET_K
 The Reader, Service and user ID are bound into the seal, so a row copied to another Reader does not open. The hub
 makes a key on a Reader's first Listen with its admin token, one request at a time for each Reader, and keeps it only
 after Audiobookshelf confirms whose it is. When Audiobookshelf refuses a stored key, the hub drops it, makes another
-and repeats the call once. Without `HUB_SECRET_KEY` none of this runs and the routes under `/api/listen/` answer 503.
+and repeats the call once. A stored key is used only while its user ID is the one the Reader matches now, which the
+hub looks up again every five minutes; otherwise it is dropped, removed in Audiobookshelf and made for the right
+user. Without `HUB_SECRET_KEY` none of this runs and the routes under `/api/listen/` answer 503.
 
 **Joining.** A Book held as several MP3 files of one sample rate is joined in the background: each file's tags and
 length header are dropped, the frames are written in order, and one new length header with a seek table goes in

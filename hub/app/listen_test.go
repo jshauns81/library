@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -108,6 +109,7 @@ func (f *fakeABS) serve(w http.ResponseWriter, r *http.Request) {
 		for _, account := range f.accounts {
 			users = append(users, map[string]any{"id": account.id, "username": account.username, "email": account.email, "isActive": true})
 		}
+		f.asked = append(f.asked, "admin users")
 		f.mutex.Unlock()
 		json.NewEncoder(w).Encode(map[string]any{"users": users})
 	case route == "GET /api/api-keys" && who == "admin":
@@ -495,6 +497,70 @@ func TestListenMakesOneKeyForEachReader(t *testing.T) {
 	})
 }
 
+// setAccounts replaces the accounts Audiobookshelf lists.
+func (f *fakeABS) setAccounts(accounts ...fakeAccount) {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	f.accounts = accounts
+}
+
+func TestListenFollowsTheAccountMatch(t *testing.T) {
+	fake := newFakeABS(t)
+	single := bytes.Repeat([]byte("audio"), 200)
+	fake.addBook("item-1", "account-1", "audio/mp4", "aac", single)
+	fake.addBook("item-9", "account-9", "audio/mp4", "aac", single)
+	h := newListenServer(t, fake, config{})
+	var later atomic.Int64
+	h.listen.now = func() time.Time { return time.Now().Add(time.Duration(later.Load())) }
+	account := func() string {
+		t.Helper()
+		row, err := h.db.ReaderCredential(t.Context(), "reader-one", absID)
+		if errors.Is(err, store.ErrNotFound) {
+			return ""
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row.Account
+	}
+	if got := listenGet(h, "reader-one", "/api/listen/item-1"); got.Code != http.StatusOK || account() != "account-1" {
+		t.Fatalf("first Listen = %d, key for %q", got.Code, account())
+	}
+
+	// The account is made again in Audiobookshelf: same name, another id.
+	// The key the hub holds still works there, and acts as the old account.
+	fake.setAccounts(fakeAccount{"account-9", "reader-one", "reader-one@example.org"})
+	// The match is looked up again only now and then.
+	users := fake.count("admin users")
+	if got := listenGet(h, "reader-one", "/api/listen/item-1"); got.Code != http.StatusOK || fake.count("admin users") != users {
+		t.Errorf("a request soon after = %d, accounts listed %d more times", got.Code, fake.count("admin users")-users)
+	}
+	later.Store(int64(listenMatchFor + time.Second))
+	if got := listenGet(h, "reader-one", "/api/listen/item-9"); got.Code != http.StatusOK {
+		t.Fatalf("after the account changed: %d %s", got.Code, got.Body)
+	}
+	if names := fake.keyNames(); account() != "account-9" || len(names) != 1 || names[0] != "book-hoard:reader-one=account-9" {
+		t.Errorf("key kept for %q, keys in Audiobookshelf %v", account(), names)
+	}
+	if got := listenGet(h, "reader-one", "/api/listen/item-1"); got.Code != http.StatusNotFound {
+		t.Errorf("the old account's Book = %d", got.Code)
+	}
+	if fake.count("account-1 item-9") != 0 {
+		t.Error("the new account's Book was asked for as the old account")
+	}
+
+	// The Reader is matched to no account any more: the key goes, here and there.
+	fake.setAccounts(fakeAccount{"account-3", "reader-three", "reader-three@example.org"})
+	later.Store(int64(3 * listenMatchFor))
+	got := listenGet(h, "reader-one", "/api/listen/item-9")
+	if got.Code != http.StatusConflict || listenCode(t, got) != "no_account" {
+		t.Errorf("with no account: %d %s", got.Code, got.Body)
+	}
+	if names := fake.keyNames(); account() != "" || len(names) != 0 {
+		t.Errorf("key kept for %q, keys in Audiobookshelf %v", account(), names)
+	}
+}
+
 func TestListenActsAsTheReader(t *testing.T) {
 	fake := newFakeABS(t)
 	single := bytes.Repeat([]byte("audio"), 200)
@@ -524,7 +590,7 @@ func TestListenActsAsTheReader(t *testing.T) {
 		}
 	}
 	// Every call for a Book carried the key of the Reader who asked.
-	if fake.count("account-1 item-") == 0 || fake.count("account-3 item-") == 0 || fake.count("admin ") != 0 {
+	if fake.count("account-1 item-") == 0 || fake.count("account-3 item-") == 0 || fake.count("admin item-") != 0 {
 		t.Errorf("calls were not made as each Reader: %v", fake.requests())
 	}
 	if fake.count("account-1 item-3/file") != 0 || fake.count("account-3 item-1/file") != 0 {

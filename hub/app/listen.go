@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jshauns81/library/hub/adapters"
+	"github.com/jshauns81/library/hub/poll"
 	"github.com/jshauns81/library/hub/store"
 )
 
@@ -22,6 +23,10 @@ import (
 // listenKeyPrefix starts the name of every key the hub makes, followed by
 // the Reader it is for. Audiobookshelf shows the name to an Admin.
 const listenKeyPrefix = "book-hoard:"
+
+// listenMatchFor is how long the hub trusts its last look at which
+// Audiobookshelf account a Reader matches before it looks again.
+const listenMatchFor = 5 * time.Minute
 
 var (
 	errNoAccount     = errors.New("the Reader has no Audiobookshelf account")
@@ -39,15 +44,24 @@ type listenHub struct {
 	// background runs a join after the request that asked for it has been answered.
 	background func(func(context.Context))
 
-	mutex sync.Mutex
-	locks map[string]*sync.Mutex
+	mutex   sync.Mutex
+	locks   map[string]*sync.Mutex
+	matches map[string]accountMatch
+}
+
+// accountMatch is the account a Reader matched when the hub last looked.
+type accountMatch struct {
+	account string
+	at      time.Time
 }
 
 // readerKey is a Reader's Audiobookshelf key, ready to use, with the sealed
-// form it was opened from.
+// form it was opened from, the account it acts as and its id in Audiobookshelf.
 type readerKey struct {
-	abs    *adapters.ABSReader
-	sealed []byte
+	abs     *adapters.ABSReader
+	sealed  []byte
+	account string
+	id      string
 }
 
 // readerName is how the hub's own records name a Reader.
@@ -81,7 +95,40 @@ func (l *listenHub) stored(ctx context.Context, name string) (readerKey, bool, e
 	if err != nil {
 		return readerKey{}, false, nil
 	}
-	return readerKey{abs: l.abs.AsReader(string(key)), sealed: row.Sealed}, true, nil
+	return readerKey{abs: l.abs.AsReader(string(key)), sealed: row.Sealed, account: row.Account, id: row.KeyID}, true, nil
+}
+
+// matchKey names a Reader's identity as the sign-on gave it. A change to
+// either part is looked up afresh.
+func matchKey(who reader) string {
+	return readerName(who) + "\x00" + strings.ToLower(strings.TrimSpace(who.Email))
+}
+
+// matched returns the account the Reader matched when the hub last looked,
+// while that look is recent enough to trust.
+func (l *listenHub) matched(who reader) (string, bool) {
+	l.mutex.Lock()
+	defer l.mutex.Unlock()
+	match, ok := l.matches[matchKey(who)]
+	if age := l.now().Sub(match.at); !ok || age < 0 || age >= listenMatchFor {
+		return "", false
+	}
+	return match.account, true
+}
+
+// remember keeps the account a Reader matches now, or forgets the Reader
+// when account is empty.
+func (l *listenHub) remember(who reader, account string) {
+	l.mutex.Lock()
+	defer l.mutex.Unlock()
+	if account == "" {
+		delete(l.matches, matchKey(who))
+		return
+	}
+	if l.matches == nil {
+		l.matches = make(map[string]accountMatch)
+	}
+	l.matches[matchKey(who)] = accountMatch{account: account, at: l.now()}
 }
 
 // readerABS returns a client that calls Audiobookshelf as the Reader, making
@@ -91,14 +138,21 @@ func (l *listenHub) readerABS(ctx context.Context, who reader) (*adapters.ABSRea
 	return key.abs, err
 }
 
-// key returns the Reader's key. refused is the sealed form of a key that
-// Audiobookshelf has just turned away: that key is dropped and a new one
-// made, unless another request has replaced it already.
+// key returns the Reader's key. A kept key is used only while it acts as
+// the account the Reader matches now: identity mappings change and accounts
+// are made again, and a key for the old account would go on working.
+// refused is the sealed form of a key that Audiobookshelf has just turned
+// away: that key is dropped and a new one made, unless another request has
+// replaced it already.
 func (l *listenHub) key(ctx context.Context, who reader, refused []byte) (readerKey, error) {
 	name := readerName(who)
 	if refused == nil {
-		if key, ok, err := l.stored(ctx, name); err != nil || ok {
-			return key, err
+		key, ok, err := l.stored(ctx, name)
+		if err != nil {
+			return readerKey{}, err
+		}
+		if account, recent := l.matched(who); ok && recent && account == key.account {
+			return key, nil
 		}
 	}
 	// One request at a time makes a Reader's key; the others wait and use it.
@@ -109,19 +163,35 @@ func (l *listenHub) key(ctx context.Context, who reader, refused []byte) (reader
 	if err != nil {
 		return readerKey{}, err
 	}
-	if ok && !bytes.Equal(key.sealed, refused) {
+	account, recent := l.matched(who)
+	if !recent || refused != nil {
+		found, err := l.account(ctx, who)
+		if err != nil && !errors.Is(err, errNoAccount) {
+			return readerKey{}, err
+		}
+		account = found.ID
+		l.remember(who, account)
+	}
+	if ok && key.account == account && !bytes.Equal(key.sealed, refused) {
 		return key, nil
 	}
 	if ok {
 		if err := l.db.DeleteReaderCredential(ctx, name, absID); err != nil {
 			return readerKey{}, err
 		}
+		if key.account != account {
+			// Making the next key removes this one by name; with no account
+			// to make one for, it is removed here. The row is gone either way.
+			if err := l.abs.RevokeKey(ctx, key.id); err != nil {
+				poll.LogFailure("listen: remove a key for an account the Reader no longer matches", err)
+			}
+			log.Print("listen: dropped a key for an account the Reader no longer matches")
+		}
 	}
-	account, err := l.account(ctx, who)
-	if err != nil {
-		return readerKey{}, err
+	if account == "" {
+		return readerKey{}, errNoAccount
 	}
-	return l.provisionABSKey(ctx, name, account.ID)
+	return l.provisionABSKey(ctx, name, account)
 }
 
 // account finds the Reader's Audiobookshelf account the way the rest of the
@@ -194,7 +264,7 @@ func (l *listenHub) provisionABSKey(ctx context.Context, name, accountID string)
 		return abandon(err)
 	}
 	log.Print("listen: made an Audiobookshelf key for a Reader")
-	return readerKey{abs: client, sealed: sealed}, nil
+	return readerKey{abs: client, sealed: sealed, account: accountID, id: id}, nil
 }
 
 // asReader runs one piece of work as the Reader. When Audiobookshelf turns

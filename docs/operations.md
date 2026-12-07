@@ -312,6 +312,10 @@ the key's ID.
 
 - To replace a Reader's key, delete it in Audiobookshelf. Audiobookshelf refuses the old key on the hub's next call
   as that Reader, and the hub drops its row and makes a new key.
+- A kept key is used only while it belongs to the user the Reader matches now. The hub looks the match up again
+  every five minutes. After a change to `identity_mappings`, or when a user is removed and made again, the Reader's
+  next Listen after that removes the old key and makes one for the right user, and logs
+  `listen: dropped a key for an account the Reader no longer matches`.
 - To stop the hub acting as a Reader, deactivate or remove their Audiobookshelf user first, then delete the key.
   The hub makes no key for a user that is not active. It answers `no_account`, and the page offers
   **Open in Audiobookshelf**.
