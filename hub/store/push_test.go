@@ -194,3 +194,82 @@ func TestPushSubscriptions(t *testing.T) {
 		t.Error("one Reader's devices made room for another's")
 	}
 }
+
+func TestRenewNoticeTellsAgainOnlyWhatWasSeen(t *testing.T) {
+	db := testDB(t, filepath.Join(t.TempDir(), "hub.db"))
+	ctx := t.Context()
+	at := time.Date(2026, 1, 4, 12, 0, 0, 0, time.UTC)
+	notice := Notice{Reader: "reader-one", Kind: "book_here", Subject: "h12:ebook", Title: "Ember Ledger is here", CreatedAt: at}
+	// nothing to renew, and news still unread stays as it is
+	if renewed, err := db.RenewNotice(ctx, notice); err != nil || renewed {
+		t.Fatalf("renewed a Notice that was never kept: %v, %v", renewed, err)
+	}
+	if _, err := db.AddNotice(ctx, notice); err != nil {
+		t.Fatal(err)
+	}
+	if renewed, err := db.RenewNotice(ctx, notice); err != nil || renewed {
+		t.Fatalf("renewed a Notice nobody has seen: %v, %v", renewed, err)
+	}
+	kept, _ := db.Notices(ctx, "reader-one", false, 10)
+	if err := db.MarkNoticeSent(ctx, kept[0].ID, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SeeNotices(ctx, "reader-one", false, nil, true, at); err != nil {
+		t.Fatal(err)
+	}
+	// another Reader's, and another subject, are not this news
+	for _, other := range []Notice{{Reader: "reader-two", Kind: notice.Kind, Subject: notice.Subject, Title: "x"}, {Reader: notice.Reader, Kind: notice.Kind, Subject: "h13:ebook", Title: "x"}} {
+		if renewed, err := db.RenewNotice(ctx, other); err != nil || renewed {
+			t.Fatalf("renewed %+v: %v, %v", other, renewed, err)
+		}
+	}
+	again := notice
+	again.Title, again.CreatedAt = "Ember Ledger is here again", at.Add(time.Hour)
+	if renewed, err := db.RenewNotice(ctx, again); err != nil || !renewed {
+		t.Fatalf("a seen Notice was not renewed: %v, %v", renewed, err)
+	}
+	kept, err := db.Notices(ctx, "reader-one", false, 10)
+	if err != nil || len(kept) != 1 || kept[0].Title != again.Title || !kept[0].CreatedAt.Equal(again.CreatedAt) || !kept[0].SeenAt.IsZero() || kept[0].URL != "/" {
+		t.Fatalf("after renewing: %+v, error = %v", kept, err)
+	}
+	// it is to be sent to the Reader's devices once more
+	if waiting, err := db.NoticesToSend(ctx, at, 10); err != nil || len(waiting) != 1 {
+		t.Errorf("waiting to be sent: %+v, error = %v", waiting, err)
+	}
+}
+
+func TestADeviceComesToAnotherReaderAsNew(t *testing.T) {
+	db := testDB(t, filepath.Join(t.TempDir(), "hub.db"))
+	ctx := t.Context()
+	at := time.Date(2026, 1, 4, 12, 0, 0, 0, time.UTC)
+	device := PushSubscription{Reader: "admin-reader", Admin: true, Endpoint: "https://fcm.googleapis.com/fcm/send/shared-phone", P256DH: "point", Auth: "secret", CreatedAt: at}
+	if err := db.SavePushSubscription(ctx, device); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := db.PushSubscriptions(ctx, "admin-reader")
+	if err := db.PushSent(ctx, first[0].ID, at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	// the same Reader asks again, as the app does each time it opens: the device is as it was
+	device.CreatedAt = at.Add(time.Hour)
+	if err := db.SavePushSubscription(ctx, device); err != nil {
+		t.Fatal(err)
+	}
+	if same, _ := db.PushSubscriptions(ctx, "admin-reader"); len(same) != 1 || !same[0].CreatedAt.Equal(at) || !same[0].LastOK.Equal(at.Add(time.Minute)) {
+		t.Fatalf("after the same Reader asked again: %+v", same)
+	}
+	// another Reader asks on the same phone
+	device.Reader, device.Admin, device.CreatedAt = "reader-two", false, at.Add(2*time.Hour)
+	if err := db.SavePushSubscription(ctx, device); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := db.PushSubscriptions(ctx, "admin-reader")
+	admins, _ := db.PushSubscriptions(ctx, NoticeAdmins)
+	now, err := db.PushSubscriptions(ctx, "reader-two")
+	if err != nil || len(old) != 0 || len(admins) != 0 || len(now) != 1 {
+		t.Fatalf("the earlier Reader keeps %d, the Admins %d, the new Reader %d, error = %v", len(old), len(admins), len(now), err)
+	}
+	if got := now[0]; got.ID != first[0].ID || got.Admin || !got.CreatedAt.Equal(device.CreatedAt) || !got.LastOK.IsZero() {
+		t.Errorf("the device came to its new Reader as %+v", got)
+	}
+}

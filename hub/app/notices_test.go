@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -426,5 +427,255 @@ func TestTheLibraryRefreshExpiresNoticesSeenLongAgo(t *testing.T) {
 	// A Notice is told once: the one that was deleted may be told again.
 	if added, err := db.AddNotice(t.Context(), store.Notice{Reader: "reader-one", Kind: "shared", Subject: "seen-lately", Title: "again", Body: "A synthetic Notice."}); err != nil || added {
 		t.Errorf("a kept Notice was added again: %v, %v", added, err)
+	}
+}
+
+// A Book a Reader asked for is news each time it arrives. The Notice of the
+// first arrival, once seen, is told again for the second; while it is still
+// unread, or when a pass only repeats itself, there is one Notice and one push.
+func TestABookThatIsHereAgainIsToldAgain(t *testing.T) {
+	service := newPushService(t)
+	h := noticeServer(t, service)
+	ctx := t.Context()
+	device := keepDevice(t, h, "reader-one", false, "https://fcm.googleapis.com/fcm/send/reader-one-phone")
+	here := store.Notice{Reader: "reader-one", Kind: "book_here", Subject: "h12:ebook", Title: "Ember Ledger is here",
+		Body: "The ebook you asked for is on your bookcase.", CreatedAt: noticeTime}
+	deliver := func() {
+		t.Helper()
+		if err := h.notices.deliver(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := func() []store.Notice {
+		t.Helper()
+		kept, err := h.db.Notices(ctx, "reader-one", false, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return kept
+	}
+	h.notify(ctx, here)
+	deliver()
+	// the same news again before the Reader has looked: nothing new, and no second push
+	h.notify(ctx, here)
+	deliver()
+	if kept := list(); len(kept) != 1 || len(service.requests()) != 1 {
+		t.Fatalf("told twice of news still unread: %d Notices, %d pushes", len(kept), len(service.requests()))
+	}
+	first := list()[0]
+	if err := h.db.SeeNotices(ctx, "reader-one", false, []int64{first.ID}, false, noticeTime); err != nil {
+		t.Fatal(err)
+	}
+	// the Book is taken away and arrives a second time, an hour on
+	again := here
+	again.CreatedAt = noticeTime.Add(time.Hour)
+	h.notify(ctx, again)
+	kept := list()
+	if len(kept) != 1 || !kept[0].SeenAt.IsZero() || !kept[0].CreatedAt.Equal(again.CreatedAt) {
+		t.Fatalf("a Book that is here again: %+v", kept)
+	}
+	if unseen, err := h.db.UnseenNotices(ctx, "reader-one", false); err != nil || unseen != 1 {
+		t.Errorf("unseen = %d, error = %v", unseen, err)
+	}
+	h.notices.now = func() time.Time { return noticeTime.Add(time.Hour) }
+	deliver()
+	got := service.requests()
+	if len(got) != 2 {
+		t.Fatalf("the push service was asked %d times", len(got))
+	}
+	if message := device.read(t, got[1]); message.Title != "Ember Ledger is here" {
+		t.Errorf("the device reads %+v", message)
+	}
+	// another Format of the same Book is other news from the start
+	audio := here
+	audio.Subject, audio.Body = "h12:audiobook", "The audiobook you asked for is on your bookcase."
+	h.notify(ctx, audio)
+	if kept := list(); len(kept) != 2 {
+		t.Errorf("a second Format: %d Notices", len(kept))
+	}
+
+	// What is told once stays told once, seen or not: a share is other news only under another number.
+	shared := store.Notice{Reader: "reader-one", Kind: "shared", Subject: "share:4", Title: "The Oz books were Shared with you", CreatedAt: noticeTime}
+	h.notify(ctx, shared)
+	if err := h.db.SeeNotices(ctx, "reader-one", false, nil, true, noticeTime); err != nil {
+		t.Fatal(err)
+	}
+	h.notify(ctx, shared)
+	if unseen, err := h.db.UnseenNotices(ctx, "reader-one", false); err != nil || unseen != 0 {
+		t.Errorf("a share told twice: unseen = %d, error = %v", unseen, err)
+	}
+	shared.Subject = "share:9"
+	h.notify(ctx, shared)
+	if unseen, err := h.db.UnseenNotices(ctx, "reader-one", false); err != nil || unseen != 1 {
+		t.Errorf("a Book Shared again under a new share: unseen = %d, error = %v", unseen, err)
+	}
+}
+
+// A Notice is sent once one device has taken it. A device whose push service
+// could not take it then is tried a few more times, and no more.
+func TestADeviceThatMissedANoticeIsTriedAgainAFewTimes(t *testing.T) {
+	service := newPushService(t)
+	h := noticeServer(t, service)
+	ctx := t.Context()
+	phone := keepDevice(t, h, "reader-one", false, "https://fcm.googleapis.com/fcm/send/phone")
+	keepDevice(t, h, "reader-one", false, "https://fcm.googleapis.com/fcm/send/tablet")
+	var busy atomic.Bool
+	busy.Store(true)
+	service.answers(func(request pushed) (int, string) {
+		if request.path == "/fcm/send/tablet" && busy.Load() {
+			return http.StatusServiceUnavailable, ""
+		}
+		return http.StatusCreated, ""
+	})
+	count := func(path string) (n int) {
+		for _, request := range service.requests() {
+			if request.path == path {
+				n++
+			}
+		}
+		return n
+	}
+	h.notify(ctx, store.Notice{Reader: "reader-one", Kind: "shared", Subject: "share:1", Title: "Glass Tide was Shared with you", CreatedAt: noticeTime})
+	// the phone took it: the Notice is sent, and the pass says there is still something to try
+	if err := h.notices.deliver(ctx); !errors.Is(err, errUnreached) {
+		t.Fatalf("deliver = %v", err)
+	}
+	if waiting, err := h.db.NoticesToSend(ctx, noticeTime.Add(-noticeFresh), 10); err != nil || len(waiting) != 0 {
+		t.Fatalf("a Notice one device took is still waiting: %+v, error = %v", waiting, err)
+	}
+	if count("/fcm/send/phone") != 1 || count("/fcm/send/tablet") != 1 {
+		t.Fatalf("asked %d and %d times", count("/fcm/send/phone"), count("/fcm/send/tablet"))
+	}
+	// a push service in trouble is not held against the device
+	if devices, err := h.db.PushSubscriptions(ctx, "reader-one"); err != nil || len(devices) != 2 || devices[1].Failures != 0 {
+		t.Fatalf("the devices are %+v, error = %v", devices, err)
+	}
+	// the next pass tries the tablet alone, and it gets the Notice
+	busy.Store(false)
+	if err := h.notices.deliver(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if count("/fcm/send/phone") != 1 || count("/fcm/send/tablet") != 2 {
+		t.Fatalf("after the second pass: asked %d and %d times", count("/fcm/send/phone"), count("/fcm/send/tablet"))
+	}
+	got := service.requests()
+	if message := phone.read(t, got[0]); message.Title != "Glass Tide was Shared with you" {
+		t.Errorf("the phone reads %+v", message)
+	}
+	if err := h.notices.deliver(ctx); err != nil || len(service.requests()) != 3 {
+		t.Fatalf("a Notice every device has was sent again: %d requests, error = %v", len(service.requests()), err)
+	}
+
+	// a tablet that never comes back is tried pushRetries more times and then let be
+	busy.Store(true)
+	h.notify(ctx, store.Notice{Reader: "reader-one", Kind: "shared", Subject: "share:2", Title: "Ember Ledger was Shared with you", CreatedAt: noticeTime})
+	before := count("/fcm/send/tablet")
+	for pass := 0; pass < pushRetries+3; pass++ {
+		_ = h.notices.deliver(ctx)
+	}
+	if tried := count("/fcm/send/tablet") - before; tried != 1+pushRetries {
+		t.Errorf("the tablet was tried %d times, want %d", tried, 1+pushRetries)
+	}
+	if err := h.notices.deliver(ctx); err != nil {
+		t.Errorf("with nothing left to try, deliver = %v", err)
+	}
+	if count("/fcm/send/phone") != 2 {
+		t.Errorf("the phone was sent a Notice it had: %d requests", count("/fcm/send/phone"))
+	}
+}
+
+// A push service that answered, and took nothing, has not sent the Notice.
+func TestANoticeNoDeviceTookIsNotSent(t *testing.T) {
+	service := newPushService(t)
+	h := noticeServer(t, service)
+	ctx := t.Context()
+	keepDevice(t, h, "reader-one", false, "https://fcm.googleapis.com/fcm/send/phone")
+	var status atomic.Int32
+	status.Store(http.StatusBadGateway)
+	service.answers(func(pushed) (int, string) { return int(status.Load()), "" })
+	h.notify(ctx, store.Notice{Reader: "reader-one", Kind: "ready", Subject: "reader-one", Title: "Your library is ready", CreatedAt: noticeTime})
+	if err := h.notices.deliver(ctx); !errors.Is(err, errUnreached) {
+		t.Fatalf("a Notice a push service turned away was reported as %v", err)
+	}
+	if waiting, err := h.db.NoticesToSend(ctx, noticeTime.Add(-noticeFresh), 10); err != nil || len(waiting) != 1 {
+		t.Fatalf("waiting: %+v, error = %v", waiting, err)
+	}
+	status.Store(http.StatusCreated)
+	if err := h.notices.deliver(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if waiting, err := h.db.NoticesToSend(ctx, noticeTime.Add(-noticeFresh), 10); err != nil || len(waiting) != 0 || len(service.requests()) != 2 {
+		t.Fatalf("after the push service took it: %+v, %d requests, error = %v", waiting, len(service.requests()), err)
+	}
+	// a Reader whose only device is gone has nobody to tell: the Notice does not wait for ever
+	status.Store(http.StatusGone)
+	h.notify(ctx, store.Notice{Reader: "reader-one", Kind: "shared", Subject: "share:3", Title: "Shared", CreatedAt: noticeTime})
+	if err := h.notices.deliver(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if waiting, err := h.db.NoticesToSend(ctx, noticeTime.Add(-noticeFresh), 10); err != nil || len(waiting) != 0 || deviceCount(t, h, "reader-one") != 0 {
+		t.Fatalf("with the device gone: %+v, error = %v", waiting, err)
+	}
+}
+
+// Two Readers sign in on one phone. The browser gives both the same address
+// for it, so the device is the Reader's who asked last: the earlier Reader's
+// Notices, and the Admins' if only the earlier one was an Admin, stop going
+// to it, and one still owed to the earlier Reader is not sent to it either.
+func TestADeviceBelongsToTheReaderWhoAskedLast(t *testing.T) {
+	service := newPushService(t)
+	h := noticeServer(t, service)
+	ctx := t.Context()
+	const shared = "https://fcm.googleapis.com/fcm/send/shared-phone"
+	keepDevice(t, h, "admin-reader", true, shared)
+	keepDevice(t, h, "admin-reader", true, "https://fcm.googleapis.com/fcm/send/admin-tablet")
+	var busy atomic.Bool
+	busy.Store(true)
+	service.answers(func(request pushed) (int, string) {
+		if request.path == "/fcm/send/shared-phone" && busy.Load() {
+			return http.StatusServiceUnavailable, ""
+		}
+		return http.StatusCreated, ""
+	})
+	// a Notice the tablet takes and the phone is owed
+	h.notify(ctx, store.Notice{Reader: "admin-reader", Kind: "shared", Subject: "share:1", Title: "For the Admin alone", CreatedAt: noticeTime})
+	if err := h.notices.deliver(ctx); !errors.Is(err, errUnreached) {
+		t.Fatalf("deliver = %v", err)
+	}
+	busy.Store(false)
+	// reader-two signs in on the phone and asks to be told there
+	second := keepDevice(t, h, "reader-two", false, shared)
+	if deviceCount(t, h, "admin-reader") != 1 || deviceCount(t, h, "reader-two") != 1 || deviceCount(t, h, store.NoticeAdmins) != 1 {
+		t.Fatalf("the devices: admin-reader %d, reader-two %d, the Admins %d", deviceCount(t, h, "admin-reader"), deviceCount(t, h, "reader-two"), deviceCount(t, h, store.NoticeAdmins))
+	}
+	if devices, _ := h.db.PushSubscriptions(ctx, "reader-two"); devices[0].Admin || !devices[0].LastOK.IsZero() {
+		t.Errorf("the device came to its new Reader as %+v", devices[0])
+	}
+	mark := len(service.requests())
+	h.notify(ctx, store.Notice{Reader: "admin-reader", Kind: "shared", Subject: "share:2", Title: "Also for the Admin alone", CreatedAt: noticeTime})
+	h.notify(ctx, store.Notice{Reader: store.NoticeAdmins, Kind: "join_request", Subject: "new-reader", Title: "new-reader asks to join", CreatedAt: noticeTime})
+	h.notify(ctx, store.Notice{Reader: "reader-two", Kind: "ready", Subject: "reader-two", Title: "Your library is ready", CreatedAt: noticeTime})
+	for pass := 0; pass < pushRetries+2; pass++ {
+		if err := h.notices.deliver(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var phone []pushed
+	for _, request := range service.requests()[mark:] {
+		if request.path == "/fcm/send/shared-phone" {
+			phone = append(phone, request)
+		}
+	}
+	if len(phone) != 1 {
+		t.Fatalf("the shared phone was sent %d messages", len(phone))
+	}
+	if message := second.read(t, phone[0]); message.Title != "Your library is ready" || message.For != "reader-two" {
+		t.Errorf("the shared phone reads %+v", message)
+	}
+
+	// the first Reader asks again on the same phone: it is theirs once more
+	keepDevice(t, h, "admin-reader", true, shared)
+	if deviceCount(t, h, "reader-two") != 0 || deviceCount(t, h, "admin-reader") != 2 {
+		t.Errorf("after the first Reader asked again: admin-reader %d, reader-two %d", deviceCount(t, h, "admin-reader"), deviceCount(t, h, "reader-two"))
 	}
 }

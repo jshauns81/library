@@ -67,10 +67,16 @@ func (h *Server) serveNotices(w http.ResponseWriter, r *http.Request, who reader
 			apiError(w, http.StatusServiceUnavailable, "off")
 			return
 		}
+		// A test goes to every device the Reader has: one a minute is plenty to see it arrive.
+		if !n.mayTest(name) {
+			w.Header().Set("Retry-After", strconv.Itoa(int(noticeTestEvery/time.Second)))
+			apiError(w, http.StatusTooManyRequests, "too_soon")
+			return
+		}
 		h.background(func() {
 			ctx, cancel := context.WithTimeout(h.runContext(), time.Minute)
 			defer cancel()
-			_, _, _ = n.sendAll(ctx, name, pushMessage{Title: "Book Hoard", Body: "Notices reach this phone.", URL: "/", Tag: "notice-test"})
+			_, _ = n.sendAll(ctx, name, pushMessage{Title: "Book Hoard", Body: "Notices reach this phone.", URL: "/", Tag: "notice-test"}, nil)
 		})
 		w.WriteHeader(http.StatusAccepted)
 	default:

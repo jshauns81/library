@@ -88,6 +88,29 @@ func (s *Store) ExpireNotices(ctx context.Context, now time.Time) error {
 	return err
 }
 
+// RenewNotice tells a Reader again of news they have already seen: the
+// Notice of that kind about that subject becomes new, with the words and the
+// time now given, and is sent to their devices again. It reports false, and
+// changes nothing, when there is no such Notice or the Reader has not seen
+// it yet: news that is still unread is told once.
+func (s *Store) RenewNotice(ctx context.Context, n Notice) (renewed bool, err error) {
+	if n.CreatedAt.IsZero() {
+		n.CreatedAt = time.Now().UTC()
+	}
+	if n.URL == "" {
+		n.URL = "/"
+	}
+	result, err := s.db.ExecContext(ctx, `
+		UPDATE notices SET title = ?, body = ?, url = ?, created_at = ?, seen_at = 0, pushed_at = 0
+		WHERE reader = ? AND kind = ? AND subject = ? AND seen_at != 0
+	`, n.Title, n.Body, n.URL, n.CreatedAt.Unix(), n.Reader, n.Kind, n.Subject)
+	if err != nil {
+		return false, err
+	}
+	rows, err := result.RowsAffected()
+	return rows > 0, err
+}
+
 // NoticesToSend returns the Notices not yet sent to a device that are unseen
 // and no older than since, the oldest first.
 func (s *Store) NoticesToSend(ctx context.Context, since time.Time, limit int) ([]Notice, error) {
@@ -124,7 +147,11 @@ type PushSubscription struct {
 const mostPushSubscriptions = 8
 
 // SavePushSubscription keeps a device for a Reader. A device is known by its
-// address: one that was another Reader's becomes this Reader's.
+// address, and belongs to the Reader who asked last: one that was another
+// Reader's becomes this Reader's, as on a phone two people sign in on, and
+// the earlier Reader's Notices stop going to it. What was kept of the device
+// under the earlier Reader, when it was made and when it last took a
+// message, does not carry over.
 func (s *Store) SavePushSubscription(ctx context.Context, p PushSubscription) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -134,6 +161,8 @@ func (s *Store) SavePushSubscription(ctx context.Context, p PushSubscription) er
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO push_subscriptions (reader, admin, endpoint, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(endpoint) DO UPDATE SET
+			created_at = CASE WHEN reader = excluded.reader THEN created_at ELSE excluded.created_at END,
+			last_ok = CASE WHEN reader = excluded.reader THEN last_ok ELSE 0 END,
 			reader = excluded.reader, admin = excluded.admin, p256dh = excluded.p256dh, auth = excluded.auth, failures = 0
 	`, p.Reader, p.Admin, p.Endpoint, p.P256DH, p.Auth, timeUnix(p.CreatedAt)); err != nil {
 		return err
