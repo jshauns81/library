@@ -30,9 +30,10 @@ Not started: LazyLibrarian, Hardcover, Ollama, Syncthing. The hub runs without t
 Series data, so Home shows the Books a Reader is part-way through and no Series shelves. The hub's Hardcover address
 is fixed in the code, so a stand-in cannot be configured from the environment.
 
-BookBridge starts healthy after its first-run setup, which the seed completes. Its integrations stay idle: it is not
-linked to Audiobookshelf or Grimmory, and transcription never runs because it has no Books to align. The seed
-switches on two things the hub uses: remote auth by the `X-authentik-username` header, and the admin API
+BookBridge starts healthy after its first-run setup, which the seed completes. The seed gives it the addresses of
+Audiobookshelf and Grimmory and no login of its own for either, so it reaches them only as a Reader the hub has set
+up, with that Reader's logins. Without the addresses BookBridge keeps a Reader's logins and does nothing with them.
+Transcription never runs: there are no models. The seed also switches on two things the hub uses: remote auth by the `X-authentik-username` header, and the admin API
 (`ADMIN_API_TOKEN`). Remote auth trusts every address on the stack's own network, because the hub's address changes
 each time its container is made. That includes the loopback port, so on this machine a request to port 18081 with
 that header is that BookBridge reader. Test only.

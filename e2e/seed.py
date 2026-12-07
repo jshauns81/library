@@ -348,10 +348,12 @@ print(json.dumps(changed))
 
 
 def seed_bookbridge(base: str, creds: dict) -> None:
-    """BookBridge answers its health check only after first-run setup. The
-    stack leaves its integrations idle: no Audiobookshelf link, no models.
+    """BookBridge answers its health check only after first-run setup. It gets
+    the addresses of Audiobookshelf and Grimmory and no login of its own for
+    either: it reaches them only as a Reader the hub has set up, with that
+    Reader's logins. No models, so it never transcribes.
 
-    Two things are switched on for the hub. Remote auth lets a request carry
+    Two more things are switched on for the hub. Remote auth lets a request carry
     the Reader's name in X-authentik-username, as the sign-on proxy sends it.
     The admin API (ADMIN_API_TOKEN in compose.yaml) lets the hub make a
     BookBridge reader when an Admin Approves a Join request.
@@ -380,7 +382,9 @@ def seed_bookbridge(base: str, creds: dict) -> None:
     subnets = docker("network", "inspect", *networks, "--format", "{{range .IPAM.Config}}{{.Subnet}} {{end}}").split()
     changed = json.loads(docker("exec", box, "python3", "-c", BRIDGE_SETTINGS, json.dumps({
         "REMOTE_AUTH_ENABLED": "true", "REMOTE_AUTH_HEADER": "X-authentik-username",
-        "REMOTE_AUTH_TRUSTED_PROXIES": ",".join(sorted(subnets))})))
+        "REMOTE_AUTH_TRUSTED_PROXIES": ",".join(sorted(subnets)),
+        "ABS_SERVER": "http://audiobookshelf:80",
+        "BOOKLORE_ENABLED": "true", "BOOKLORE_SERVER": "http://grimmory:6060"})))
 
     # Makes BookBridge again when its token is new, and starts the stand-in for
     # the sign-on's admin API. Neither is touched when nothing has changed.
