@@ -37,5 +37,6 @@ and nothing else, so they share its provenance. They are the icons of the instal
 | `icon-maskable-512.png` | the wall colour, opaque | 62%, inside the central circle a phone may crop to |
 
 To draw them again after replacing the dragon: crop `dragon.webp` to its drawing, scale it to the share above of the
-icon's side, centre it on the ground and save as PNG with no metadata. `go test ./app/` checks the sizes, the solid
+icon's side, centre it on the ground, reduce it to a palette of 256 colours (the ground keeping its exact colour) and
+save as PNG with no metadata. `go test ./app/` checks the sizes, the solid
 ground and that the files carry no text, time or profile chunks.
