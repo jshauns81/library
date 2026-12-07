@@ -127,6 +127,12 @@ the other ebooks, which hold the EPUB 3 list alone, it answers one flat entry fo
 `reader-two` and `young-reader` get no Service accounts. They stand for Readers who join later. `new-reader` gets
 nothing at all from the seed; they exist only in the sign-on stand-in until an Admin Approves them.
 
+The seed stops there: nobody has been Approved and nothing is Shared. To try the rest by hand, open the Readers page
+as `admin-reader` (port 18101, `/readers`) and Approve `new-reader`. The set-up stops at "Personal library, ebooks"
+until the folder is made with the command above; then press Try again. Share an EPUB with them from a Book's Share
+sheet, or with `book=cgrimmory:<id>` posted to `/share/give`. Only a Reader the hub has set up can use the app's own
+reader: the hub opens Grimmory as that Reader, with the login it made for them.
+
 The seed also starts the sign-on's admin stand-in and makes BookBridge again once its token exists, so `e2e/seed.py`
 run by hand leaves the stack as `up.sh` does.
 
@@ -181,7 +187,7 @@ curl -s -H "Origin: $hub" -d csrf=<csrf> -d position=30 -d duration=180 -d at=$(
   $hub/api/listen/<item>/progress               # moves reader-one's place in Audiobookshelf
 ```
 
-`reader-two` (port 18103) has no Audiobookshelf account and gets `409 no_account`. A Household Book asked for as
+`reader-two` (port 18103) has no Audiobookshelf key the hub can use and gets `409 no_account`. A Household Book asked for as
 `reader-one` answers 404, as Audiobookshelf does not let that Reader open it.
 
 ## Screenshots
@@ -200,6 +206,14 @@ relay is what puts the hub out of reach. Playwright's own offline switch is not 
 limits of the browsers in the image: Chromium has no AAC decoder, so it plays a Book held as `.mp3` files and WebKit
 plays the `.m4b` Book; and WebKit on Linux asks for an audio file whole, with no `Range`, so only Chromium shows the
 byte ranges a phone will ask for.
+
+As `admin-reader` it takes the Readers page (`readers`), a Book's Share sheet (`share`) and the Notices (`notices`).
+For a Reader being set up (`approving`) it has `reader-two` ask to join and Approves them. Nobody makes their
+Grimmory folder, so the set-up waits there and `reader-two` stays that way on this stack; their own page is the one
+a person sees while they wait (`setup`). As `new-reader` (port 18105, `E2E_NEW_READER_PORT`) it opens the app's own
+reader (`reader`), its Contents (`contents`) and Text (`text`) and the Book Saved for offline (`read-saved`), then
+removes the Saved copy. That needs `new-reader` Approved with an EPUB Shared, as described under the seed; until
+then a `SKIP` line says they were left out.
 
 ```sh
 BROWSERS=webkit READERS=reader-one e2e/shots.sh    # one browser, one Reader

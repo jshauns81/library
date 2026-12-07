@@ -11,6 +11,17 @@
 // hub out of reach and the Saved Book playing from its copy, then the place
 // put back where it was. See `player` below for how the hub is put out of reach.
 //
+// As an Admin it opens the Readers page, a Book's Share sheet and the Notices.
+// For the picture of a Reader being set up it has reader-two ask to join and
+// Approves them; the set-up then waits at the Grimmory folder only a person
+// can make, and reader-two is left there, which is also the page a person
+// sees while they wait (`setup`).
+//
+// As new-reader it opens the app's own reader: the page, Contents, Text and
+// the Book Saved for offline, then removes the Saved copy. That needs
+// new-reader Approved and an EPUB Shared with them (e2e/README.md says how);
+// until then that Reader is left out, and a SKIP line says so.
+//
 // It also measures every page (see `measure`): each cover is the one portrait
 // shape, no image shown as a cover is square, the Book facing out and every
 // Listen and Read control lie inside the screen and their shelf, and the page
@@ -102,6 +113,92 @@ const steps = {
     await page.locator('.l-sheet [data-l="quit"]').click();
     if (!(await sent).ok()) throw new Error('the place was not put back');
   },
+  // The Readers page: Join requests, Readers being set up, and what is Shared with each.
+  readers: async (page, reader) => {
+    await page.goto(reader.url + '/readers', { waitUntil: 'networkidle' });
+    await page.locator('#requests > *').first().waitFor();
+    await page.locator('#ready > *').first().waitFor();
+  },
+  // A Reader part-way through being set up. reader-two asks, an Admin
+  // Approves, and the set-up waits at the Grimmory folder only a person makes.
+  approving: async (page, reader) => {
+    const two = origin(port('E2E_READER_TWO_PORT', 18103));
+    const asked = await (await page.request.get(two + '/api/setup')).json();
+    if (asked.state === 'none') await page.request.post(two + '/join', { form: { csrf: asked.csrf }, headers: { Origin: two } });
+    await page.goto(reader.url + '/readers', { waitUntil: 'networkidle' });
+    const row = page.locator('article[data-reader="reader-two"]');
+    await row.first().waitFor();
+    if (await row.locator('button[data-do="approve"]').count()) await row.locator('button[data-do="approve"]').click();
+    // a step that waits for a person carries a control
+    await page.locator('#approving article[data-reader="reader-two"] .steps button').first().waitFor({ timeout: 60000 });
+    await page.locator('#setting').scrollIntoViewIfNeeded();
+  },
+  // What a person sees between asking to join and being set up.
+  setup: async (page, reader) => {
+    await page.goto(reader.url + '/', { waitUntil: 'networkidle' });
+  },
+  // A Book's Share sheet, from the Book pulled off the shelf.
+  share: async (page, reader) => {
+    await page.goto(reader.url + '/', { waitUntil: 'networkidle' });
+    await page.locator('.face.big .cv').first().click();
+    await page.locator('#pull.on').waitFor();
+    await page.locator('#pull [data-share]').click();
+    await page.locator('.s-body .s-list, .s-body .s-note').first().waitFor();
+    await page.waitForFunction(() => !/Reading what is Shared/.test(document.querySelector('.s-body').textContent));
+  },
+  // The Notices, open from the corner of the bookcase.
+  notices: async (page, reader) => {
+    await page.goto(reader.url + '/', { waitUntil: 'networkidle' });
+    await page.locator('.n-open').click();
+    await page.locator('#notices.open').waitFor();
+  },
+  // The app's own reader on the first Book with a Read control.
+  reader: async (page, reader, run) => {
+    await page.goto(reader.url + '/', { waitUntil: 'networkidle' });
+    // the open reader sends the Reader's place as it goes, so the network is not waited on until it is closed
+    run.reading = true;
+    await page.waitForFunction(() => navigator.serviceWorker.controller);
+    let read = page.locator('a.tab[data-read]').first();
+    if (!await read.count()) {
+      // a Book outside a Series: its Read control is on the Book pulled off the shelf
+      for (const cover of await page.locator('.bay [data-id][data-open], .bay [data-id] [data-open]').all()) {
+        await cover.scrollIntoViewIfNeeded(); await cover.click();
+        await page.locator('#pull.on').waitFor();
+        read = page.locator('#pull a[data-read]').first();
+        if (await read.count()) break;
+        await page.keyboard.press('Escape');
+        await page.locator('#pull.on').waitFor({ state: 'detached' }).catch(() => {});
+      }
+    }
+    if (!await read.count()) throw new Error('no Book on the bookcase has a Read control');
+    await read.click();
+    await page.locator('#reader:not([hidden]) iframe').waitFor();
+    await page.waitForFunction(() => { try { return document.querySelector('#reader iframe').contentDocument.body.textContent.length > 50; } catch (e) { return false; } });
+  },
+  contents: async (page) => {
+    await page.locator('#reader .r-top [data-r="contents"]').click();
+    await page.locator('#reader [data-sheet="contents"]').waitFor();
+  },
+  text: async (page) => {
+    await page.locator('#reader .r-sheet:not([hidden]) [data-r="shut"]').first().click();
+    await page.locator('#reader .r-top [data-r="text"]').click();
+    await page.locator('#reader [data-sheet="text"]').waitFor();
+  },
+  // The Book kept on the device.
+  'read-saved': async (page) => {
+    await page.locator('.r-save [data-r="save"]').click();
+    await page.locator('.r-save[data-mode="saved"]').waitFor({ timeout: 30000 });
+    await page.locator('.r-save').scrollIntoViewIfNeeded();
+  },
+  // Not pictured: the Saved copy is removed and the reader closed, so the next pass starts as this one did.
+  'read-done': async (page, reader, run) => {
+    run.reading = false;
+    await page.locator('.r-save [data-r="unsave"]').click();
+    await page.locator('.r-save [data-r="save"]').waitFor();
+    await page.locator('#reader .r-sheet:not([hidden]) [data-r="shut"]').first().click();
+    await page.locator('#reader [data-r="quit"]').first().click();
+    await page.locator('#reader').waitFor({ state: 'hidden' });
+  },
   // The sign-in trial page for a phone.
   trial: async (page, reader) => {
     await page.goto(reader.url + '/trial', { waitUntil: 'networkidle' });
@@ -147,6 +244,12 @@ function measure({ COVER, WIDEST, expect }) {
   const at = (r) => `${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`;
 
   if (document.documentElement.scrollWidth > innerWidth + 1) wrong.push(`the page scrolls sideways (${document.documentElement.scrollWidth}px in ${innerWidth}px)`);
+  // the Readers page hides what runs past its edge, so each control is looked at
+  for (const e of document.querySelectorAll('#readers button, #readers select, #readers label')) {
+    const r = e.getBoundingClientRect();
+    if (r.width && (r.right > innerWidth + 1 || r.left < -1)) wrong.push(`Readers control "${(e.innerText || e.getAttribute('aria-label') || e.tagName).trim().slice(0, 30)}" runs off the screen (${Math.round(r.left)} to ${Math.round(r.right)} of ${innerWidth}px)`);
+    if (r.width && r.height < 43.5) wrong.push(`Readers control "${(e.innerText || e.tagName).trim().slice(0, 30)}" is ${Math.round(r.height)}px high: smaller than 44px`);
+  }
 
   // one shape for every cover: on the case, pulled out, and drawn on the older pages
   const covers = [...document.querySelectorAll('.face .cv, .p-cv, .cover')].filter(shown);
@@ -215,10 +318,12 @@ function measure({ COVER, WIDEST, expect }) {
 const readers = [
   // The seed gives these two a Book in progress held as an ebook too, which
   // has a Book cover, and one held only as an audiobook, whose cover is square.
-  { name: 'admin-reader', about: 'an Admin', url: origin(port('E2E_ADMIN_PORT', 18101)), steps: ['home', 'workshop'], expect: 'both' },
+  { name: 'admin-reader', about: 'an Admin', url: origin(port('E2E_ADMIN_PORT', 18101)), steps: ['home', 'workshop', 'readers', 'approving', 'share', 'notices'], expect: 'both' },
   { name: 'reader-one', about: 'the existing Reader', url: origin(port('E2E_READER_ONE_PORT', 18102)), steps: ['home', 'workshop', ...player, 'trial'], expect: 'both', relay: port('E2E_RELAY_PORT', 18192) },
-  { name: 'reader-two', about: 'signed in, no Service accounts', url: origin(port('E2E_READER_TWO_PORT', 18103)), steps: ['home'] },
+  { name: 'reader-two', about: 'asked to join, being set up', url: origin(port('E2E_READER_TWO_PORT', 18103)), steps: ['setup'] },
   { name: 'young-reader', about: 'signed in, no Service accounts', url: origin(port('E2E_YOUNG_READER_PORT', 18104)), steps: ['home'] },
+  // Left out until an Admin has Approved them (see `ready` in main).
+  { name: 'new-reader', about: 'Approved, with an ebook Shared', url: origin(port('E2E_NEW_READER_PORT', 18105)), steps: ['home', 'notices', 'reader', 'contents', 'text', 'read-saved', 'read-done'], needs: 'ready' },
 ];
 
 // A running hub is looked at as the one Reader whose session LIVE_STATE holds.
@@ -233,8 +338,8 @@ const sizes = {
 const schemes = ['light', 'dark'];
 
 // Let fonts, images and late layout finish before the picture is taken.
-async function settle(page) {
-  await page.waitForLoadState('networkidle');
+async function settle(page, idle = true) {
+  if (idle) await page.waitForLoadState('networkidle');
   await page.evaluate(async () => {
     await document.fonts.ready;
     await Promise.all([...document.images].filter((i) => !i.complete)
@@ -256,12 +361,19 @@ async function main() {
     if (!playwright[name]) throw new Error(`unknown browser ${name}`);
     const browser = await playwright[name].launch(name === 'chromium' ? { args: ['--no-sandbox'] } : {});
     for (const seeded of chosen) for (const [size, device] of Object.entries(sizes)) for (const scheme of schemes) {
+      if (seeded.needs) {
+        const state = await fetch(seeded.url + '/api/setup').then((r) => r.json()).then((b) => b.state, () => '');
+        if (state !== seeded.needs) {
+          if (size === 'phone' && scheme === 'light') console.log(`SKIP ${name}/${seeded.name}: the hub has not set them up (${state || 'no answer'}); see e2e/README.md`);
+          continue;
+        }
+      }
       const link = seeded.relay ? relay(+seeded.relay, +new URL(seeded.url).port) : null;
       const reader = link ? { ...seeded, url: origin(seeded.relay) } : seeded;
       if (link) await link.up();
       // what the player steps share: the Book being played, and the way to and from the hub
       const run = {
-        away: false,
+        away: false, reading: false,
         cut: async () => { run.away = true; await link.down(); },
         mend: async (page) => { await link.up(); await page.reload({ waitUntil: 'networkidle' }); run.away = false; },
         // the Book may stand along the shelf: bring its Listen into reach, tap it, and let the shelf run back
@@ -299,17 +411,19 @@ async function main() {
       // A stream the player let go of, or a place it was sending when the page
       // was left, is a request given up, not one that failed.
       const givenUp = (r) => /^\/api\/listen\/[^/]+\/(stream|progress)$/.test(new URL(r.url()).pathname) && /ERR_ABORTED|cancelled/.test(r.failure()?.errorText || '');
-      page.on('requestfailed', (r) => { if (!run.away && !givenUp(r)) note(`request failed: ${r.method()} ${r.url()} (${r.failure()?.errorText})`); });
+      // Chromium also calls a request aborted when its answer came and the page had no use for the body.
+      const answered = async (r) => /ERR_ABORTED/.test(r.failure()?.errorText || '') && !!(await r.response().catch(() => null));
+      page.on('requestfailed', async (r) => { if (!run.away && !givenUp(r) && !await answered(r)) note(`request failed: ${r.method()} ${r.url()} (${r.failure()?.errorText})`); });
       page.on('response', (r) => { if (r.status() >= 400 && !noCover(r.url(), r.status())) note(`${r.status()} from ${r.request().method()} ${r.url()}`); });
 
       for (const step of reader.steps) {
         try {
           await steps[step](page, reader, run);
-          if (!run.away) await settle(page); else await page.waitForTimeout(1500);
+          if (!run.away) await settle(page, !run.reading); else await page.waitForTimeout(1500);
           const file = path.join(out, name, `${reader.name}-${step}-${size}-${scheme}.png`);
           fs.mkdirSync(path.dirname(file), { recursive: true });
           for (const what of await page.evaluate(measure, { COVER, WIDEST, expect: step === 'home' ? reader.expect : '' })) note(`${step}: ${what}`);
-          if (step === 'kept') continue;   // nothing new to see: the same bar, played from the Saved copy
+          if (step === 'kept' || step === 'read-done') continue;   // nothing new to see
           if (live && !await page.locator('#case').count()) note(`${step}: the bookcase is not there; the session in LIVE_STATE is probably signed out`);
           // on a running hub, say how many Books facing out still show the cover the page drew
           if (live) {
