@@ -401,7 +401,17 @@ func shareFixture(t *testing.T) (*Server, *store.Store, *fakeServices) {
 		ABSAccount: "user-one", GrimmoryAccount: "5", ABSLibrary: "lib-one", GrimmoryLibrary: "2"})
 	saveReader(t, db, store.ReaderRecord{Reader: "reader-two", Name: "Reader Two", State: store.ReaderReady,
 		ABSAccount: "reader-two", GrimmoryAccount: "reader-two"})
+	// An Admin has marked the household's library in each Service.
+	markHousehold(t, db, absID, "lib-house")
+	markHousehold(t, db, grimmoryID, "1")
 	return h, db, fake
+}
+
+func markHousehold(t *testing.T, db *store.Store, source, library string) {
+	t.Helper()
+	if err := db.MarkHousehold(t.Context(), source, library, true, "test-admin", time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func saveReader(t *testing.T, db *store.Store, record store.ReaderRecord) {

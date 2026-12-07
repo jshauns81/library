@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jshauns81/library/hub/adapters"
 	"github.com/jshauns81/library/hub/store"
@@ -46,6 +47,9 @@ const (
 	// shareWhyExplicit: an audiobook Audiobookshelf marks explicit, wanted
 	// for a young Reader. It stays hidden until one of the two marks goes.
 	shareWhyExplicit = "explicit"
+	// shareWhyWide: the Reader's Audiobookshelf user is not an ordinary
+	// user, so the hub does not narrow it and it opens whatever it opened.
+	shareWhyWide = "wide_account"
 )
 
 // shareTagKey derives the key the tags are made with from the vault's own,
@@ -98,6 +102,10 @@ type shareWorld struct {
 	matches   map[int][]store.BookMatch
 	shares    []store.Share
 	items     map[int64][]store.ShareItem
+	// marked holds the libraries an Admin marked as the household's, and
+	// roots the folder of each Service that holds the Personal libraries.
+	marked map[libraryKey]bool
+	roots  map[string]string
 }
 
 func (h *Server) shareWorld(ctx context.Context) (*shareWorld, error) {
@@ -148,7 +156,13 @@ func (h *Server) shareWorld(ctx context.Context) (*shareWorld, error) {
 	for _, item := range items {
 		w.items[item.ShareID] = append(w.items[item.ShareID], item)
 	}
+	if w.marked, err = h.db.HouseholdLibraries(ctx); err != nil {
+		return nil, err
+	}
 	w.libraries = h.sharing.knownLibraries()
+	if h.sharing != nil {
+		w.roots = h.sharing.roots
+	}
 	return w, nil
 }
 
@@ -158,14 +172,51 @@ func (w *shareWorld) ready(reader string) (store.ReaderRecord, bool) {
 	return record, found && record.State == store.ReaderReady
 }
 
-// household reports whether a library is the household's: not a Reader's
-// Personal library and not a Share library.
+// household reports whether a library is the household's: one an Admin
+// marked as such. A mark never makes a Reader's Personal library, a Share
+// library or a library under the Personal libraries' folder the household's.
 func (w *shareWorld) household(source, library string) bool {
-	if library == "" || w.personal[libraryKey{source, library}] != "" {
-		return false
+	return w.marked[libraryKey{source, library}] && w.markable(source, library) == ""
+}
+
+// Why a library cannot be marked as the household's.
+const (
+	shareNotPersonal = "personal"
+	shareNotShare    = "share_library"
+	shareNotRoot     = "personal_folder"
+	shareNotKnown    = "not_known"
+)
+
+// markable says why a library can never be the household's, or "" when an
+// Admin may mark it.
+func (w *shareWorld) markable(source, library string) string {
+	key := libraryKey{source, library}
+	if library == "" {
+		return shareNotKnown
 	}
-	_, share := w.shareLibs[library]
-	return source != grimmoryID || !share
+	if w.personal[key] != "" {
+		return shareNotPersonal
+	}
+	if _, share := w.shareLibs[library]; source == grimmoryID && share {
+		return shareNotShare
+	}
+	root := w.roots[source]
+	if root == "" {
+		return ""
+	}
+	// Its folders say whether it lies with the Personal libraries. A library
+	// its Service has not named since the hub started is not known to lie
+	// anywhere else.
+	known, named := w.libraries[key]
+	if !named || len(known.paths) == 0 {
+		return shareNotKnown
+	}
+	for _, folder := range known.paths {
+		if under(path.Clean(root), path.Clean(folder)) {
+			return shareNotRoot
+		}
+	}
+	return ""
 }
 
 // householdLibraries lists the household's libraries: every one a Service
@@ -219,6 +270,12 @@ func (w *shareWorld) bookCopies(book int, format string) []store.LibraryCopy {
 	}
 	slices.SortFunc(copies, func(a, b store.LibraryCopy) int { return strings.Compare(a.ItemID, b.ItemID) })
 	return copies
+}
+
+// heldBefore reports whether the household held a copy of one Format of a
+// Book at a time: one of its copies was first listed at or before it.
+func (w *shareWorld) heldBefore(book int, format string, at time.Time) bool {
+	return slices.ContainsFunc(w.bookCopies(book, format), func(copy store.LibraryCopy) bool { return !copy.FirstSeen.After(at) })
 }
 
 // caseCopyRef reads the copy a case id names: a Book the hub has not tied
@@ -372,25 +429,36 @@ func (h *Server) bookTitle(ctx context.Context, book int) string {
 	return caseTitle(entry.Title)
 }
 
-// absUser finds the Audiobookshelf user the hub set up for a Reader. A user
-// that administers Audiobookshelf is never one: the hub does not narrow what
-// an administrator may open.
-func absUser(users []adapters.ABSUser, record store.ReaderRecord) (adapters.ABSUser, bool) {
-	pick := func(match func(adapters.ABSUser) bool) (adapters.ABSUser, bool) {
+// What absUser made of a Reader.
+const (
+	absUserNone  = iota // no user, or more than one, answers to the Reader
+	absUserFound        // an ordinary user the hub narrows
+	absUserWide         // a user that is not an ordinary one: the hub leaves it as it is
+)
+
+// absUser finds the Audiobookshelf user the hub set up for a Reader. Only
+// an ordinary user is narrowed: one that administers Audiobookshelf, or is
+// of any other type, is returned as absUserWide and never changed, and the
+// Sharing page says so.
+func absUser(users []adapters.ABSUser, record store.ReaderRecord) (adapters.ABSUser, int) {
+	pick := func(match func(adapters.ABSUser) bool) (adapters.ABSUser, int) {
 		var found []adapters.ABSUser
 		for _, user := range users {
 			if match(user) {
 				found = append(found, user)
 			}
 		}
-		if len(found) != 1 || found[0].Type != "user" {
-			return adapters.ABSUser{}, false
+		if len(found) != 1 {
+			return adapters.ABSUser{}, absUserNone
 		}
-		return found[0], true
+		if found[0].Type != "user" {
+			return found[0], absUserWide
+		}
+		return found[0], absUserFound
 	}
 	if record.ABSAccount != "" {
-		if user, ok := pick(func(user adapters.ABSUser) bool { return user.ID == record.ABSAccount }); ok {
-			return user, true
+		if user, state := pick(func(user adapters.ABSUser) bool { return user.ID == record.ABSAccount }); state != absUserNone {
+			return user, state
 		}
 		return pick(func(user adapters.ABSUser) bool { return strings.EqualFold(user.Username, record.ABSAccount) })
 	}

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"slices"
@@ -63,7 +64,8 @@ func TestAnAskedBookIsSharedAndToldOnceWhenItArrives(t *testing.T) {
 		t.Fatalf("Shared before the Book arrived: %+v", shares)
 	}
 
-	// The ebook arrives in the household library and its Match turns Owned.
+	// Later, the ebook arrives in the household library and its Match turns Owned.
+	fake.later(time.Hour)
 	fake.grimBooks = append(fake.grimBooks, &fakeGrimBook{17, 1, "/books/Quill/Short/Little/little.epub"})
 	matches := []store.BookMatch{
 		{BookID: 101, ItemID: "11", Ebook: "owned", Provenance: "isbn_asin"}, {BookID: 104, ItemID: "12", Ebook: "owned", Provenance: "isbn_asin"},
@@ -111,8 +113,11 @@ func TestAnAskedBookIsSharedAndToldOnceWhenItArrives(t *testing.T) {
 	h.workers.Wait()
 }
 
-func TestAnAskForABookTheHouseholdHoldsIsSharedAtOnce(t *testing.T) {
+// S2. Asking does not open a Book the household already holds: the ask
+// waits for an Admin, who shares it with the ordinary control.
+func TestAnAskForABookTheHouseholdHoldsWaitsForAnAdmin(t *testing.T) {
 	h, db, fake, calls := askFixture(t)
+	fake.later(time.Hour)
 	if code := caseRequest(t, h, http.MethodPost, "/case/ask", "reader-two", false, url.Values{"book": {"h104"}}).Code; code != http.StatusNoContent {
 		t.Fatalf("ask = %d", code)
 	}
@@ -122,16 +127,177 @@ func TestAnAskForABookTheHouseholdHoldsIsSharedAtOnce(t *testing.T) {
 			t.Errorf("LazyLibrarian was asked for an ebook the household holds: %s", call)
 		}
 	}
-	pass(t, h, fake)
-	pass(t, h, fake)
-	if got := hereFor(t, h, "reader-two", false, []store.BookMatch{{BookID: 104, Source: grimmoryID, ItemID: "12", Ebook: "owned"}}); len(got) != 1 {
-		t.Errorf("the Book is not here for the Reader who asked: %v", got)
+	fake.later(time.Hour)
+	for range 3 {
+		if wrote := pass(t, h, fake); len(wrote) != 0 {
+			t.Errorf("a pass after the ask wrote %v", wrote)
+		}
 	}
-	if !noticed(t, db, "reader-two", "book_here", "h104:ebook") {
-		t.Error("the Reader was not told")
+	if shares, err := db.Shares(t.Context()); err != nil || len(shares) != 0 {
+		t.Fatalf("the ask Shared a Book the household held: %+v, %v", shares, err)
+	}
+	if ebookHere(t, h, "reader-two", "12") {
+		t.Error("the Book is here for the Reader who asked for it")
+	}
+	if told(t, db, "reader-two", "book_here", "h104:ebook") != 0 {
+		t.Error("the Reader was told the Book is here")
+	}
+
+	// An Admin sees who asked: on the Sharing page, on the Book's Share sheet and under the Reader.
+	want := waitingAsk{Reader: "reader-two", Name: "Reader Two", Book: "h104", Title: h.bookTitle(t.Context(), 104), Format: formatEbook}
+	if want.Title == "" {
+		t.Fatal("the fixture names no Book 104")
+	}
+	page := sharingPageOf(t, h)
+	if !strings.Contains(page, "Ebook, asked for by Reader Two") || !strings.Contains(page, `name="book" value="h104"`) || strings.Contains(page, "Nothing is waiting.") {
+		t.Error("the Sharing page does not show the ask")
+	}
+	if view := shareSheet(t, h, "book=h104"); len(view.Asks) != 1 || view.Asks[0] != want {
+		t.Errorf("the Book's sheet says %+v was asked for, want %+v", view.Asks, want)
+	}
+	if view := readerSheet(t, h, "reader-two"); len(view.Asks) != 1 || view.Asks[0] != want {
+		t.Errorf("the Reader's asks = %+v", view.Asks)
+	}
+	if view := readerSheet(t, h, "reader-one"); len(view.Asks) != 0 {
+		t.Errorf("another Reader's asks = %+v", view.Asks)
+	}
+	if view := shareSheet(t, h, "book=h900"); len(view.Asks) != 0 {
+		t.Errorf("another Book's asks = %+v", view.Asks)
+	}
+
+	// The page's own Share button is the ordinary give.
+	response := caseRequest(t, h, http.MethodPost, "/share/give", "test-admin", true,
+		url.Values{"reader": {"reader-two"}, "kind": {"book"}, "format": {"ebook"}, "book": {"h104"}, "back": {"1"}})
+	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/share/" {
+		t.Fatalf("the page's Share = %d to %q", response.Code, response.Header().Get("Location"))
+	}
+	select {
+	case <-h.sharing.wake:
+	default:
+		t.Error("the page's Share did not ask for a pass")
+	}
+	pass(t, h, fake)
+	pass(t, h, fake)
+	if !ebookHere(t, h, "reader-two", "12") {
+		t.Error("the Book an Admin Shared is not here for the Reader")
+	}
+	if page = sharingPageOf(t, h); !strings.Contains(page, "Nothing is waiting.") {
+		t.Error("the ask an Admin answered still waits")
+	}
+	if view := shareSheet(t, h, "book=h104"); len(view.Asks) != 0 {
+		t.Errorf("the sheet still says %+v was asked for", view.Asks)
 	}
 	h.series.refreshes.Add(1)
 	h.workers.Wait()
+}
+
+// S3. One Reader asks for only so much.
+func TestAReaderAsksForOnlySoManyBooks(t *testing.T) {
+	refused := func(t *testing.T, h *Server, target string, form url.Values, code string) {
+		t.Helper()
+		response := caseRequest(t, h, http.MethodPost, target, "reader-two", false, form)
+		var body struct{ Error, Message string }
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || response.Code != http.StatusTooManyRequests ||
+			body.Error != code || body.Message == "" || !strings.HasPrefix(response.Header().Get("Content-Type"), "application/json") {
+			t.Fatalf("POST %s %v = %d %s, want 429 %s with a message", target, form, response.Code, response.Body, code)
+		}
+		select {
+		case <-h.sharing.wake:
+			t.Error("a refused ask asked for a pass")
+		default:
+		}
+	}
+	untouched := func(t *testing.T, h *Server, db *store.Store, calls *lazyCalls, asked int) {
+		t.Helper()
+		if seen := calls.list(); len(seen) != 0 {
+			t.Errorf("a refused ask reached LazyLibrarian: %v", seen)
+		}
+		if got := askedBooks(t, db, "reader-two"); len(got) != asked {
+			t.Errorf("a refused ask was kept: %d asks, want %d", len(got), asked)
+		}
+		if follows, err := db.ReaderFollows(t.Context(), "reader-two"); err != nil || len(follows) != 0 {
+			t.Errorf("a refused ask followed %v, %v", follows, err)
+		}
+		h.series.refreshes.Add(1)
+		h.workers.Wait()
+	}
+	fill := func(t *testing.T, db *store.Store, count int, at time.Time, answered bool) {
+		t.Helper()
+		for book := 5001; book <= 5000+count; book++ {
+			if err := db.AddBookAsk(t.Context(), store.BookAsk{Reader: "reader-two", BookID: book, AskedAt: at}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		asks, err := db.BookAsksBy(t.Context(), "reader-two")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ask := range asks {
+			for _, format := range []string{formatEbook, formatAudiobook} {
+				if answered {
+					if err := db.StampBookAsk(t.Context(), ask.ID, format, at); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		}
+	}
+
+	t.Run("open asks", func(t *testing.T) {
+		h, db, fake, calls := askFixture(t)
+		fill(t, db, askMostOpen, fake.now.Add(-72*time.Hour), false)
+		refused(t, h, "/case/ask", url.Values{"book": {"h105"}, "series": {"17"}}, "too_many_asks")
+		refused(t, h, "/case/ask-series", url.Values{"series": {"17"}}, "too_many_asks")
+		untouched(t, h, db, calls, askMostOpen)
+	})
+	t.Run("asks in a day", func(t *testing.T) {
+		h, db, fake, calls := askFixture(t)
+		fill(t, db, askMostDaily, fake.now.Add(-time.Hour), true)
+		refused(t, h, "/case/ask", url.Values{"book": {"h105"}, "series": {"17"}}, "too_many_today")
+		refused(t, h, "/case/ask-series", url.Values{"series": {"17"}}, "too_many_today")
+		untouched(t, h, db, calls, askMostDaily)
+		// A day later they may ask again.
+		fake.later(24 * time.Hour)
+		if code := caseRequest(t, h, http.MethodPost, "/case/ask", "reader-two", false, url.Values{"book": {"h105"}}).Code; code != http.StatusNoContent {
+			t.Errorf("an ask a day later = %d", code)
+		}
+		h.series.refreshes.Add(1)
+		h.workers.Wait()
+	})
+	t.Run("a Series that would pass the limit", func(t *testing.T) {
+		h, db, fake, calls := askFixture(t)
+		// Series 17 has two novels: one more than the day has left.
+		fill(t, db, askMostDaily-1, fake.now.Add(-time.Hour), true)
+		refused(t, h, "/case/ask-series", url.Values{"series": {"17"}}, "too_many_today")
+		untouched(t, h, db, calls, askMostDaily-1)
+	})
+	t.Run("the same Book again", func(t *testing.T) {
+		h, db, fake, calls := askFixture(t)
+		form := func() url.Values { return url.Values{"book": {"h105"}} }
+		if code := caseRequest(t, h, http.MethodPost, "/case/ask", "reader-two", false, form()).Code; code != http.StatusNoContent {
+			t.Fatalf("ask = %d", code)
+		}
+		<-h.sharing.wake
+		// Once more is let through, as when LazyLibrarian did not answer the first time.
+		if code := caseRequest(t, h, http.MethodPost, "/case/ask", "reader-two", false, form()).Code; code != http.StatusNoContent {
+			t.Fatalf("ask again = %d", code)
+		}
+		<-h.sharing.wake
+		before := len(calls.list())
+		refused(t, h, "/case/ask", form(), "asked_already")
+		if after := len(calls.list()); after != before {
+			t.Errorf("an ask repeated at once reached LazyLibrarian %d more times", after-before)
+		}
+		fake.later(askAgainAfter)
+		if code := caseRequest(t, h, http.MethodPost, "/case/ask", "reader-two", false, form()).Code; code != http.StatusNoContent {
+			t.Errorf("ask again after a while = %d", code)
+		}
+		if got := askedBooks(t, db, "reader-two"); !slices.Equal(got, []int{105}) {
+			t.Errorf("asked = %v", got)
+		}
+		h.series.refreshes.Add(1)
+		h.workers.Wait()
+	})
 }
 
 func TestOnlyAReaderTheHubSetUpAndNotYoungAsks(t *testing.T) {
