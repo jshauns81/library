@@ -640,6 +640,7 @@ func TestListenManifest(t *testing.T) {
 	single := bytes.Repeat([]byte("audio"), 200)
 	fake.addBook("item-1", "account-1", "audio/mp4", "aac", single)
 	h := newListenServer(t, fake, config{})
+	h.listen.now = func() time.Time { return time.UnixMilli(1765000600123) }
 
 	response := listenGet(h, "reader-one", "/api/listen/item-1")
 	if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "application/json" ||
@@ -650,7 +651,7 @@ func TestListenManifest(t *testing.T) {
 	etag := streamETag([]adapters.ABSFile{{Ino: "901", Size: int64(len(single)), ModifiedMs: 1764000000000}})
 	want := fmt.Sprintf(`{"item":"item-1","title":"Cinnamon Ash","author":"Wren Calloway","cover":"/covers/cabs:item-1",
 		"duration":60,"chapters":[{"start":0,"end":60,"title":"One"},{"start":60,"end":60,"title":"Two"}],
-		"position":0,"finished":false,"updated":0,
+		"position":0,"finished":false,"updated":0,"now":1765000600123,
 		"stream":{"state":"ready","url":"/api/listen/item-1/stream?v=%s","size":1000,"type":"audio/mp4","etag":%q},
 		"csrf":%q}`, etag, etag, h.csrfToken(reader{Username: "reader-one"}))
 	var got, expected any
@@ -761,32 +762,111 @@ func TestListenProgressNewerWins(t *testing.T) {
 		}
 	})
 
+	stamp := func(lastUpdate int64) {
+		fake.mutex.Lock()
+		fake.progress["account-1 item-1"]["lastUpdate"] = lastUpdate
+		fake.mutex.Unlock()
+	}
+	aged := func(position string, at, age int64) url.Values {
+		values := form(position, at, "0")
+		values.Set("age", fmt.Sprint(age))
+		return values
+	}
+
 	t.Run("a newer record in Audiobookshelf is kept", func(t *testing.T) {
-		// The stand-in stamped the last write at its own clock; this position is older.
-		got := post(t, form("40", fake.now-1, "0"))
+		// The stand-in stamped the last write at its own clock; this position
+		// was reached more than the tolerance before that, somewhere else.
+		got := post(t, form("40", fake.now-progressTolerance.Milliseconds()-1, "0"))
 		if *got.Applied || got.Position != 12.5 || got.Updated != fake.now || len(fake.written()) != 1 {
 			t.Errorf("answer = %+v after %d writes", got, len(fake.written()))
 		}
-		// One reached at that moment or later replaces it.
-		got = post(t, form("40", fake.now, "1"))
+		// One reached within the tolerance of that moment, or later, replaces it.
+		got = post(t, form("40", fake.now-progressTolerance.Milliseconds(), "1"))
 		if !*got.Applied || got.Position != 40 || !got.Finished || len(fake.written()) != 2 || fake.written()[1]["isFinished"] != true {
 			t.Errorf("answer = %+v after %d writes", got, len(fake.written()))
 		}
 	})
 
+	t.Run("a device that says how long ago is not asked the time", func(t *testing.T) {
+		stamp(now - 10000)
+		// Recorded twenty seconds ago, whatever the device's clock says.
+		for _, at := range []int64{1, now - 1000, now + 3600000} {
+			if got := post(t, aged("20", at, 20000)); *got.Applied || got.Position != 40 || got.Updated != now-10000 {
+				t.Errorf("at %d: answer = %+v", at, got)
+			}
+		}
+		// Recorded a second ago, by a device whose clock is years behind.
+		if got := post(t, aged("20", 1, 1000)); !*got.Applied || got.Position != 20 || len(fake.written()) != 3 {
+			t.Errorf("answer = %+v after %d writes", got, len(fake.written()))
+		}
+		// With an age the device's own time is not needed at all.
+		bare := aged("21", 1, 0)
+		bare.Del("at")
+		if got := post(t, bare); !*got.Applied || got.Position != 21 || len(fake.written()) != 4 {
+			t.Errorf("with no time: answer = %+v after %d writes", got, len(fake.written()))
+		}
+		for _, age := range []string{"-1", "1.5", "soon", "9223372036854775808"} {
+			values := form("22", now, "0")
+			values.Set("age", age)
+			if got := listenPost(h, "reader-one", "item-1", values, origin); got.Code != http.StatusBadRequest || listenCode(t, got) != "invalid" {
+				t.Errorf("age %q = %d %s", age, got.Code, got.Body)
+			}
+		}
+		if len(fake.written()) != 4 {
+			t.Error("a refused age was written")
+		}
+	})
+
+	t.Run("two saves in quick succession both land", func(t *testing.T) {
+		// Audiobookshelf stamped the first save a moment after the device
+		// recorded the second.
+		stamp(now + 2000)
+		if got := post(t, aged("30", now, 0)); !*got.Applied || got.Position != 30 || len(fake.written()) != 5 {
+			t.Errorf("answer = %+v after %d writes", got, len(fake.written()))
+		}
+		// A later record of the same place is no disagreement.
+		stamp(now + 60000)
+		if got := post(t, aged("30.9", now, 0)); !*got.Applied || len(fake.written()) != 6 {
+			t.Errorf("the same place: answer = %+v after %d writes", got, len(fake.written()))
+		}
+		stamp(now + 60000)
+		if got := post(t, aged("35", now, 0)); *got.Applied || got.Position != 30.9 || len(fake.written()) != 6 {
+			t.Errorf("another place: answer = %+v after %d writes", got, len(fake.written()))
+		}
+	})
+
 	t.Run("a clock that runs ahead does not outrank later records", func(t *testing.T) {
-		fake.mutex.Lock()
-		fake.progress["account-1 item-1"]["lastUpdate"] = now + 5
-		fake.mutex.Unlock()
+		stamp(now + progressTolerance.Milliseconds() + 1)
 		if got := post(t, form("50", now+3600000, "0")); *got.Applied {
 			t.Errorf("a position from the future was written: %+v", got)
 		}
-		fake.mutex.Lock()
-		fake.progress["account-1 item-1"]["lastUpdate"] = now
-		fake.mutex.Unlock()
+		stamp(now)
 		// A position past the end is held at the end.
-		if got := post(t, form("75", now+3600000, "0")); !*got.Applied || got.Position != 60 {
+		if got := post(t, form("75", now+3600000, "0")); !*got.Applied || got.Position != 60 || len(fake.written()) != 7 {
 			t.Errorf("answer = %+v", got)
+		}
+	})
+
+	t.Run("opening a finished Book does not start it again", func(t *testing.T) {
+		fake.mutex.Lock()
+		fake.progress["account-1 item-1"] = map[string]any{"currentTime": 60.0, "duration": 60.0, "progress": 1.0,
+			"isFinished": true, "lastUpdate": now - 86400000}
+		fake.mutex.Unlock()
+		for _, position := range []string{"0", "0.9"} {
+			for _, finished := range []string{"0", ""} {
+				values := aged(position, now, 0)
+				values.Set("finished", finished)
+				if got := post(t, values); *got.Applied || !got.Finished || got.Position != 60 || got.Updated != now-86400000 {
+					t.Errorf("position %s finished %q: answer = %+v", position, finished, got)
+				}
+			}
+		}
+		if len(fake.written()) != 7 {
+			t.Fatalf("a finished Book was written to %d times", len(fake.written())-7)
+		}
+		// Listening on from a real place in it is still saved.
+		if got := post(t, aged("30", now, 0)); !*got.Applied || got.Position != 30 || got.Finished || len(fake.written()) != 8 {
+			t.Errorf("a place in a finished Book: answer = %+v after %d writes", got, len(fake.written()))
 		}
 	})
 

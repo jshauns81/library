@@ -105,15 +105,24 @@ Read still opens Grimmory at `READER_HOST`.
 | Route | What the hub does |
 |---|---|
 | `GET /api/listen` | Says whether Listen is on and who is signed in, and gives a Reader token. |
-| `GET /api/listen/{item}` | Asks Audiobookshelf as the Reader for the Book and their place. Answers with chapters, length, place and how the Book will reach the player. |
+| `GET /api/listen/{item}` | Asks Audiobookshelf as the Reader for the Book and their place. Answers with chapters, length, place, the hub's clock and how the Book will reach the player. |
 | `GET /api/listen/{item}/stream` | Sends the audio, whole or one byte range. One file is relayed from Audiobookshelf with the range passed through. Several MP3 files are served from the joined file. |
-| `POST /api/listen/{item}/progress` | Saves the Reader's place to Audiobookshelf, unless Audiobookshelf holds a newer one, which is sent back instead. |
+| `POST /api/listen/{item}/progress` | Saves the Reader's place to Audiobookshelf, unless Audiobookshelf holds a newer and different one, which is sent back instead. |
 
 A Book that Audiobookshelf refuses the Reader answers 404, the same as one that does not exist. A GET under
 `/api/listen` can make a key or start a join, so one whose `Sec-Fetch-Site` header says `cross-site` answers 403
 `cross_site`; a request with no such header is let in. The stream carries a
 version made from each file's ID, size and modification time. A request for an older version answers 409, and the
 page starts again from the current files. The server's 10-second write limit is lifted for the stream alone.
+
+**Which place wins.** The page sends each place with its age: the milliseconds between recording it and sending it,
+counted on the device. The hub takes the age from its own clock, so a device whose clock is wrong changes nothing.
+A page that sends no age sends its own time, which the hub holds to its clock. Audiobookshelf's place is kept only
+when Audiobookshelf took it more than 5 seconds after the device recorded its own and the two are more than 1 second
+apart. The 5 seconds cover the clocks of the hub and Audiobookshelf and two saves made a moment apart. A place within
+1 second of the start is never written to a finished Book unless it is sent as finished: opening a finished Book
+must not start it again. The manifest carries the hub's clock as `now`, so the page can put its own times beside
+Audiobookshelf's.
 
 **Sealed credentials.** The `reader_credentials` table has one row for each Reader and Service: the Reader's sign-on
 username in lower case, the Service (`abs` today), the Service's user ID, the key's ID there, the sealed key and two

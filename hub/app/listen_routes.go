@@ -25,8 +25,11 @@ type listenManifest struct {
 	Position float64         `json:"position"`
 	Finished bool            `json:"finished"`
 	Updated  int64           `json:"updated"`
-	Stream   listenStream    `json:"stream"`
-	CSRF     string          `json:"csrf"`
+	// Now is the hub's clock in milliseconds since the epoch, so the page
+	// can put its own times beside Updated.
+	Now    int64        `json:"now"`
+	Stream listenStream `json:"stream"`
+	CSRF   string       `json:"csrf"`
 }
 
 type listenChapter struct {
@@ -135,7 +138,7 @@ func (h *Server) serveListenManifest(w http.ResponseWriter, r *http.Request, who
 		Cover:    "/covers/" + caseCopyID(copyKey{absID, item}),
 		Duration: duration, Chapters: []listenChapter{},
 		Position: max(0, min(progress.CurrentTime, duration)), Finished: progress.Finished, Updated: progress.LastUpdate,
-		Stream: stream, CSRF: h.csrfToken(who)}
+		Now: l.now().UnixMilli(), Stream: stream, CSRF: h.csrfToken(who)}
 	for _, chapter := range book.Chapters {
 		manifest.Chapters = append(manifest.Chapters, listenChapter(chapter))
 	}
@@ -155,10 +158,22 @@ func listenDuration(book adapters.ABSBook) float64 {
 	return total
 }
 
-// serveListenProgress saves how far the Reader has listened. The device says
-// when the position was reached, and the newer record wins: a position
-// Audiobookshelf took after that moment, from this or any other player, is
-// kept and sent back instead.
+// A place is kept from Audiobookshelf only when Audiobookshelf took it more
+// than progressTolerance after the device recorded its own, and the two are
+// more than progressSame seconds apart. The tolerance covers the clocks of
+// the hub and Audiobookshelf and a save made a moment before another.
+const (
+	progressTolerance = 5 * time.Second
+	progressSame      = 1.0
+)
+
+// serveListenProgress saves how far the Reader has listened. The newer
+// record wins: a place Audiobookshelf took later, from this or any other
+// player, is kept and sent back instead.
+//
+// The device says when it recorded the place as an age: how many
+// milliseconds before sending. That needs no clock the hub can trust, only
+// one that counts. A device that sends no age sends its own time, at.
 func (h *Server) serveListenProgress(w http.ResponseWriter, r *http.Request, who reader, item string) {
 	l, ctx := h.listen, r.Context()
 	seconds := func(name string) (float64, bool) {
@@ -167,15 +182,28 @@ func (h *Server) serveListenProgress(w http.ResponseWriter, r *http.Request, who
 	}
 	position, okPosition := seconds("position")
 	length, okLength := seconds("duration")
-	at, err := strconv.ParseInt(r.PostForm.Get("at"), 10, 64)
 	finished := r.PostForm.Get("finished")
-	if !okPosition || !okLength || err != nil || at <= 0 || (finished != "" && finished != "0" && finished != "1") {
+	now := l.now().UnixMilli()
+	var recorded int64
+	var err error
+	if text := r.PostForm.Get("age"); text != "" {
+		var age int64
+		if age, err = strconv.ParseInt(text, 10, 64); err == nil && age < 0 {
+			err = strconv.ErrRange
+		}
+		recorded = now - age
+	} else {
+		var at int64
+		if at, err = strconv.ParseInt(r.PostForm.Get("at"), 10, 64); err == nil && at <= 0 {
+			err = strconv.ErrRange
+		}
+		// A device clock that runs ahead must not outrank every later record.
+		recorded = min(at, now)
+	}
+	if !okPosition || !okLength || err != nil || (finished != "" && finished != "0" && finished != "1") {
 		listenError(w, http.StatusBadRequest, "invalid")
 		return
 	}
-	// A device clock that runs ahead must not outrank every later record.
-	now := l.now().UnixMilli()
-	at = min(at, now)
 
 	type answer struct {
 		Applied  bool    `json:"applied"`
@@ -201,11 +229,16 @@ func (h *Server) serveListenProgress(w http.ResponseWriter, r *http.Request, who
 		if err != nil {
 			return err
 		}
-		if current.LastUpdate > at {
+		place := adapters.ABSProgress{CurrentTime: min(position, length), Duration: length, Finished: finished == "1"}
+		// Opening a finished Book sends its beginning as the place. That is
+		// not listening, and must not start the Book again.
+		reopened := current.Finished && !place.Finished && place.CurrentTime <= progressSame
+		newer := current.LastUpdate > recorded+progressTolerance.Milliseconds() &&
+			math.Abs(current.CurrentTime-place.CurrentTime) > progressSame
+		if reopened || newer {
 			result = answer{false, current.CurrentTime, current.Finished, current.LastUpdate}
 			return nil
 		}
-		place := adapters.ABSProgress{CurrentTime: min(position, length), Duration: length, Finished: finished == "1"}
 		place.Progress = place.CurrentTime / length
 		if err := abs.SaveProgress(ctx, item, place); err != nil {
 			return err
