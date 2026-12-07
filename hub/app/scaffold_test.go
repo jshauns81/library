@@ -377,3 +377,40 @@ func TestEveryPartIsOffWithoutSettings(t *testing.T) {
 		t.Errorf("the bookcase page: %d", response.Code)
 	}
 }
+
+// The image is built from the files the Dockerfile names one by one, so a
+// page embedded here and not named there builds in a checkout and not in
+// the image.
+func TestTheImageCopiesEveryEmbeddedFile(t *testing.T) {
+	dockerfile, err := os.ReadFile("../Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	embedded := 0
+	for _, source := range sources {
+		if strings.HasSuffix(source, "_test.go") {
+			continue
+		}
+		code, err := os.ReadFile(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for line := range strings.SplitSeq(string(code), "\n") {
+			name, found := strings.CutPrefix(line, "//go:embed ")
+			if !found || strings.HasPrefix(name, "assets/") {
+				continue // the assets are copied as a folder
+			}
+			embedded++
+			if !strings.Contains(string(dockerfile), " app/"+strings.TrimSpace(name)+" ") {
+				t.Errorf("%s embeds %s, which the Dockerfile does not copy", source, name)
+			}
+		}
+	}
+	if embedded < 7 {
+		t.Errorf("only %d embedded files were found", embedded)
+	}
+}
