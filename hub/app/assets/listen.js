@@ -475,6 +475,24 @@ async function saveBook() {
   drawSave(refused);
 }
 document.addEventListener('hoard:saved', e => { if (e.detail && e.detail.item === S.item) drawSave(); });
+/* A Listen control on the bookcase says when its Book is Saved: offline, that is
+   the Book that still opens. The bookcase redraws its controls, so they are
+   looked over again whenever it does. */
+function markSaved() {
+  document.querySelectorAll('a[data-listen]').forEach(a => {
+    const k = SV.peek(a.dataset.listen), on = !!(k && k.complete);
+    if (on === a.hasAttribute('data-saved')) return;
+    const name = a.getAttribute('aria-label');
+    a.toggleAttribute('data-saved', on);
+    if (name) a.setAttribute('aria-label', on ? name + ', Saved' : name.replace(/, Saved$/, ''));
+  });
+}
+if (SV) {
+  SV.ready.then(markSaved);
+  document.addEventListener('hoard:saved', markSaved);
+  const redrawn = new MutationObserver(markSaved);
+  [C, PULL].forEach(e => { if (e) redrawn.observe(e, { childList: true, subtree: true }); });
+}
 
 /* ───────── the sheet ───────── */
 const isOpen = () => P.classList.contains('open');
@@ -501,7 +519,7 @@ document.addEventListener('click', e => {
   if (!a || hub === 'off' || !ITEM.test(a.dataset.listen)) return;
   if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   e.preventDefault(); e.stopPropagation();
-  const pulled = a.closest('#pull'), title = pulled ? ($('h2', pulled) || {}).textContent : (a.getAttribute('aria-label') || '').replace(/^Listen /, '');
+  const pulled = a.closest('#pull'), title = pulled ? ($('h2', pulled) || {}).textContent : (a.getAttribute('aria-label') || '').replace(/^Listen /, '').replace(/, Saved$/, '');
   // a Book pulled off the shelf goes back, as it does when the Reader taps beside it
   const veil = document.getElementById('veil'); if (pulled && veil) veil.click();
   open(a.dataset.listen, a.href, title);

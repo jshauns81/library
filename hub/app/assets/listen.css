@@ -86,6 +86,11 @@
 /* the chapter being read: a gold edge and heavier words, so it does not rest on colour alone */
 .l-chs button[aria-current="true"]{box-shadow:inset 4px 0 0 var(--gold);font-weight:600}
 
+/* ───────── a Saved Book on the bookcase ───────── */
+/* the word sits on the Book's Listen control: this Book opens without a connection */
+a[data-listen][data-saved]::after{content:"Saved";font:600 11px/1 var(--ui);letter-spacing:.02em}
+.tab[data-saved]{flex-direction:column;gap:3px}
+
 /* ───────── room for the bar ───────── */
 /* the end of the page can be scrolled clear of the bar; nothing above it moves */
 @media (max-width:899px){body.listening{padding-bottom:calc(64px + env(safe-area-inset-bottom,0px))}}
