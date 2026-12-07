@@ -15,7 +15,7 @@
   --paper:#fbfaf6; --gold:#e2a91f; --gold-ink:#2a1d00; --ember:#f0491c;
   --shade:rgba(24,14,28,.34); --veil:rgba(40,22,40,.5); --dim:1; --edge:transparent; --lift:0%;
   /* one light, above and a little left: --hi is where it lands, --lo and --fall where it does not */
-  --hi:rgba(255,255,255,.55); --lo:rgba(24,14,28,.09); --fall:rgba(24,14,28,.13); --glow:26%;
+  --hi:rgba(255,255,255,.55); --lo:rgba(24,14,28,.09); --fall:rgba(24,14,28,.13); --glow:15%;
   --row:168px; --board:11px;
   /* every cover is one portrait shape, whatever the image behind it (ADR 0022) */
   --cover:2/3;
@@ -28,7 +28,7 @@
     --ink:#eeeae2; --quiet:#a2a4aa; --ghost:rgba(238,234,226,.42); --ghost-2:rgba(238,234,226,.18);
     --paper:#26272d; --gold:#eab33a; --gold-ink:#231800; --ember:#ff5a2a;
     --shade:rgba(0,0,0,.6); --veil:rgba(8,4,10,.62); --dim:.9; --edge:rgba(255,255,255,.13); --lift:16%;
-    --hi:rgba(255,255,255,.1); --lo:rgba(0,0,0,.34); --fall:rgba(0,0,0,.42); --glow:20%;
+    --hi:rgba(255,255,255,.1); --lo:rgba(0,0,0,.34); --fall:rgba(0,0,0,.42); --glow:12%;
   }
 }
 :root[data-theme="dark"]{
@@ -37,7 +37,7 @@
   --ink:#eeeae2; --quiet:#a2a4aa; --ghost:rgba(238,234,226,.42); --ghost-2:rgba(238,234,226,.18);
   --paper:#26272d; --gold:#eab33a; --gold-ink:#231800; --ember:#ff5a2a;
   --shade:rgba(0,0,0,.6); --veil:rgba(8,4,10,.62); --dim:.9; --edge:rgba(255,255,255,.13); --lift:16%;
-    --hi:rgba(255,255,255,.1); --lo:rgba(0,0,0,.34); --fall:rgba(0,0,0,.42); --glow:20%;
+    --hi:rgba(255,255,255,.1); --lo:rgba(0,0,0,.34); --fall:rgba(0,0,0,.42); --glow:12%;
 }
 ::selection{background:var(--gold);color:var(--gold-ink)}
 *{box-sizing:border-box}
@@ -56,20 +56,22 @@ svg{display:block}
 .run{position:absolute;inset:0 0 calc(0px - var(--board)) 0;display:flex;align-items:flex-end;overflow-x:auto;overflow-y:hidden;padding:0 12px var(--board) 0;scrollbar-width:none;gap:1px}
 .run::-webkit-scrollbar,.vrow::-webkit-scrollbar{display:none}
 .end{position:sticky;left:0;z-index:4;flex:none;align-self:flex-end;width:22px;height:62%;margin-right:6px;background:linear-gradient(90deg,var(--hi),transparent 30%,var(--lo)),var(--case);border-radius:0 3px 0 0;box-shadow:inset -2px 0 0 var(--case-edge);display:flex;align-items:center;justify-content:center}
-.end span{writing-mode:vertical-rl;transform:rotate(180deg);font:500 10.5px/1 var(--ui);letter-spacing:.04em;color:var(--quiet);white-space:nowrap}
+.end span{writing-mode:vertical-rl;transform:rotate(180deg);font:500 10.5px/1 var(--ui);letter-spacing:.04em;color:var(--ink);white-space:nowrap}
 .end:empty{width:8px;height:30%}
 
 /* ───────── spines ───────── */
-.sp{position:relative;flex:none;width:var(--w);height:var(--h);background:var(--c);color:var(--f);border-radius:2px 2px 0 0;display:flex;flex-direction:column;align-items:center;padding:7px 0 6px;filter:brightness(var(--dim));transition:transform .18s ease;box-shadow:inset 0 0 0 1px var(--edge),inset 0 1px 0 rgba(255,255,255,.22),3px 0 5px -2px var(--shade);--round:linear-gradient(90deg,rgba(0,0,0,.24),rgba(255,255,255,.16) 13%,rgba(255,255,255,0) 40%,rgba(0,0,0,0) 68%,rgba(0,0,0,.22));background-image:var(--round)}
+.sp{position:relative;flex:none;width:var(--w);height:var(--h);background:var(--c);color:var(--f);border-radius:2px 2px 0 0;display:flex;flex-direction:column;align-items:center;padding:7px 0 6px;filter:brightness(var(--dim));transition:transform .18s ease;box-shadow:inset 0 0 0 1px var(--edge),inset 0 1px 0 rgba(255,255,255,.22),3px 0 5px -2px var(--shade);--round:linear-gradient(90deg,rgba(0,0,0,.24),rgba(255,255,255,.16) 13%,rgba(255,255,255,0) 40%,rgba(0,0,0,0) 68%,rgba(0,0,0,.22));--bands:linear-gradient(transparent 15.5%,rgba(255,255,255,.2) 15.5% 16.1%,rgba(0,0,0,.36) 17.6% 18.4%,transparent 18.4% 23.5%,rgba(255,255,255,.2) 23.5% 24.1%,rgba(0,0,0,.36) 25.6% 26.4%,transparent 26.4% 79%,rgba(255,255,255,.2) 79% 79.6%,rgba(0,0,0,.36) 81.1% 81.9%,transparent 81.9%);background-image:var(--bands),var(--round)}
 /* a band of colour bends with the back it is printed on */
-.f1::before,.f2::after,.f3::before,.f5::after,.fx.d0::before,.fx.d2::before{background-image:var(--round)}
+/* and takes the light like foil */
+.sp.f1::before,.sp.f2::after,.sp.f3::before,.sp.f5::after,.sp.fx.d0::before,.sp.fx.d2::before{background-image:linear-gradient(100deg,rgba(0,0,0,.28),rgba(255,255,255,.42) 30%,rgba(255,255,255,0) 52%,rgba(255,255,255,.46) 68%,rgba(0,0,0,.3))}
 .sp .t{flex:1;min-height:0;width:100%;writing-mode:vertical-rl;display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.02;white-space:nowrap;overflow:hidden;font-size:12px}
 .sp.wide .t{white-space:normal;text-wrap:balance}
-.sp .n{font-style:normal;font-size:10px;line-height:1;margin-bottom:5px;flex:none}
+/* a Book's number: one plate at the head of every spine, in the Series' own lettering */
+.sp .n{flex:none;font-style:normal;font-size:11px;line-height:1;min-width:18px;height:18px;padding:0 3px;margin:0 0 6px;border:1.5px solid var(--k);border-radius:4px;display:grid;place-items:center;color:var(--f)}
 .sp::before,.sp::after{content:"";position:absolute;left:0;right:0;pointer-events:none}
 
 .f0 .t{font-family:"Cormorant Garamond",serif;font-weight:700;letter-spacing:.01em}
-.f0 .n{font:700 12px "Cormorant Garamond",serif;width:17px;height:17px;border:1.5px solid var(--k);border-radius:50%;display:grid;place-items:center;margin-bottom:6px}
+.f0 .n{font:700 12px "Cormorant Garamond",serif}
 .f0{padding-bottom:16px}
 .f0::before{bottom:11px;border-top:1.5px solid var(--k)}
 .f0::after{bottom:7px;border-top:1.5px solid var(--k)}
@@ -77,17 +79,17 @@ svg{display:block}
 .f1 .t{font-family:"Vollkorn SC",serif;font-weight:600;letter-spacing:.02em}
 .f1{padding-top:20px}
 .f1::before{top:0;height:13px;background:var(--k);border-radius:2px 2px 0 0}
-.f1 .n{position:absolute;top:1px;left:0;right:0;text-align:center;font:600 10px "Vollkorn SC",serif;color:var(--c);margin:0}
+.f1 .n{font:600 10.5px "Vollkorn SC",serif}
 
 .f2 .t{font-family:Oswald,sans-serif;font-weight:500;text-transform:uppercase;letter-spacing:.07em}
-.f2 .n{font:500 10px Oswald,sans-serif;color:var(--k)}
+.f2 .n{font:500 10.5px Oswald,sans-serif}
 .f2{padding-bottom:17px}
 .f2::after{bottom:6px;height:6px;background:var(--k)}
 
 .f3 .t{font-family:Cinzel,serif;font-weight:700;letter-spacing:.03em}
 .f3{padding-top:26px}
 .f3::before{top:0;height:20px;background:var(--k);border-radius:2px 2px 0 0}
-.f3 .n{position:absolute;top:5px;left:0;right:0;text-align:center;font:700 10.5px Cinzel,serif;color:#fff;margin:0}
+.f3 .n{font:700 10px Cinzel,serif}
 .f3::after{bottom:6px;border-top:1px solid var(--f);opacity:.6;left:5px;right:5px}
 
 .f4 .t{font-family:Marcellus,serif;letter-spacing:.05em}
@@ -96,10 +98,10 @@ svg{display:block}
 .f5 .t{font-family:"Young Serif",serif;letter-spacing:.01em}
 .f5{padding-bottom:30px}
 .f5::after{bottom:0;height:22px;background:var(--k)}
-.f5 .n{position:absolute;bottom:6px;left:0;right:0;text-align:center;font:400 11px "Young Serif",serif;color:#16233a;margin:0;z-index:1}
+.f5 .n{font:400 11px "Young Serif",serif}
 
 .f6 .t{font-family:"Barlow Condensed",sans-serif;font-weight:600;text-transform:uppercase;letter-spacing:.06em}
-.f6 .n{font:600 11px "Barlow Condensed",sans-serif;color:var(--k)}
+.f6 .n{font:600 11.5px "Barlow Condensed",sans-serif}
 .f6{padding-bottom:14px}
 .f6::before{bottom:8px;border-top:1px solid var(--k)}
 .f6::after{bottom:5px;border-top:1px solid var(--k)}
@@ -107,7 +109,7 @@ svg{display:block}
 .f7 .t{font-family:"Instrument Sans",sans-serif;font-weight:600;text-transform:uppercase;letter-spacing:.09em}
 .f7{padding-top:22px}
 .f7::before{top:16px;height:3px;background:var(--k)}
-.f7 .n{position:absolute;top:3px;left:0;right:0;text-align:center;font:600 10px "Instrument Sans",sans-serif;color:var(--k);margin:0}
+.f7 .n{font:600 10px "Instrument Sans",sans-serif}
 
 .fx.d0 .t{font-family:"Barlow Condensed",sans-serif;font-weight:600;letter-spacing:.03em;text-transform:uppercase}
 .fx.d1 .t{font-family:"Libre Caslon Text",serif;font-style:italic}
@@ -162,7 +164,7 @@ svg{display:block}
 .sp.out,.face.out,.flat.out,.hw.out{visibility:hidden}
 .nw{animation:slot .3s cubic-bezier(.2,.9,.25,1) backwards}
 @keyframes slot{from{opacity:0;transform:scaleX(.2)}}
-@media (hover:hover){.sp:hover{transform:translateY(-5px)}.sp.ask:hover{transform:rotate(-8deg) translateY(-5px)}}
+@media (hover:hover){.sp:hover{transform:translateY(-6px);box-shadow:inset 0 0 0 1px var(--edge),inset 0 1px 0 rgba(255,255,255,.22),0 10px 12px -6px var(--shade)}.sp.ask:hover{transform:rotate(-8deg) translateY(-5px)}}
 
 /* ───────── folded: the rest of a long shelf, bundled ───────── */
 .fold{flex:none;align-self:flex-end;width:35px;height:76%;margin:0 2px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:5px;color:var(--quiet)}
@@ -235,7 +237,6 @@ svg{display:block}
 .fcw{container-type:inline-size;width:100%;height:100%;display:block}
 .fc{width:100%;height:100%;background:repeating-linear-gradient(0deg,rgba(255,255,255,.028) 0 1px,transparent 1px 3px),repeating-linear-gradient(90deg,rgba(0,0,0,.03) 0 1px,transparent 1px 3px),radial-gradient(120% 85% at 28% 14%,rgba(255,255,255,.2),transparent 62%),linear-gradient(165deg,transparent 52%,rgba(0,0,0,.2)),var(--c);color:var(--f);display:flex;flex-direction:column;padding:13cqw 11cqw 11cqw 13cqw;position:relative;text-align:left;outline:.7cqw solid color-mix(in srgb,var(--k) 62%,transparent);outline-offset:-5.2cqw}
 .fc::before{content:"";position:absolute;left:5.2cqw;right:5.2cqw;bottom:22cqw;height:2.5cqw;background:var(--k)}
-.fc::after{content:"";position:absolute;right:-22cqw;top:38%;width:78cqw;height:78cqw;border-radius:50%;border:2.5cqw solid var(--k);opacity:.28}
 .fc b{flex:none;font:700 15cqw/1 "Cormorant Garamond",serif;color:var(--k);height:17cqw}
 .fc .ft{position:relative;z-index:1;font-size:max(11px,calc(19cqw*var(--z,1)));line-height:1;text-wrap:balance;font-family:"Cormorant Garamond",serif;font-weight:700;overflow-wrap:break-word;hyphens:none}
 .fc .fa{position:relative;z-index:1;margin-top:auto;font:500 max(10px,6.8cqw) var(--ui);letter-spacing:.04em}
@@ -355,6 +356,9 @@ svg{display:block}
 #lair.open #pile::-webkit-scrollbar{display:none}
 #lair.open #older.shut{position:sticky;top:0;z-index:2;flex:none;background:var(--wall);border-radius:0 0 8px 8px;opacity:1}
 #deeper{flex:none;display:block;height:1px;width:1px}
+/* what the pile is */
+#pile .cap{margin-top:7px;font:600 10.5px/1 var(--ui);letter-spacing:.14em;text-transform:uppercase;color:#efe6ee;opacity:.72}
+#lair.open #pile .cap{display:none}
 /* a shelf that answers a search */
 .bay.lit{border-bottom-color:var(--gold)}
 .bay.lit .end{background:var(--gold);box-shadow:none}
@@ -391,7 +395,6 @@ svg{display:block}
   .end{width:25px}
   .end span{font-size:11.5px}
   .sp .n{font-size:12px}
-  .f0 .n{width:19px;height:19px}
   .sp .plus{width:22px;height:22px;margin-left:-11px}.sp.offer{padding-top:34px;min-width:0}
   .fold.shut{width:26px}
   .face{margin:0 54px 0 9px;height:84%;transform:translateY(8px)}
@@ -424,13 +427,13 @@ svg{display:block}
   .now .tab:not(.on){width:56px;border-radius:8px}
   .now .tab.on ~ .tab.on{border-radius:8px}
   /* the lair is a bay of the case */
-  #lair{margin:0;padding:0 0 2px;background:linear-gradient(var(--fall) 7px,transparent 58px),linear-gradient(90deg,var(--lo),transparent 34px calc(100% - 34px),var(--lo)),var(--back);border-bottom:12px solid var(--case);border-left:12px solid var(--case);box-shadow:inset 0 -2px 0 var(--case-edge),inset 0 7px 0 var(--back-2);overflow:hidden}
+  #lair{margin:0;padding:0 0 2px;background:linear-gradient(var(--fall) 7px,transparent 58px),linear-gradient(90deg,var(--lo),transparent 34px calc(100% - 34px),var(--lo)),var(--back);border-bottom:12px solid var(--case);border-left:12px solid var(--case);box-shadow:inset 0 -2px 0 var(--case-edge),inset 0 7px 0 var(--back-2),inset 0 26px 34px -20px var(--fall),inset 14px 0 22px -16px var(--fall),inset -14px 0 22px -16px var(--fall);overflow:hidden}
   #dragon{height:min(268px,30vh)}
   @media (min-resolution:1.5dppx){#dragon{height:min(189px,30vh)}}
   #lair.open #pile{max-height:none}
   .flat{height:28px}
   .flat .t{font-size:14px}.flat.f0 .t{font-size:17px}.flat.f3 .t,.flat.f2 .t{font-size:13px}
-  #older b,#older.shut{color:var(--quiet);opacity:1}
+  #older b,#older.shut,#pile .cap{color:var(--quiet);opacity:1}
   #older i{height:5px}
   #lair.open #dragon{height:min(150px,17vh)}
   #lair.open .flat{height:21px}

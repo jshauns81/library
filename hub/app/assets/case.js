@@ -141,7 +141,7 @@ function spine(b, o = {}) {
   const num = b.num ? `<i class="n">${esc(b.num)}</i>` : '';
   if (s === 'offer')
     return `<span class="sp bk${nw} ${cls}" data-id="${esc(b.id)}" data-s="${vars(b, extra)}"><button class="plus" data-get aria-label="Get ${esc(b.title)}">${ICON.plus}</button><button class="tb" data-open aria-label="${esc(b.title)}"><span class="t"${fs}>${text}</span></button></span>`;
-  const main = `<button class="sp ${hf ? '' : 'bk' + nw} ${cls}"${hf ? '' : ` data-id="${esc(b.id)}"`} data-open data-s="${vars(b, extra)}" aria-label="${esc(b.title)}">${num}<span class="t"${fs}>${text}</span>${x}</button>`;
+  const main = `<button class="sp ${hf ? '' : 'bk' + nw} ${cls}"${hf ? '' : ` data-id="${esc(b.id)}"`} data-open data-s="${vars(b, extra)}" aria-label="${esc(b.title)}" title="${esc(b.title)}">${num}<span class="t"${fs}>${text}</span>${x}</button>`;
   if (!hf) return main;
   return `<span class="hw bk${nw}" data-id="${esc(b.id)}" data-s="${vars(b, `--p:${b.dl || 30}%;`)}">${main}<button class="hs ${b[hf]}" data-open tabindex="-1" aria-label="${hf === 'a' ? 'No audiobook yet' : 'No ebook yet'}">${ICON[hf === 'a' ? 'ear' : 'page']}</button></span>`;
 }
@@ -256,6 +256,7 @@ function pileHTML() {
   const more = D.pileTotal - n;
   if (!pileOpen && more > 0) h += `<button id="older" data-pile aria-label="${more} more finished">${all.slice(n, n + 3).map((p, k) => { const l = look(p); return `<i data-s="--c:${l.c};--w:${200 - k * 14 + p.v % 3 * 8}px;--x:${(k % 2 ? 1 : -1) * (3 + p.v % 6)}px"></i>`; }).join('')}<b>${more}</b></button>`;
   else if (pileOpen && rest > 0) h += `<i id="deeper"></i>`;
+  if (all.length) h += '<span class="cap">Finished</span>';
   if (pileOpen && all.length > first) h = `<button id="older" class="shut" data-pile aria-label="Fold">${ICON.up}</button>` + h;
   return h;
 }
