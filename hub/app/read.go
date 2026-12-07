@@ -41,6 +41,8 @@ const (
 var (
 	errNoLogin     = errors.New("the Reader has no Grimmory login")
 	errReadChanged = errors.New("the Book's files have changed")
+	// errReadGone is a Book the hub's own tables say is not on this Reader's bookcase.
+	errReadGone = errors.New("the Book is not this Reader's to open")
 )
 
 // errUnsupported is a Book the app's reader cannot open; Format says what it is.
@@ -149,12 +151,21 @@ func (h *Server) hasReadLogin(ctx context.Context, name string) bool {
 // the bookcase names. The bookcase knows the household's record of a Book.
 // A Reader the Book is Shared with opens their own second record of it (ADR
 // 0023); a Reader who holds the library, or whose own Book it is, opens the
-// same record. Grimmory has the last word either way.
-func (h *Server) readRecord(ctx context.Context, name, id string) (string, error) {
+// same record.
+//
+// The hub looks at its own tables before it asks Grimmory anything: a Reader
+// it keeps a record of opens only a copy that is on their bookcase, in their
+// Personal library or Shared with them. An Admin, and a Reader the hub has
+// never set up, open what Grimmory lets them, as they always have. Grimmory
+// has the last word either way.
+func (h *Server) readRecord(ctx context.Context, who reader, id string) (string, error) {
 	if h.db == nil {
 		return id, nil
 	}
-	own, err := h.db.ReaderItem(ctx, name, grimmoryID, id)
+	if access := h.accessFor(ctx, config{}, who); access.limited && !access.copies[[2]string{grimmoryID, id}] {
+		return "", errReadGone
+	}
+	own, err := h.db.ReaderItem(ctx, readerName(who), grimmoryID, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return id, nil
 	}
@@ -162,7 +173,7 @@ func (h *Server) readRecord(ctx context.Context, name, id string) (string, error
 		return "", err
 	}
 	if !adapters.GrimmoryRecord(own) {
-		return "", adapters.Failure{Code: "http_error", Status: 404}
+		return "", errReadGone
 	}
 	return own, nil
 }
@@ -195,6 +206,11 @@ func (l *readHub) book(ctx context.Context, client *adapters.GrimmoryReader, nam
 	epub, err := client.EPUB(ctx, record)
 	if err != nil {
 		return nil, err
+	}
+	// An EPUB that names no chapter to read has no place in it and nothing to
+	// show: the reader cannot open it, as it cannot open a PDF.
+	if len(epub.Spine) == 0 {
+		return nil, errUnsupported{"EPUB"}
 	}
 	book := &readBook{at: l.now(), title: detail.Title, author: detail.Author, spine: epub.Spine,
 		files: make(map[string]adapters.EPUBFile, len(epub.Files)), order: epub.Files, contents: epub.Contents}

@@ -403,6 +403,12 @@ func (h *Server) serveCover(w http.ResponseWriter, r *http.Request, who reader) 
 		send(w, http.StatusNotFound, "text/plain", []byte("not found"))
 		return
 	}
+	if !h.coverHere(r.Context(), who, id) {
+		// Not this Reader's copy: answered as a cover that is not there, and never kept.
+		w.Header().Set("Cache-Control", "no-store")
+		send(w, http.StatusNotFound, "text/plain", []byte("not found"))
+		return
+	}
 	allowTime(w, 30*time.Second)
 	data, outcome := h.obtainCover(r.Context(), id)
 	switch outcome {
@@ -419,6 +425,21 @@ func (h *Server) serveCover(w http.ResponseWriter, r *http.Request, who reader) 
 		w.Header().Set("Retry-After", "5")
 		send(w, http.StatusServiceUnavailable, "text/plain", []byte("not yet"))
 	}
+}
+
+// coverHere reports whether a cover asked for by the id of a library copy is
+// one this Reader may see. A Reader the hub keeps a record of sees the cover
+// of a copy only while that copy is on their bookcase, so the id of another
+// Reader's Personal Book answers nothing. An Admin, and a Reader the hub has
+// never set up, see what they always have; so does a cover asked for by its
+// Book, which names nobody's copy.
+func (h *Server) coverHere(ctx context.Context, who reader, id string) bool {
+	source, item, isCopy := strings.Cut(strings.TrimPrefix(id, "c"), ":")
+	if !strings.HasPrefix(id, "c") || !isCopy || !libraryCopy(source) {
+		return true
+	}
+	access := h.accessFor(ctx, config{}, who)
+	return !access.limited || access.copies[[2]string{source, item}]
 }
 
 // The two settled outcomes of looking for a cover. Any other outcome names

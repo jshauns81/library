@@ -193,7 +193,7 @@ func TestGrimmoryReaderEPUB(t *testing.T) {
 
 func TestGrimmoryReaderRefusesAnEPUBThatMakesNoSense(t *testing.T) {
 	for name, info := range map[string]string{
-		"no chapters":            `{"spine":[],"manifest":[{"href":"a.xhtml","mediaType":"application/xhtml+xml","size":1}]}`,
+		"no files":               `{"spine":[],"manifest":[]}`,
 		"a chapter not listed":   `{"spine":[{"href":"b.xhtml"}],"manifest":[{"href":"a.xhtml","size":1}]}`,
 		"a file outside":         `{"spine":[{"href":"a.xhtml"}],"manifest":[{"href":"a.xhtml","size":1},{"href":"../other.epub","size":1}]}`,
 		"a file with an address": `{"spine":[{"href":"a.xhtml"}],"manifest":[{"href":"a.xhtml","size":1},{"href":"https://example.org/x.png","size":1},{"href":"/etc/passwd","size":1}]}`,
@@ -213,6 +213,24 @@ func TestGrimmoryReaderRefusesAnEPUBThatMakesNoSense(t *testing.T) {
 			t.Errorf("%s: taken as %+v", name, epub)
 		}
 		server.Close()
+	}
+}
+
+// An EPUB with files and no reading order is passed on as it is: it is a Book
+// with nothing to open, which the hub says in its own words.
+func TestGrimmoryReaderTakesAnEPUBWithNoChapters(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/auth/login" {
+			fmt.Fprint(w, `{"accessToken":"session"}`)
+			return
+		}
+		fmt.Fprint(w, `{"spine":[],"manifest":[{"href":"a.xhtml","mediaType":"application/xhtml+xml","size":1}]}`)
+	}))
+	defer server.Close()
+	grimmory, _ := NewGrimmory(server.URL, "hub", "hub-password", time.Second)
+	epub, err := grimmory.AsReader("reader-one", "fixture-password").EPUB(t.Context(), "12")
+	if err != nil || len(epub.Spine) != 0 || len(epub.Files) != 1 {
+		t.Errorf("an EPUB with no chapters: %+v, %v", epub, err)
 	}
 }
 

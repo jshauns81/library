@@ -1,6 +1,8 @@
 package app
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"math"
 	"net/http"
@@ -31,8 +33,12 @@ const chapterPolicy = "default-src 'none'; style-src 'self'; img-src 'self'; fon
 const filePolicy = "default-src 'none'; frame-ancestors 'none'; sandbox"
 
 // readFileCache lets the browser keep a file whose address carries the
-// version of the Book it belongs to.
-const readFileCache = "private, max-age=3600"
+// version of the Book it belongs to, and makes it ask the hub before every
+// use. The hub answers only after it has looked at whose Book it is, so a
+// kept chapter is never shown once the Book is taken away, nor to the next
+// Reader who signs in on the same browser. A Saved Book does not go by this:
+// its files are in the service worker's cache (sw-read.js).
+const readFileCache = "private, no-cache"
 
 // readHub and its routes are on only when the hub can keep a Reader's login
 // and has a Grimmory to open Books in.
@@ -44,7 +50,10 @@ func (h *Server) startRead(opts Options, clients upstreamClients, clock poll.Clo
 }
 
 // readFailure turns what went wrong into the route's answer. A Book that
-// Grimmory refuses this Reader looks the same as one that is not there.
+// Grimmory refuses this Reader looks the same as one that is not there, and
+// both are answered "gone": the hub or Grimmory has said the Book is not this
+// Reader's to open. The page drops a Saved copy on that word alone, never on
+// a 404 that does not carry it.
 func readFailure(w http.ResponseWriter, r *http.Request, err error) {
 	var failure adapters.Failure
 	var unsupported errUnsupported
@@ -55,8 +64,8 @@ func readFailure(w http.ResponseWriter, r *http.Request, err error) {
 		apiError(w, http.StatusConflict, "changed")
 	case errors.As(err, &unsupported):
 		send(w, http.StatusUnsupportedMediaType, "application/json", unsupported.answer())
-	case errors.As(err, &failure) && (failure.Status == http.StatusForbidden || failure.Status == http.StatusNotFound):
-		apiError(w, http.StatusNotFound, "not_found")
+	case errors.Is(err, errReadGone), errors.As(err, &failure) && (failure.Status == http.StatusForbidden || failure.Status == http.StatusNotFound):
+		apiError(w, http.StatusNotFound, "gone")
 	default:
 		if r.Context().Err() == nil {
 			poll.LogFailure("read", err)
@@ -114,7 +123,7 @@ func (h *Server) readOpen(r *http.Request, who reader, id string) (*adapters.Gri
 	if err != nil {
 		return nil, "", nil, err
 	}
-	record, err := h.readRecord(ctx, name, id)
+	record, err := h.readRecord(ctx, who, id)
 	if err != nil {
 		return nil, "", nil, err
 	}
@@ -124,7 +133,7 @@ func (h *Server) readOpen(r *http.Request, who reader, id string) (*adapters.Gri
 
 func (h *Server) serveReadManifest(w http.ResponseWriter, r *http.Request, who reader, id string) {
 	// the page opens a Book with this, so it is the moment to look at the Book afresh
-	if record, err := h.readRecord(r.Context(), readerName(who), id); err == nil {
+	if record, err := h.readRecord(r.Context(), who, id); err == nil {
 		h.read.forget(readerName(who), record)
 	}
 	client, record, book, err := h.readOpen(r, who, id)
@@ -197,7 +206,15 @@ func (h *Server) serveReadFile(w http.ResponseWriter, r *http.Request, who reade
 	}
 	w.Header().Set("Content-Security-Policy", policy)
 	if asked == book.version {
+		// The browser asks again before each use; the same file is then not sent twice.
+		sum := sha256.Sum256(body)
+		tag := `"` + hex.EncodeToString(sum[:12]) + `"`
 		w.Header().Set("Cache-Control", readFileCache)
+		w.Header().Set("ETag", tag)
+		if strings.Contains(r.Header.Get("If-None-Match"), tag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
 	}
 	send(w, http.StatusOK, kind.send, body)
 }

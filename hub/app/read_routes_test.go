@@ -41,6 +41,8 @@ type fakeEbook struct {
 	title, kind string
 	readers     []string
 	files       map[string]string
+	// info is what Grimmory says of the EPUB's files, when it is not fixtureReadInfo.
+	info string
 }
 
 type fakeSavedPlace struct {
@@ -161,6 +163,10 @@ func (f *fakeGrimmory) serve(w http.ResponseWriter, r *http.Request) {
 	case len(parts) == 3 && parts[0] == "epub" && parts[2] == "info":
 		if book.kind != "EPUB" {
 			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		if book.info != "" {
+			fmt.Fprint(w, book.info)
 			return
 		}
 		fmt.Fprint(w, fixtureReadInfo)
@@ -426,9 +432,16 @@ func TestReadManifestPlaces(t *testing.T) {
 func TestReadAnswersOnlyForTheReadersOwnBooks(t *testing.T) {
 	h, fake, _ := newReadServer(t)
 	sealLogin(t, h, "reader-two", "fixture-password-two")
-	// Grimmory answers 403 for a Book outside the Reader's libraries: to the page, that Book is not there
+	// Grimmory answers 403 for a Book outside the Reader's libraries: to the page, that Book is gone,
+	// and it is told so in a word no other 404 carries
 	for _, target := range []string{"/api/read/15", "/api/read/15/file/OEBPS/chapter-1.xhtml", "/api/read/999", "/api/read/999/file/OEBPS/chapter-1.xhtml"} {
-		if response := readGet(h, "reader-one", target); response.Code != http.StatusNotFound || readError(t, response) != "not_found" {
+		if response := readGet(h, "reader-one", target); response.Code != http.StatusNotFound || readError(t, response) != "gone" {
+			t.Errorf("GET %s: %d %s", target, response.Code, response.Body.String())
+		}
+	}
+	// a route that is not there says nothing about the Book
+	for _, target := range []string{"/api/read/12/nothing", "/api/read/12/", "/api/read/not-a-record"} {
+		if response := readGet(h, "reader-one", target); response.Code != http.StatusNotFound || readError(t, response) == "gone" {
 			t.Errorf("GET %s: %d %s", target, response.Code, response.Body.String())
 		}
 	}
@@ -532,7 +545,7 @@ func TestReadFiles(t *testing.T) {
 	chapter := readGet(h, "reader-one", file("chapter-1.xhtml"))
 	if chapter.Code != http.StatusOK || chapter.Header().Get("Content-Type") != "text/html; charset=utf-8" ||
 		chapter.Header().Get("Content-Security-Policy") != chapterPolicy || chapter.Header().Get("X-Content-Type-Options") != "nosniff" ||
-		chapter.Header().Get("Cache-Control") != "private, max-age=3600" || chapter.Header().Get("Referrer-Policy") != "no-referrer" {
+		chapter.Header().Get("Referrer-Policy") != "no-referrer" {
 		t.Fatalf("chapter: %d %v", chapter.Code, chapter.Header())
 	}
 	page := chapter.Body.String()
@@ -885,5 +898,203 @@ func TestReadLooksAtABookAgain(t *testing.T) {
 	}
 	if asked := strings.Join(fake.askedOf(mark), "\n"); !strings.Contains(asked, "/epub/12/info") {
 		t.Errorf("after %v the hub did not look at the Book again:\n%s", readBookFor, asked)
+	}
+}
+
+// A chapter the browser keeps is one it must ask the hub about before every
+// use, so the hub's look at whose Book it is comes first each time.
+func TestReadFilesAreAskedForAgainBeforeEachUse(t *testing.T) {
+	h, fake, _ := newReadServer(t)
+	v := readVersion(t, h, "reader-one", "12")
+	ask := func(reader, target, tag string) *httptest.ResponseRecorder {
+		request := testRequest(http.MethodGet, target, nil)
+		request.Header.Set("X-authentik-username", reader)
+		request.Header.Set("If-None-Match", tag)
+		response := httptest.NewRecorder()
+		h.ServeHTTP(response, request)
+		return response
+	}
+	for _, name := range []string{"chapter-1.xhtml", "style.css", "images/plate.png"} {
+		target := "/api/read/12/file/OEBPS/" + name + readVersionQuery + v
+		first := readGet(h, "reader-one", target)
+		cache, tag := first.Header().Get("Cache-Control"), first.Header().Get("ETag")
+		if first.Code != http.StatusOK || cache != "private, no-cache" || len(tag) < 10 {
+			t.Fatalf("%s: %d Cache-Control %q ETag %q", name, first.Code, cache, tag)
+		}
+		// the same Reader, the same file: not sent twice, and still under its policy
+		if again := ask("reader-one", target, tag); again.Code != http.StatusNotModified || again.Body.Len() != 0 || again.Header().Get("Content-Security-Policy") == "" {
+			t.Errorf("%s asked for again: %d, %d bytes, %v", name, again.Code, again.Body.Len(), again.Header())
+		}
+		// the next Reader on the same browser holds the kept copy and its tag, and is not answered by it
+		if other := ask("reader-three", target, tag); other.Code == http.StatusNotModified || other.Code == http.StatusOK {
+			t.Errorf("%s was confirmed to another Reader: %d", name, other.Code)
+		}
+	}
+	// taken away: the kept copy is not confirmed
+	target := "/api/read/12/file/OEBPS/chapter-1.xhtml" + readVersionQuery + v
+	tag := readGet(h, "reader-one", target).Header().Get("ETag")
+	fake.mutex.Lock()
+	book := fake.books["12"]
+	book.readers = nil
+	fake.books["12"] = book
+	fake.mutex.Unlock()
+	if response := ask("reader-one", target, tag); response.Code != http.StatusNotFound || readError(t, response) != "gone" {
+		t.Errorf("a chapter of a Book taken away: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// An EPUB that names no chapter in its reading order cannot be opened here.
+// The hub says so as it does of a PDF, and comes to no harm.
+func TestReadOfAnEPUBWithNoChapters(t *testing.T) {
+	h, fake, _ := newReadServer(t)
+	empty := fixtureEbook("reader-one")
+	empty.info = `{"spine":[],"manifest":[{"href":"OEBPS/style.css","mediaType":"text/css","size":58}],"toc":null}`
+	fake.mutex.Lock()
+	fake.books["40"] = empty
+	fake.mutex.Unlock()
+	fake.hold("reader-one", "40", `{"epubProgress":{"percentage":40}}`)
+	for _, target := range []string{"/api/read/40", "/api/read/40/file/OEBPS/style.css"} {
+		response := readGet(h, "reader-one", target)
+		if response.Code != http.StatusUnsupportedMediaType || readError(t, response) != "unsupported" || !strings.Contains(response.Body.String(), `"format":"EPUB"`) {
+			t.Errorf("GET %s: %d %s", target, response.Code, response.Body.String())
+		}
+	}
+	form := url.Values{"href": {"OEBPS/chapter-1.xhtml"}, "fraction": {"0.5"}, "percent": {"50"}, "age": {"0"}}
+	if response := hubRequest(h, http.MethodPost, "/api/read/40/progress", "reader-one", false, form); response.Code != http.StatusUnsupportedMediaType {
+		t.Errorf("a place in a Book with no chapters: %d %s", response.Code, response.Body.String())
+	}
+	if len(fake.saved) != 0 {
+		t.Errorf("a place was written: %+v", fake.saved)
+	}
+}
+
+// readerWithLibrary gives a Reader a record at the hub and a Personal library
+// holding the copies named. Record 15 is another Reader's Personal Book.
+func readerWithLibrary(t *testing.T, h *Server, name, library string, copies ...string) {
+	t.Helper()
+	if err := h.db.SaveReaderRecord(t.Context(), store.ReaderRecord{Reader: name, State: store.ReaderReady, GrimmoryLibrary: library, AskedAt: readNow}); err != nil {
+		t.Fatal(err)
+	}
+	held := []store.LibraryCopy{{Source: grimmoryID, ItemID: "15", Library: "somebody-else", Title: "Another Book"}}
+	for _, id := range copies {
+		held = append(held, store.LibraryCopy{Source: grimmoryID, ItemID: id, Library: library, Title: "A Book"})
+	}
+	if err := h.db.ReplaceLibraryCopies(t.Context(), grimmoryID, held, readNow); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The hub does not leave it to Grimmory to say whose Book a Book is. A Reader
+// it has set up opens only what its own tables put on their bookcase, even
+// when Grimmory would let them open more.
+func TestReadOpensOnlyWhatTheHubPutsOnTheReadersBookcase(t *testing.T) {
+	h, fake, dbPath := newReadServer(t)
+	// Grimmory, wrongly, lets reader-one open everything
+	fake.mutex.Lock()
+	for id, book := range fake.books {
+		book.readers = append(book.readers, "reader-one")
+		fake.books[id] = book
+	}
+	fake.mutex.Unlock()
+	readerWithLibrary(t, h, "reader-one", "personal-one", "12")
+	v := readVersion(t, h, "reader-one", "12")
+	mark := len(fake.askedOf(0))
+	form := url.Values{"href": {"OEBPS/chapter-2.xhtml"}, "fraction": {"0.5"}, "percent": {"50"}, "age": {"0"}}
+	for _, target := range []string{"/api/read/15", "/api/read/15/file/OEBPS/chapter-1.xhtml" + readVersionQuery + v, "/api/read/31"} {
+		if response := readGet(h, "reader-one", target); response.Code != http.StatusNotFound || readError(t, response) != "gone" {
+			t.Errorf("GET %s: %d %s", target, response.Code, response.Body.String())
+		}
+	}
+	if response := hubRequest(h, http.MethodPost, "/api/read/15/progress", "reader-one", false, form); response.Code != http.StatusNotFound {
+		t.Errorf("a place in a Book that is not theirs: %d %s", response.Code, response.Body.String())
+	}
+	// the hub refused by itself: Grimmory was asked nothing about those Books
+	if asked := fake.askedOf(mark); len(asked) != 0 || len(fake.saved) != 0 {
+		t.Errorf("Grimmory was asked %v and a place saved %+v", asked, fake.saved)
+	}
+
+	// Shared with them: the household's record opens, as their own second record
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, statement := range []string{
+		`INSERT INTO shares (id, reader, kind, format, book_id, given_by, reason, created_at) VALUES (1, 'reader-one', 'book', 'ebook', 7, 'admin-reader', 'admin', 1)`,
+		`INSERT INTO share_items (share_id, source, item_id, reader_item, state, updated_at) VALUES (1, 'grimmory', '15', '31', 'applied', 1)`,
+	} {
+		if _, err := db.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if response := readGet(h, "reader-one", "/api/read/15"); response.Code != http.StatusOK {
+		t.Errorf("a Book Shared with the Reader: %d %s", response.Code, response.Body.String())
+	}
+	if _, err := db.Exec(`UPDATE shares SET ended_at = 2 WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if response := readGet(h, "reader-one", "/api/read/15"); response.Code != http.StatusNotFound || readError(t, response) != "gone" {
+		t.Errorf("after the share ended: %d %s", response.Code, response.Body.String())
+	}
+
+	// an Admin is not held to a bookcase, whatever record the hub keeps of them
+	if response := hubRequest(h, http.MethodGet, "/api/read/15", "reader-one", true, nil); response.Code != http.StatusOK {
+		t.Errorf("an Admin: %d %s", response.Code, response.Body.String())
+	}
+	// a Reader who has asked to join and is not yet set up opens nothing
+	sealLogin(t, h, "reader-two", "fixture-password-two")
+	if err := h.db.SaveReaderRecord(t.Context(), store.ReaderRecord{Reader: "reader-two", State: store.ReaderAsked, AskedAt: readNow}); err != nil {
+		t.Fatal(err)
+	}
+	if response := readGet(h, "reader-two", "/api/read/15"); response.Code != http.StatusNotFound {
+		t.Errorf("a Reader not yet set up: %d %s", response.Code, response.Body.String())
+	}
+}
+
+// A cover asked for by the id of a copy is a cover of that Reader's copy. A
+// Reader the hub has set up gets no cover of another Reader's Personal Book
+// by guessing its id; an Admin and a Reader the hub never set up get what
+// they always did.
+func TestCoverOfACopyIsOnlyForAReaderWhoHoldsIt(t *testing.T) {
+	h, services := coverFixture(t)
+	// the fixture is a hub from before Readers had records: it is given the table they are kept in
+	h.db = h.series.db
+	services.grimmory = testPNG(t, 400, 600)
+	h.series.owned.note(grimmoryID, []adapters.CatalogBook{{ID: "7", Title: "Kidnapped", Authors: []string{"Robert Louis Stevenson"}, Ebook: "owned"}})
+	h.shelf.show("cgrimmory:7", "Kidnapped", "Robert Louis Stevenson")
+	get := func(reader string, admin bool) *httptest.ResponseRecorder {
+		return caseRequest(t, h, http.MethodGet, "/covers/cgrimmory:7", reader, admin, nil)
+	}
+	// record 7 is in reader-one's Personal library; reader-two has a library of their own without it
+	for name, library := range map[string]string{"reader-one": "personal-one", "reader-two": "personal-two"} {
+		if err := h.db.SaveReaderRecord(t.Context(), store.ReaderRecord{Reader: name, State: store.ReaderReady, GrimmoryLibrary: library, AskedAt: readNow}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.db.ReplaceLibraryCopies(t.Context(), grimmoryID, []store.LibraryCopy{{Source: grimmoryID, ItemID: "7", Library: "personal-one"}}, readNow); err != nil {
+		t.Fatal(err)
+	}
+	if res := get("reader-two", false); res.Code != http.StatusNotFound || res.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("the cover of another Reader's Personal Book: %d %q", res.Code, res.Header().Get("Cache-Control"))
+	}
+	if asked := services.asked; len(asked) != 0 {
+		t.Errorf("a cover that is not the Reader's was looked for: %v", asked)
+	}
+	if res := get("reader-one", false); res.Code != http.StatusOK || !bytes.Equal(res.Body.Bytes(), services.grimmory) {
+		t.Errorf("the cover of the Reader's own copy: %d", res.Code)
+	}
+	// kept beside the database now, and still not handed to a Reader who does not hold the copy
+	if res := get("reader-two", false); res.Code != http.StatusNotFound {
+		t.Errorf("a kept cover of another Reader's Personal Book: %d", res.Code)
+	}
+	if res := get("reader-two", true); res.Code != http.StatusOK {
+		t.Errorf("an Admin: %d", res.Code)
+	}
+	if res := get("reader-three", false); res.Code != http.StatusOK {
+		t.Errorf("a Reader the hub never set up: %d", res.Code)
+	}
+	// a cover asked for by its Book names nobody's copy
+	if res := caseRequest(t, h, http.MethodGet, "/covers/h101", "reader-two", false, nil); res.Code != http.StatusOK {
+		t.Errorf("the cover of a Book: %d", res.Code)
 	}
 }
