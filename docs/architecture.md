@@ -47,24 +47,6 @@ For LazyLibrarian that function asks `hub/store` to record the snapshot and its
 Journey changes in one SQLite transaction. The store also owns migrations,
 the series cache, Matches and Read records.
 
-The Keeper runs inside the LazyLibrarian poll, after the snapshot is saved and while the poll still holds the
-LazyLibrarian slot that Want this takes ([ADR 0017](adr/0017-the-keeper-writes-to-lazylibrarian.md)). For each Wanted
-Format it first asks whether the library holds a copy, using the Grimmory and Audiobookshelf catalogues from the last
-Match refresh and the Matches that rest on an identifier or a confirmation. It then considers a Refile for an ebook,
-and last whether to give up. A second step wants the next Book for a Reader who is part-way through a Book of a
-Followed series. Every decision is a row in the `keeper_decisions` table, keyed by Book, Format and action. In act
-mode the row is saved before the first write, so no action repeats after a restart. A pass begins by pausing any
-author an earlier Refile added and did not confirm as Paused, which it does in every mode. It sends at most five
-writes and starts nothing new after 60 seconds, or once an Admin's request waits for the slot.
-`book_journeys.origin` records whether an Admin or the Keeper queued a Journey.
-
-The bookcase's requests take the same slot and write the same records. A Book asked for from the case carries the
-Admin origin, as Want this does, so the Keeper never unqueues it. Try again clears the Keeper's gave-up mark and
-restarts its wait. I'll find it myself hides the Journey and settles the `fetch_next` decision, so the Keeper does
-not want the Format again. A whole Series asked for from the case takes the slot for one Book at a time, and the
-poll and the Keeper take their turn between Books. The case reads a Journey the Keeper gave up on as failed and a
-Format it unqueued as held as here.
-
 The Services normalize their wire data in `hub/adapters`. `hub/match` shares the
 extension table and Book identity rules across catalogue and Journey matching.
 The resolver prefers Hardcover ID, then ISBN or ASIN, then title with full
@@ -88,6 +70,63 @@ Audiobook durations must be within 15% of a known duration and ebook page counts
 When both comparisons are available, both must pass. Conflicting identifiers block automatic acceptance. Undo
 blocks automatic acceptance of that pairing on later refreshes, and a Reader can still settle it from Continue.
 
+### The Keeper
+
+The Keeper runs inside the LazyLibrarian poll, after the snapshot is saved and while the poll still holds the
+LazyLibrarian slot that Want this takes ([ADR 0017](adr/0017-the-keeper-writes-to-lazylibrarian.md)). For each Wanted
+Format it first asks whether the library holds a copy, using the Grimmory and Audiobookshelf catalogues from the last
+Match refresh and the Matches that rest on an identifier or a confirmation. It then considers a Refile for an ebook,
+and last whether to give up. A second step wants the next Book for a Reader who is part-way through a Book of a
+Followed series. Every decision is a row in the `keeper_decisions` table, keyed by Book, Format and action. In act
+mode the row is saved before the first write, so no action repeats after a restart. A pass begins by pausing any
+author an earlier Refile added and did not confirm as Paused, which it does in every mode. How much one pass may do is in
+[operations](operations.md#the-keeper).
+`book_journeys.origin` records whether an Admin or the Keeper queued a Journey.
+
+The Keeper decides nothing about a Wanted Format until Grimmory and Audiobookshelf have each loaded their
+catalogue in the last three hours. For each Wanted Format it takes these steps in order.
+
+1. `already_held`: the library holds the Format, so LazyLibrarian is told to stop looking (`unqueueBook`). A copy
+   counts when it shares an ISBN or ASIN, or has an equal title and a personal author in common. It also counts when
+   the title is equal, has three or more words and is not made only of collection words such as "Collected Stories",
+   the copy lists three or more contributors or Various, and the wanted record is filed under Various or one of those
+   contributors. A library title with a generic subtitle, as in "Title: An Anthology", equals the title alone. A
+   Match the hub already has counts only when the wanted record and the copy were both matched on a Hardcover ID, an
+   ISBN or ASIN, or a confirmation. The Keeper skips a copy with a Rejected pairing to the Book or a Confirmed match
+   to another Book, and it never unqueues a Format an Admin asked for with Want this or from the bookcase.
+2. `refile_author`, ebooks only: the ebook has been Wanted longer than `HUB_KEEPER_REFILE_AFTER` and LazyLibrarian's
+   history shows no Snatched or Processed attempt. The title needs two words and ten letters, otherwise the result is
+   `no_route` with `title_too_generic`. The Keeper searches the source for the title (`searchItem`) and reads the
+   author text in front of the title in each ebook result. A result with more words after the title is another Book.
+   Results count once for each name and size. One result under the record's author alone ends the Refile
+   (`current_author_listed`). Two results under exactly Various or Various authors choose Various. Otherwise two
+   results under the same personal name choose it when no other name has two. A lead that is the Book's Series, or
+   holds a title word or an uploader's tag, is no name. A personal name must be an author in LazyLibrarian's index,
+   compared without case, punctuation or word order, or one whose `findAuthorID` record has an author link ending in
+   the name (`author_unconfirmed` otherwise). An author LazyLibrarian has is used as it is. A new one is added without
+   Books and paused, and the Book moves (`moveBook`) and is searched for (`searchBook`) only after the index shows the
+   author Paused. If `addAuthor` reports an author it already had, the Refile stops with `author_exists` and that
+   author is left alone.
+3. `gave_up`: the Format has been Wanted longer than `HUB_KEEPER_GIVE_UP_AFTER`, the library does not hold it, and
+   for an ebook a Refile was tried or had no route. The Journey becomes Failed with the reason `not_found_anywhere`.
+   LazyLibrarian is not changed. A Format that is found, fails and becomes Wanted again starts a new wait.
+
+`fetch_next` is separate. When a Reader is more than 5% into a Book of a Followed series and has not finished it, the
+Keeper wants each Missing Format of the next numbered Book, through the same path as Want this. The next numbered
+Book is the novel at the lowest whole Position after the Reader's Book, so a Reader in Book 1 or in a Book at 1.5
+gets Book 2. An Omnibus, a Novella, a short story and a Book at a fractional Position are never the next Book. When
+several Books share that Position the Keeper takes one that already has a Match, or else the first in the Reading
+order. It wants nothing when the Reader's Book has no Position, when no later numbered novel exists or when that
+novel is not released yet. It asks once for a Book and Format. It does not want a Format the library catalogues hold,
+one it unqueued as `already_held`, or one an Admin let go with **I'll find it myself**.
+
+The bookcase's requests take the same slot and write the same records. A Book asked for from the case carries the
+Admin origin, as Want this does, so the Keeper never unqueues it. Try again clears the Keeper's gave-up mark and
+restarts its wait. I'll find it myself hides the Journey and settles the `fetch_next` decision, so the Keeper does
+not want the Format again. A whole Series asked for from the case takes the slot for one Book at a time, and the
+poll and the Keeper take their turn between Books. The case reads a Journey the Keeper gave up on as failed and a
+Format it unqueued as held as here.
+
 ## Listen and the installable app
 
 ```
@@ -102,12 +141,8 @@ Audiobookshelf applies that Reader's library access and keeps their progress
 `AUDIO_HOST`, stays as the fallback ([ADR 0024](adr/0024-the-first-build-of-listen-narrows-earlier-decisions.md)).
 Read still opens Grimmory at `READER_HOST`.
 
-| Route | What the hub does |
-|---|---|
-| `GET /api/listen` | Says whether Listen is on and who is signed in, and gives a Reader token. |
-| `GET /api/listen/{item}` | Asks Audiobookshelf as the Reader for the Book and their place. Answers with chapters, length, place, the hub's clock and how the Book will reach the player. |
-| `GET /api/listen/{item}/stream` | Sends the audio, whole or one byte range. One file is relayed from Audiobookshelf with the range passed through. Several MP3 files are served from the joined file. |
-| `POST /api/listen/{item}/progress` | Saves the Reader's place to Audiobookshelf, unless Audiobookshelf holds a newer and different one, which is sent back instead. |
+The routes are `GET /api/listen`, `GET /api/listen/{item}`, its `/stream` and `POST .../progress`; their answers and
+error codes are in the [hub's endpoint table](../hub/README.md#http-endpoints).
 
 A Book that Audiobookshelf refuses the Reader answers 404, the same as one that does not exist. A GET under
 `/api/listen` can make a key or start a join, so one whose `Sec-Fetch-Site` header says `cross-site` answers 403
@@ -116,8 +151,8 @@ version made from each file's ID, size and modification time. A request for an o
 page starts again from the current files. The server's 10-second write limit does not apply to the stream. Its limit starts again with every write, so a
 stream lasts as long as the Book but ends when the page takes no byte for 60 seconds. A fetch from Audiobookshelf
 ends the same way when Audiobookshelf sends nothing for 60 seconds, in a relayed stream and in a join, where a quiet
-connection would otherwise hold every later join. One Reader may have 6 streams open and the hub 32; one more
-answers 429 `busy` with `Retry-After`.
+connection would otherwise hold every later join. Streams per Reader and per hub are capped; the numbers are
+under [Stream limits](operations.md#listen-and-the-installable-app).
 
 **Which place wins.** The page sends each place with its age: the milliseconds between recording it and sending it,
 counted on the device. The hub takes the age from its own clock, so a device whose clock is wrong changes nothing.
@@ -164,5 +199,4 @@ record of each save in IndexedDB, and each Book's place and the chosen speed in 
 name, so a place one Reader has not sent yet is never sent as another. A different Reader signing in on the device
 clears the caches and every Saved Book. The hub keeps nothing about a device.
 
-None of this has run on a real phone. Playing a Saved Book with no connection is unproven in WebKit at the time of
-writing.
+What is still untried on a real phone is listed under [the phone trial](operations.md#listen-and-the-installable-app).

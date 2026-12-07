@@ -184,60 +184,8 @@ items.
 
 ### The Keeper
 
-The Keeper runs after each LazyLibrarian poll when `HUB_KEEPER_MODE` is `observe` or `act`. It records each decision
-once in the `keeper_decisions` table and logs one line for it. For each Wanted Format it takes these steps in order.
-
-1. `already_held`: the library holds the Format, so LazyLibrarian is told to stop looking (`unqueueBook`). A copy
-   counts when it shares an ISBN or ASIN, or has an equal title and a personal author in common. It also counts when
-   the title is equal, has three or more words and is not made only of collection words such as "Collected Stories",
-   the copy lists three or more contributors or Various, and the wanted record is filed under Various or one of those
-   contributors. A library title with a generic subtitle, as in "Title: An Anthology", equals the title alone. A
-   Match the hub already has counts only when the wanted record and the copy were both matched on a Hardcover ID, an
-   ISBN or ASIN, or a confirmation. The Keeper skips a copy with a Rejected pairing to the Book or a Confirmed match
-   to another Book, and it never unqueues a Format an Admin asked for with Want this or from the bookcase.
-2. `refile_author`, ebooks only: the ebook has been Wanted longer than `HUB_KEEPER_REFILE_AFTER` and LazyLibrarian's
-   history shows no Snatched or Processed attempt. The title needs two words and ten letters, otherwise the result is
-   `no_route` with `title_too_generic`. The Keeper searches the source for the title (`searchItem`) and reads the
-   author text in front of the title in each ebook result. A result with more words after the title is another Book.
-   Results count once for each name and size. One result under the record's author alone ends the Refile
-   (`current_author_listed`). Two results under exactly Various or Various authors choose Various. Otherwise two
-   results under the same personal name choose it when no other name has two. A lead that is the Book's Series, or
-   holds a title word or an uploader's tag, is no name. A personal name must be an author in LazyLibrarian's index,
-   compared without case, punctuation or word order, or one whose `findAuthorID` record has an author link ending in
-   the name (`author_unconfirmed` otherwise). An author LazyLibrarian has is used as it is. A new one is added without
-   Books and paused, and the Book moves (`moveBook`) and is searched for (`searchBook`) only after the index shows the
-   author Paused. If `addAuthor` reports an author it already had, the Refile stops with `author_exists` and that
-   author is left alone.
-3. `gave_up`: the Format has been Wanted longer than `HUB_KEEPER_GIVE_UP_AFTER`, the library does not hold it, and
-   for an ebook a Refile was tried or had no route. The Journey becomes Failed with the reason `not_found_anywhere`.
-   LazyLibrarian is not changed. A Format that is found, fails and becomes Wanted again starts a new wait.
-
-`fetch_next` is separate. When a Reader is more than 5% into a Book of a Followed series and has not finished it, the
-Keeper wants each Missing Format of the next numbered Book, through the same path as Want this. The next numbered
-Book is the novel at the lowest whole Position after the Reader's Book, so a Reader in Book 1 or in a Book at 1.5
-gets Book 2. An Omnibus, a Novella, a short story and a Book at a fractional Position are never the next Book. When
-several Books share that Position the Keeper takes one that already has a Match, or else the first in the Reading
-order. It wants nothing when the Reader's Book has no Position, when no later numbered novel exists or when that
-novel is not released yet. It asks once for a Book and Format. It does not want a Format the library catalogues hold,
-one it unqueued as `already_held`, or one an Admin let go with **I'll find it myself**.
-
-A Refile's detail tracks an author it adds: `adding=<name>` before `addAuthor`, `added=<id>` after it and
-`paused=<id>` once the index shows the author Paused. At the start of every pass, in every mode including `off`, the
-Keeper pauses each added author that is not confirmed as Paused. It finds an author whose ID never arrived by name,
-for up to a day. Each such pause logs one line and stores a `pause_author` row.
-
-A read a Refile needs can fail: the source search, the author lookup or one of LazyLibrarian's lists. The Refile is
-then `waiting` with `source_unavailable` and tries again after 30 minutes, doubling up to 12 hours. After six
-failures it is `no_route`. One pass searches the source for two Books, sends at most five writes to LazyLibrarian
-and starts nothing new after 60 seconds, or as soon as an Admin's request waits for LazyLibrarian. The rest waits
-for the next pass.
-
-An Admin answers the Keeper from the bookcase, in every Keeper mode. A Book the Keeper gave up on shows there as
-failed. **Try again** (`POST /case/retry`) queues and searches each Format still Wanted, clears the gave-up mark and
-restarts the wait before the Keeper may give up again. **I'll find it myself** (`POST /case/drop`) tells
-LazyLibrarian to stop, ends the Journey and settles the Keeper's `fetch_next` decision for the Format as
-`dismissed`. A Book asked for with `POST /case/get` or `/case/get-series` is an Admin's request, as Want this is.
-A Format the Keeper unqueued as `already_held` shows on the case as here while the library lists that copy.
+How the Keeper decides is in [architecture](../docs/architecture.md#the-keeper). Its settings, log lines,
+outcomes and reasons are in [operations](../docs/operations.md#the-keeper).
 
 ## HTTP endpoints
 
@@ -249,8 +197,8 @@ A Format the Keeper unqueued as `already_held` shows on the case as here while t
 | `GET /covers/{book}` | A cover for a Book the hub knows, fetched once and kept beside the database |
 | `GET /api/listen` | Whether Listen is on, the signed-in Reader and a Reader token. The page asks again after a 403. This and every other GET under `/api/listen` answers 403 `cross_site` when `Sec-Fetch-Site` is `cross-site` |
 | `GET /api/listen/{item}` | What the player needs for one audiobook: chapters, length, the Reader's place, the stream's state (`ready`, `joining`, `unsupported` or `failed`, with a `reason` for the last two) and `now`, the hub's clock in milliseconds since the epoch |
-| `GET /api/listen/{item}/stream?v=` | The audio as one file, whole or one byte range. 409 `changed` when the files behind `v` have changed, 503 `joining` with `Retry-After: 2` while a join runs, 429 `busy` with `Retry-After: 5` when the Reader has 6 streams open or the hub 32. A stream that moves no byte for 60 seconds is ended, and the page asks again from where it stopped |
-| `POST /api/listen/{item}/progress` | Saves the Reader's place to Audiobookshelf as the Reader. Form fields `position`, `duration`, `finished` and either `age` (whole milliseconds between recording the place and sending it, measured on the device) or `at` (the device's time in milliseconds, held to the hub's). With `age` the hub ignores `at`. The place is kept from Audiobookshelf instead, and answered `applied: false`, only when Audiobookshelf took its own more than 5 seconds after this one was recorded and the two are more than 1 second apart. A place within 1 second of the start, not marked finished, is never written to a finished Book |
+| `GET /api/listen/{item}/stream?v=` | The audio as one file, whole or one byte range. 409 `changed` when the files behind `v` have changed, 503 `joining` with `Retry-After: 2` while a join runs, 429 `busy` with `Retry-After: 5` past the [stream limits](../docs/operations.md#listen-and-the-installable-app). A stream that moves no byte for 60 seconds is ended, and the page asks again from where it stopped |
+| `POST /api/listen/{item}/progress` | Saves the Reader's place to Audiobookshelf as the Reader. Form fields `position`, `duration`, `finished` and either `age` (whole milliseconds between recording the place and sending it, measured on the device) or `at` (the device's time in milliseconds, held to the hub's). With `age` the hub ignores `at`. Answers `applied: false` when Audiobookshelf's place wins ([which place wins](../docs/architecture.md#listen-and-the-installable-app)) |
 | `GET /trial`, `GET /api/trial?standalone=0\|1` | The sign-in trial page and its check ([the trial on a phone](../docs/trial-on-a-phone.md)). Nothing links to it |
 | `POST /case/get`, `/case/get-series`, `/case/retry`, `/case/drop` | Admin requests to LazyLibrarian from the case ([ADR 0016](../docs/adr/0016-the-bookcase-is-home.md)). Retry and drop also settle the Keeper's records ([ADR 0017](../docs/adr/0017-the-keeper-writes-to-lazylibrarian.md)) |
 | `GET /workshop` | The earlier Home with Service tiles, Journeys and Needs attention. Nothing links to it |

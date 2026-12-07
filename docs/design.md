@@ -53,8 +53,8 @@ rules below still hold there.
 - Adapters cover Grimmory, Audiobookshelf, BookBridge, LazyLibrarian and Hardcover. Version 0.8.0 added
   optional Bookdrop and Syncthing observation. Deluge and Prowlarr stay links only.
 - The server polls on a schedule and caches the results. LazyLibrarian, Bookdrop and Syncthing poll every 30 s and
-  library Matches refresh every 5 min by default. Failed library refreshes and Match refreshes retry after
-  30 s, 60 s and 2 min, bounded by their normal schedule.
+  library Matches refresh every 5 min by default. Failed library refreshes and Match refreshes retry with a short
+  backoff, bounded by their normal schedule.
   The page refreshes from that cache. API keys stay in the stack env and never reach the browser. Responses are
   filtered by the viewer's groups.
 - Matching the same Book across Services uses Hardcover ID first, then ISBN or ASIN, then normalized title and full

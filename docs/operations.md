@@ -258,13 +258,9 @@ LazyLibrarian, so an Admin never waits long for it. When work is left over the l
 pass continues. A whole Series asked for from the bookcase is sent one Book at a time, and polls and Keeper passes
 run between those Books.
 
-The Keeper decides nothing about a Wanted Format until Grimmory and Audiobookshelf have each loaded their catalogue
-in the last three hours. A Match the hub already has does not replace a fresh catalogue. It counts as a held copy
-only when both the wanted record and the library copy were matched on an identifier or a confirmation. The Keeper
-does not unqueue a Format against a Rejected pairing, or one an Admin asked for with Want this or from the
-bookcase, and it does not want again a Format an Admin let go with I'll find it myself. Ask for such a Format
-yourself, from the bookcase or with Want this. A Format the Keeper unqueued as held shows on the bookcase as here
-while the library still lists the copy.
+The Keeper never wants again a Format an Admin let go with I'll find it myself; ask for it yourself, from the
+bookcase or with Want this. The rules it decides by, including when a library copy counts as held, are in
+[architecture](architecture.md#the-keeper).
 
 ### Listen and the installable app
 
@@ -372,8 +368,9 @@ The numbers are `listenStreamsPerReader`, `listenStreamsOverall` and `listenStal
 3. The sign-on session for the hub is long-lived. When it lapses mid-Book the player says
    **Sign in again to keep listening** and a save in progress waits.
 
-**What a device keeps.** The app keeps the bookcase page, its assets and up to 900 covers so it opens with no
-connection, and each Saved Book. That copy of the bookcase opens without sign-in on that device. When a different
+**What a device keeps.** The app keeps the bookcase page, its assets, covers and each Saved Book
+([what the service worker holds](architecture.md#listen-and-the-installable-app)). That copy of the bookcase opens
+without sign-in on that device. When a different
 Reader signs in there, the app clears all of it. The hub keeps no record of what is Saved, and a phone that runs
 short of space may clear it.
 
@@ -391,7 +388,7 @@ one held as three MP3 files and refuses one held as three M4A files.
 
 ### Needs attention
 
-Open **Needs attention** on Home as an Admin. Expand the group when it contains
+Open **Needs attention** on the Workshop (`/workshop`) as an Admin. Expand the group when it contains
 several items. The label, timestamp, and link, when present, indicate where to
 investigate.
 
@@ -418,7 +415,7 @@ so keep the volume private.
 ## Gotchas (all hit for real)
 
 - Dockhand `PUT /api/stacks/<name>/compose` with `restart: true` restarts **every** service in the stack.
-- Grimmory OIDC callback is `/oauth2-callback`.
+- Grimmory's OIDC callback path; see [authentik/README.md](../authentik/README.md).
 - Authentik's proxy forwards the browser Host; hosted seedbox nginx 404s unknown hosts ("Webserver Error"). The relay
   rewrites Host and SNI.
 - nginx needs `proxy_ssl_verify_depth 4` for the Let's Encrypt YE2 → Root YE → ISRG Root X2 chain.
@@ -437,5 +434,5 @@ so keep the volume private.
   points at a new image, so a stack pinned to `X.Y.Z` never updates on its own. Follow `latest` to take every
   release, or pin `X.Y.Z` and change it by hand.
 - Saving the `books` stack compose in Dockhand restarts every service in it. The hub's first fetch can land while
-  Grimmory and Audiobookshelf are still starting. Failed library and Match refreshes retry after 30 seconds,
-  60 seconds and 2 minutes, bounded by the normal refresh schedule.
+  Grimmory and Audiobookshelf are still starting. Failed library and Match refreshes retry on their own within a few
+  minutes ([schedule](../hub/README.md#journeys-and-needs-attention)).
