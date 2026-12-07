@@ -33,11 +33,13 @@ const front = `http://127.0.0.1:${frontPort}`;
 const SIGN_ON = '/sign-on-stand-in';
 
 // ───────── the sign-on stand-in ─────────
-const door = { reader: 'reader-one', lapsed: false, page: false, dark: false, gone: false };
+const door = { reader: 'reader-one', lapsed: false, page: false, dark: false, gone: false, noCover: false };
 const proxy = http.createServer((req, res) => {
   if (door.dark) { req.socket.destroy(); return; }
   // a proxy whose hub is stopped still answers, with its own page
   if (door.gone && !req.url.startsWith('/assets/')) { res.writeHead(502, { 'Content-Type': 'text/html' }); res.end('<h1>502 Bad Gateway</h1>'); return; }
+  // the hub no longer has this cover: the Book left the Reader's bookcase
+  if (door.noCover && req.url.startsWith('/covers/')) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('not found'); return; }
   if (req.url === SIGN_ON) { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<!doctype html><title>Sign-on stand-in</title><h1 id="sign-on">Sign in</h1>'); return; }
   // like the sign-on proxy: static files need no session, everything else does
   if (door.lapsed && !req.url.startsWith('/assets/')) { res.writeHead(302, { Location: SIGN_ON }); res.end(); return; }
@@ -96,6 +98,23 @@ async function shell(browser) {
   check(await page.evaluate(() => { const c = document.getElementById('case'); return !!c && c.dataset.case; }) === live, 'with the hub stopped behind its proxy the kept bookcase opens');
   check(await kept(page), 'the proxy\'s 502 page did not replace the kept bookcase');
   door.gone = false;
+
+  // a kept cover: a proxy's 502 leaves it, and the hub's own 404 takes it away
+  const COVER = '/covers/cabs:fixture-not-on-the-bookcase';
+  const cover = () => page.evaluate(async (at) => !!(await (await caches.open('covers-v1')).match(at)), COVER);
+  const ask = () => page.evaluate(async (at) => { const r = await fetch(at); return r.status + ' ' + await r.text(); }, COVER);
+  await page.goto(front + '/');
+  await page.evaluate(async (at) => { await (await caches.open('covers-v1')).put(at, new Response('kept-cover', { headers: { 'Content-Type': 'image/png' } })); }, COVER);
+  door.gone = true;
+  check(await ask() === '200 kept-cover', 'a kept cover is answered from the device');
+  await page.waitForTimeout(500);
+  check(await cover(), 'a proxy\'s 502 leaves a kept cover where it is');
+  door.gone = false;
+  door.noCover = true;
+  check(await ask() === '200 kept-cover', 'a kept cover is answered once more while the hub is asked');
+  await until(page, async (at) => !(await (await caches.open('covers-v1')).match(at)), COVER, 'a kept cover the hub answers 404 for is forgotten');
+  check(/^404 /.test(await ask()), 'and is not answered again');
+  door.noCover = false;
 
   // lapsed: the redirect to the sign-on goes through, and the kept copy stays
   door.lapsed = true;
