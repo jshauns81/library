@@ -7,7 +7,7 @@ file, so Approve and Decline can be tried with no real sign-on running:
 
     GET    /api/v3/core/users/?is_active=false&path=<path>&attributes=<json>
     GET    /api/v3/core/groups/?name=<name>
-    PATCH  /api/v3/core/users/{pk}/            {"is_active": true}
+    PATCH  /api/v3/core/users/{pk}/            {"is_active": true} or {"is_active": false}
     POST   /api/v3/core/groups/{uuid}/add_user/ {"pk": n}
     DELETE /api/v3/core/users/{pk}/
 
@@ -41,16 +41,19 @@ MAX_BODY = 64 * 1024
 LOCK = threading.Lock()
 
 # (pk, username, name, groups). The first four are the people sso/nginx.conf
-# signs in. The last asked to join on the sign-on's public page and confirmed
-# their address: not active, filed under the join path, in no group.
+# signs in. The last two asked to join on the sign-on's public page and
+# confirmed their address: not active, filed under the join path, in no group.
+# early-reader already has an Audiobookshelf account of that name (seed.py),
+# so their Join request shows an account an Admin may link.
 PEOPLE = [
     (4, "admin-reader", "Admin Reader", ["readers", "e2e admins"]),
     (5, "reader-one", "Reader One", ["readers"]),
     (6, "reader-two", "Reader Two", ["readers"]),
     (7, "young-reader", "Young Reader", ["readers"]),
     (8, "new-reader", "New Reader", []),
+    (9, "early-reader", "Early Reader", []),
 ]
-PENDING = {"new-reader"}
+PENDING = {"new-reader", "early-reader"}
 GROUPS = ["readers", "e2e admins"]
 
 

@@ -16,8 +16,8 @@ Compose project `bookhoard-e2e`, with its own networks and named volumes, so it 
 | 18101 | Book Hoard as `admin-reader`, an Admin |
 | 18102 | Book Hoard as `reader-one`, the existing Reader with accounts and progress in both Services |
 | 18103 | Book Hoard as `reader-two`, signed in but with no Service accounts until the pictures are taken |
-| 18104 | Book Hoard as `young-reader`, signed in but with no Service accounts yet |
-| 18105 | Book Hoard as `new-reader`, who has asked to join and waits to be Approved |
+| 18104 | Book Hoard as `young-reader`, signed in but not a Reader yet: the page offers Ask to join |
+| 18105 | Book Hoard as `new-reader`, whom `up.sh` has Approved, with an ebook and an audiobook Shared |
 | 18110 | The stand-in for the sign-on's admin API |
 | 18378 | Audiobookshelf 2.38.0 |
 | 18060 | Grimmory 3.5.1 |
@@ -47,8 +47,9 @@ Needs Docker with Compose v2, `ffmpeg` with the `flite` and `drawtext` filters, 
 the DejaVu fonts.
 
 ```sh
-e2e/up.sh                # start the Services, seed them, build and start the hub
+e2e/up.sh                # start the Services, seed them, build and start the hub, then run household.py
 e2e/seed.py              # seed again; changes nothing that is already there
+e2e/household.py         # mark the household libraries, Approve new-reader, Share two Books; safe to run again
 e2e/shots.sh             # screenshots in Chromium and WebKit, into e2e/out/
 e2e/down.sh              # stop; keeps volumes and credentials
 e2e/down.sh --volumes    # stop and delete volumes, credentials and synthetic Books
@@ -66,23 +67,24 @@ the hub trusts (`HUB_TRUSTED_PROXIES`); the hub publishes no port, and a request
 It is unsafe by design. It has no login, so reaching a port is being that Reader.
 
 [`sso/admin.py`](sso/admin.py) stands in for the sign-on's admin API, which the hub asks about Join requests. It is
-a standard-library server that keeps five invented people and two groups (`readers`, `e2e admins`) in a file on the
-`sso-admin` volume. Four are the Readers above. The fifth, `new-reader`, is as the sign-on's public page leaves a
-person who asked to join and confirmed their address: not active, filed under `book-hoard/join`, in no group, with
-the attribute `book_hoard_join` set to `confirmed`. It answers the five calls the hub makes, in the sign-on's shapes:
+a standard-library server that keeps six invented people and two groups (`readers`, `e2e admins`) in a file on the
+`sso-admin` volume. Four are the Readers above. The other two, `new-reader` and `early-reader`, are as the sign-on's
+public page leaves a person who asked to join and confirmed their address: not active, filed under `book-hoard/join`,
+in no group, with the attribute `book_hoard_join` set to `confirmed`. `early-reader` has no port: they are never
+signed in, and their Join request is left standing. It answers the calls the hub makes, in the sign-on's shapes:
 
 | Call | Answer |
 |---|---|
-| `GET /api/v3/core/users/?is_active=false&path=book-hoard/join&attributes={"book_hoard_join":"confirmed"}` | 200 `{"pagination":{…},"results":[{"pk":8,"username":"new-reader","name","email","is_active":false,"path","attributes","groups":[…],…}]}` |
+| `GET /api/v3/core/users/?is_active=false&path=book-hoard/join&attributes={"book_hoard_join":"confirmed"}` | 200 `{"pagination":{…},"results":[{"pk":8,"username":"new-reader","name","email","is_active":false,"path","attributes","groups":[…],…},…]}` |
 | `GET /api/v3/core/groups/?name=readers` | 200 `{"pagination":{…},"results":[{"pk":"<uuid>","num_pk":1,"name":"readers","users":[4,5,6,7],…}]}` |
-| `PATCH /api/v3/core/users/{pk}/` with `{"is_active":true}` | 200, the person |
+| `PATCH /api/v3/core/users/{pk}/` with `{"is_active":true}` or `{"is_active":false}` | 200, the person. Approve switches the sign-in on as its last step; Decline after a stopped Approve switches it off before it removes the person |
 | `POST /api/v3/core/groups/{uuid}/add_user/` with `{"pk":8}` | 204, no body |
 | `DELETE /api/v3/core/users/{pk}/` | 204, no body |
 
 Every call needs `Authorization: Bearer <E2E_SSO_ADMIN_TOKEN>`; without it the answer is 403 with a `detail`. A
 person or group that is not there answers 404, and so does a path with no closing slash. The stand-in signs nobody
 in: Approving `new-reader` changes its file, and port 18105 is `new-reader` before and after. Two routes exist only
-here. `GET /-/health/live/` needs no token. `POST /e2e/reset/` puts the five people back as seeded, so a Join
+here. `GET /-/health/live/` needs no token. `POST /e2e/reset/` puts the six people back as seeded, so a Join
 request can be Approved or Declined again:
 
 ```sh
@@ -114,7 +116,10 @@ the other ebooks, which hold the EPUB 3 list alone, it answers one flat entry fo
 
 - **Audiobookshelf**: the `root` account, three libraries (Household audiobooks with 12 Books, Admin Reader's
   audiobooks with 4, Reader One's audiobooks with 13, 12 of them across three Series), the users `admin-reader` (admin) and
-  `reader-one` (who opens only their own library), listening progress for both, and an API key for the hub.
+  `reader-one` (who opens only their own library), listening progress for both, and an API key for the hub. Also the
+  user `early-reader`, an account from before the hub with a password nobody keeps. Their Join request waits in the
+  sign-on stand-in, so the Readers page shows a request whose name a Service already carries, and Approve stops at
+  "Audiobookshelf user" with a button that names the account: Link early-reader.
 - **Grimmory**: the admin `e2e-admin`, two libraries (Household ebooks with 8 Books, Reader One's ebooks with 6),
   the hub's Service account `hub-reader` and the local user `reader-one` with one ebook part-read.
 - **BookBridge**: first-run setup, remote auth and the admin API. Its only account is the admin `e2e-admin`.
@@ -124,14 +129,26 @@ the other ebooks, which hold the EPUB 3 list alone, it answers one flat entry fo
   there and does not make it, so that folder has to be made by hand:
   `docker exec bookhoard-e2e-grimmory-1 mkdir /books/readers/<reader>`.
 
-`reader-two` and `young-reader` get no Service accounts. They stand for Readers who join later. `new-reader` gets
-nothing at all from the seed; they exist only in the sign-on stand-in until an Admin Approves them.
+`reader-two` and `young-reader` get no Service accounts. They stand for people who join later: each sees the Ask
+to join page. `new-reader` gets nothing at all from the seed; they exist only in the sign-on stand-in.
 
-The seed stops there: nobody has been Approved and nothing is Shared. To try the rest by hand, open the Readers page
-as `admin-reader` (port 18101, `/readers`) and Approve `new-reader`. The set-up stops at "Personal library, ebooks"
-until the folder is made with the command above; then press Try again. Share an EPUB with them from a Book's Share
-sheet, or with `book=cgrimmory:<id>` posted to `/share/give`. Only a Reader the hub has set up can use the app's own
-reader: the hub opens Grimmory as that Reader, with the login it made for them.
+The seed stops there, before the hub exists. Once the hub answers, `up.sh` runs [`household.py`](household.py), which
+does through the hub what an Admin does on a new hub, as `admin-reader`:
+
+1. It marks Household audiobooks and Household ebooks as the household's (`POST /share/household` with `source`,
+   `library` and `household=1`). The hub Shares nothing from a library that is not marked, so this comes before any
+   Share. An Admin does the same on the Sharing page (port 18101, `/share/`).
+2. It makes `new-reader`'s Grimmory folder with the command above and Approves their Join request. The steps run in
+   this order: Audiobookshelf user; Personal library, audiobooks; Audiobookshelf key; Grimmory user; Personal library,
+   ebooks; E-reader sync; BookBridge reader; and last, Sign-in switched on. The script fails if the sign-in is
+   switched on before an earlier step is done.
+3. It Shares one ebook (Ember Ledger) and one audiobook (Glass Tide) with `new-reader`, with `kind=book`,
+   `book=cgrimmory:<id>` or `book=cabs:<id>` and `format` posted to `/share/give`.
+
+Only a Reader the hub has set up can use the app's own reader: the hub opens Grimmory as that Reader, with the login
+it made for them. To try an Approve by hand, open the Readers page as `admin-reader` (port 18101, `/readers`) and
+Approve `early-reader`, or have `reader-two` ask to join on port 18103 first. Without the Grimmory folder the set-up
+stops at "Personal library, ebooks" until the folder is made; then press Try again.
 
 The seed also starts the sign-on's admin stand-in and makes BookBridge again once its token exists, so `e2e/seed.py`
 run by hand leaves the stack as `up.sh` does.
@@ -187,8 +204,7 @@ curl -s -H "Origin: $hub" -d csrf=<csrf> -d position=30 -d duration=180 -d at=$(
   $hub/api/listen/<item>/progress               # moves reader-one's place in Audiobookshelf
 ```
 
-`reader-two` (port 18103) gets `409 no_account` while they have no Audiobookshelf account, and `403 not_ready` once
-the pictures have left them part-way through set-up. A Household Book asked for as `reader-one` answers 404, as
+`reader-two` (port 18103) gets `403 not_ready` once the pictures have left them part-way through set-up. A Household Book asked for as `reader-one` answers 404, as
 Audiobookshelf does not let that Reader open it.
 
 ## Screenshots
@@ -208,13 +224,15 @@ limits of the browsers in the image: Chromium has no AAC decoder, so it plays a 
 plays the `.m4b` Book; and WebKit on Linux asks for an audio file whole, with no `Range`, so only Chromium shows the
 byte ranges a phone will ask for.
 
-As `admin-reader` it takes the Readers page (`readers`), a Book's Share sheet (`share`) and the Notices (`notices`).
-For a Reader being set up (`approving`) it has `reader-two` ask to join and Approves them. Nobody makes their
-Grimmory folder, so the set-up waits there and `reader-two` stays that way on this stack; their own page is the one
-a person sees while they wait (`setup`). As `new-reader` (port 18105, `E2E_NEW_READER_PORT`) it opens the app's own
-reader (`reader`), its Contents (`contents`) and Text (`text`) and the Book Saved for offline (`read-saved`), then
-removes the Saved copy. That needs `new-reader` Approved with an EPUB Shared, as described under the seed; until
-then a `SKIP` line says they were left out.
+As `admin-reader` it takes the Readers page (`readers`) with `early-reader`'s Join request and the account
+Audiobookshelf already holds for that name, the Sharing page (`sharing`), a Book's Share sheet (`share`) and the
+Notices (`notices`). For a Reader being set up (`approving`) it has `reader-two` ask to join and Approves them.
+Nobody makes their Grimmory folder, so the set-up waits there, with the sign-in not yet switched on, and
+`reader-two` stays that way on this stack; their own page is the one a person sees while they wait (`setup`). As
+`young-reader` it takes the Ask to join page (`setup`). As `new-reader` (port 18105, `E2E_NEW_READER_PORT`) it takes
+Home and the Notices, opens the app's own reader (`reader`), its Contents (`contents`) and Text (`text`) and the Book
+Saved for offline (`read-saved`), then removes the Saved copy. That needs `new-reader` Approved with an EPUB Shared,
+which `household.py` does; without it a `SKIP` line says they were left out.
 
 ```sh
 BROWSERS=webkit READERS=reader-one e2e/shots.sh    # one browser, one Reader

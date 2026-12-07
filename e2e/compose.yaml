@@ -105,7 +105,7 @@ services:
 
   sso-admin:
     # TEST ONLY. Stands in for the sign-on's admin API, which the hub asks about
-    # Join requests. It holds five invented people, one of them waiting to be
+    # Join requests. It holds six invented people, two of them waiting to be
     # Approved, in a file on its volume. See sso/admin.py.
     image: python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
     command: ["python3", "-u", "/srv/admin.py"]

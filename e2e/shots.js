@@ -11,16 +11,19 @@
 // hub out of reach and the Saved Book playing from its copy, then the place
 // put back where it was. See `player` below for how the hub is put out of reach.
 //
-// As an Admin it opens the Readers page, a Book's Share sheet and the Notices.
-// For the picture of a Reader being set up it has reader-two ask to join and
-// Approves them; the set-up then waits at the Grimmory folder only a person
-// can make, and reader-two is left there, which is also the page a person
-// sees while they wait (`setup`).
+// As an Admin it opens the Readers page, with a Join request whose name an
+// Audiobookshelf account already carries, the Sharing page, a Book's Share
+// sheet and the Notices. For the picture of a Reader being set up it has
+// reader-two ask to join and Approves them; the set-up then waits at the
+// Grimmory folder only a person can make, before the sign-in is switched on,
+// and reader-two is left there, which is also the page a person sees while
+// they wait (`setup`).
 //
 // As new-reader it opens the app's own reader: the page, Contents, Text and
 // the Book Saved for offline, then removes the Saved copy. That needs
-// new-reader Approved and an EPUB Shared with them (e2e/README.md says how);
-// until then that Reader is left out, and a SKIP line says so.
+// new-reader Approved and an EPUB Shared with them, which e2e/household.py
+// does when up.sh runs; without it that Reader is left out, and a SKIP line
+// says so.
 //
 // It also measures every page (see `measure`): each cover is the one portrait
 // shape, no image shown as a cover is square, the Book facing out and every
@@ -118,6 +121,16 @@ const steps = {
     await page.goto(reader.url + '/readers', { waitUntil: 'networkidle' });
     await page.locator('#requests > *').first().waitFor();
     await page.locator('#ready > *').first().waitFor();
+    // early-reader's name is carried by an Audiobookshelf account already: the request says so before Approve
+    await page.locator('#requests article[data-reader="early-reader"] .held li').first().waitFor();
+    // what is Shared with new-reader, read after the page is drawn
+    await page.locator('#ready article[data-reader="new-reader"] button[data-do="take"]').first().waitFor();
+  },
+  // The Sharing page: the household libraries, what is Shared with whom, and what waits for an Admin.
+  sharing: async (page, reader) => {
+    await page.goto(reader.url + '/share/', { waitUntil: 'networkidle' });
+    await page.locator('#sharing h2').first().waitFor();
+    if (!/Marked as the household/.test(await page.locator('#sharing').textContent())) throw new Error('no library is marked as the household’s; run e2e/household.py');
   },
   // A Reader part-way through being set up. reader-two asks, an Admin
   // Approves, and the set-up waits at the Grimmory folder only a person makes.
@@ -129,11 +142,13 @@ const steps = {
     const row = page.locator('article[data-reader="reader-two"]');
     await row.first().waitFor();
     if (await row.locator('button[data-do="approve"]').count()) await row.locator('button[data-do="approve"]').click();
-    // a step that waits for a person carries a control
+    // a step that waits for a person carries a control; the sign-in is not switched on before it
     await page.locator('#approving article[data-reader="reader-two"] .steps button').first().waitFor({ timeout: 60000 });
+    const steps = (await (await page.request.get(reader.url + '/api/readers')).json()).readers.find((r) => r.reader === 'reader-two').steps;
+    if (steps.find((s) => s.step === 'sign_on').state === 'done') throw new Error('the sign-in was switched on before the set-up was whole');
     await page.locator('#setting').scrollIntoViewIfNeeded();
   },
-  // What a person sees between asking to join and being set up.
+  // What a person who is not a Reader yet sees: Ask to join, or the wait between asking and being set up.
   setup: async (page, reader) => {
     await page.goto(reader.url + '/', { waitUntil: 'networkidle' });
   },
@@ -318,12 +333,13 @@ function measure({ COVER, WIDEST, expect }) {
 const readers = [
   // The seed gives these two a Book in progress held as an ebook too, which
   // has a Book cover, and one held only as an audiobook, whose cover is square.
-  { name: 'admin-reader', about: 'an Admin', url: origin(port('E2E_ADMIN_PORT', 18101)), steps: ['home', 'workshop', 'readers', 'approving', 'share', 'notices'], expect: 'both' },
+  { name: 'admin-reader', about: 'an Admin', url: origin(port('E2E_ADMIN_PORT', 18101)), steps: ['home', 'workshop', 'readers', 'approving', 'sharing', 'share', 'notices'], expect: 'both' },
   { name: 'reader-one', about: 'the existing Reader', url: origin(port('E2E_READER_ONE_PORT', 18102)), steps: ['home', 'workshop', ...player, 'trial'], expect: 'both', relay: port('E2E_RELAY_PORT', 18192) },
   { name: 'reader-two', about: 'asked to join, being set up', url: origin(port('E2E_READER_TWO_PORT', 18103)), steps: ['setup'] },
-  { name: 'young-reader', about: 'signed in, no Service accounts', url: origin(port('E2E_YOUNG_READER_PORT', 18104)), steps: ['home'] },
-  // Left out until an Admin has Approved them (see `ready` in main).
-  { name: 'new-reader', about: 'Approved, with an ebook Shared', url: origin(port('E2E_NEW_READER_PORT', 18105)), steps: ['home', 'notices', 'reader', 'contents', 'text', 'read-saved', 'read-done'], needs: 'ready' },
+  // Signed in at the sign-on and not a Reader yet: the page that offers Ask to join.
+  { name: 'young-reader', about: 'signed in, has not asked to join', url: origin(port('E2E_YOUNG_READER_PORT', 18104)), steps: ['setup'] },
+  // Left out unless e2e/household.py has had them Approved (see `needs` in main).
+  { name: 'new-reader', about: 'Approved, with an ebook and an audiobook Shared', url: origin(port('E2E_NEW_READER_PORT', 18105)), steps: ['home', 'notices', 'reader', 'contents', 'text', 'read-saved', 'read-done'], needs: 'ready' },
 ];
 
 // A running hub is looked at as the one Reader whose session LIVE_STATE holds.
