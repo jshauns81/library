@@ -24,8 +24,9 @@ _Avoid_: Activate, provision (in page text)
 _Planned_: not built yet ([ADR 0019](docs/adr/0019-readers-ask-to-join.md)).
 
 **Decline**:
-An Admin refusing a Join request. Nothing was made for the person in any Service, and their sign-on user is removed,
-so they can ask again.
+An Admin refusing a Join request. Their sign-on user is removed, so they can ask again. It can also follow an Approve
+that stopped: the hub then takes away the users, libraries and keys it made for the person, and leaves an account an
+Admin linked as it was.
 _Avoid_: Reject, deny, ban
 
 **Young Reader**:
@@ -39,6 +40,11 @@ A Reader's own library: one folder and one library in Grimmory and in Audiobooks
 starts empty unless the Reader already had one.
 _Avoid_: Slice, quota, user library
 _Planned_: not built yet ([ADR 0019](docs/adr/0019-readers-ask-to-join.md)).
+
+**Household library**:
+A library in Grimmory or Audiobookshelf that an Admin marked as the household's on the Sharing page. Books are Shared
+only from these; a Personal library or a Share library is never one.
+_Avoid_: Main library, shared library, default library
 
 **Shared**:
 A Book, Series or whole library an Admin lets a Reader open. A Book a Reader asked for is Shared with them when it
