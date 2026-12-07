@@ -582,7 +582,7 @@ func TestFoundAccountWaitsForTheAdminsChoice(t *testing.T) {
 	})
 
 	// The Admin links it. The account keeps what it could open, gains the Personal library, and the next choice waits.
-	if code := joinPost(h, "/readers/approve", url.Values{"reader": {"new-reader"}, "link_abs": {"1"}}); code != http.StatusAccepted {
+	if code := joinPost(h, "/readers/approve", url.Values{"reader": {"new-reader"}, "link_abs": {"1"}, "link_abs_account": {"abs-old"}}); code != http.StatusAccepted {
 		t.Fatalf("linking: %d", code)
 	}
 	joinSettle(h)
@@ -599,7 +599,7 @@ func TestFoundAccountWaitsForTheAdminsChoice(t *testing.T) {
 			t.Error("Grimmory's user was given a new password before the Admin chose")
 		}
 	})
-	if code := joinPost(h, "/readers/approve", url.Values{"reader": {"new-reader"}, "link_grimmory": {"1"}}); code != http.StatusAccepted {
+	if code := joinPost(h, "/readers/approve", url.Values{"reader": {"new-reader"}, "link_grimmory": {"1"}, "link_grimmory_account": {"9"}}); code != http.StatusAccepted {
 		t.Fatalf("linking: %d", code)
 	}
 	joinSettle(h)
@@ -631,7 +631,7 @@ func TestAHubAccountIsNeverLinked(t *testing.T) {
 	if err := h.joinLook(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if code := joinPost(h, "/readers/approve", url.Values{"reader": {"hub-reader"}, "link_abs": {"1"}, "link_grimmory": {"1"}}); code != http.StatusAccepted {
+	if code := joinPost(h, "/readers/approve", url.Values{"reader": {"hub-reader"}, "link_abs": {"1"}, "link_abs_account": {"any"}, "link_grimmory": {"1"}, "link_grimmory_account": {"3"}}); code != http.StatusAccepted {
 		t.Fatalf("approve: %d", code)
 	}
 	joinSettle(h)

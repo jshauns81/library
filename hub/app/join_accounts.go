@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -86,7 +87,7 @@ func (h *Server) joinFetchAccounts(ctx context.Context, service string) ([]joinA
 			case user.Admin:
 				kind = "admin"
 			}
-			accounts = append(accounts, joinAccount{"", user.Username, user.Email, kind, kind == "user"})
+			accounts = append(accounts, joinAccount{strconv.Itoa(user.ID), user.Username, user.Email, kind, kind == "user"})
 		}
 	case bookBridgeID:
 		users, err := j.bridge.Users(ctx)
@@ -94,7 +95,7 @@ func (h *Server) joinFetchAccounts(ctx context.Context, service string) ([]joinA
 			return nil, err
 		}
 		for _, user := range users {
-			accounts = append(accounts, joinAccount{"", user.Username, "", user.Role, joinBridgeReader(user.Role)})
+			accounts = append(accounts, joinAccount{strconv.Itoa(user.ID), user.Username, "", user.Role, joinBridgeReader(user.Role)})
 		}
 	}
 	return accounts, nil
@@ -155,7 +156,11 @@ func joinMatching(accounts []joinAccount, record store.ReaderRecord, byEmail boo
 // joinFoundView is an account a Service already holds under a person's name or email address.
 type joinFoundView struct {
 	// Service is the Service's name as the page says it.
-	Service  string `json:"service"`
+	Service string `json:"service"`
+	// ID is the Service's own id for the account. The page sends it back
+	// with the Admin's choice to link, so the choice is for this account
+	// and no other that may carry the name later.
+	ID       string `json:"id,omitempty"`
 	Username string `json:"username"`
 	Email    string `json:"email,omitempty"`
 	// Kind is what the Service calls the account: user, admin, guest and so on.
@@ -165,7 +170,7 @@ type joinFoundView struct {
 }
 
 func joinFoundIn(service string, account joinAccount) joinFoundView {
-	return joinFoundView{joinServiceNames[service], account.Username, account.Email, account.Kind, account.Linkable}
+	return joinFoundView{joinServiceNames[service], account.ID, account.Username, account.Email, account.Kind, account.Linkable}
 }
 
 // joinRequestFound lists every account in any Service that carries the

@@ -75,7 +75,7 @@ func TestSignInIsSwitchedOnLast(t *testing.T) {
 		}
 	})
 	// Only once the Admin has answered, and every Service is set, is the sign-in switched on.
-	if code := joinPost(h, "/readers/approve", url.Values{"reader": {"new-reader"}, "link_grimmory": {"1"}}); code != http.StatusAccepted {
+	if code := joinPost(h, "/readers/approve", url.Values{"reader": {"new-reader"}, "link_grimmory": {"1"}, "link_grimmory_account": {"9"}}); code != http.StatusAccepted {
 		t.Fatalf("linking: %d", code)
 	}
 	joinSettle(h)
@@ -134,9 +134,9 @@ func TestAJoinRequestShowsTheAccountsServicesAlreadyHold(t *testing.T) {
 	}
 	found, unchecked := rows()
 	want := []joinFoundView{
-		{Service: "Audiobookshelf", Username: "household-owner", Email: "New-Reader@example.org", Kind: "admin", Linkable: false},
-		{Service: "Grimmory", Username: "New-Reader", Email: "someone@example.org", Kind: "user", Linkable: true},
-		{Service: "BookBridge", Username: "new-reader", Kind: "user", Linkable: true},
+		{Service: "Audiobookshelf", ID: "abs-owner", Username: "household-owner", Email: "New-Reader@example.org", Kind: "admin", Linkable: false},
+		{Service: "Grimmory", ID: "9", Username: "New-Reader", Email: "someone@example.org", Kind: "user", Linkable: true},
+		{Service: "BookBridge", ID: "2", Username: "new-reader", Kind: "user", Linkable: true},
 	}
 	if !reflect.DeepEqual(found["new-reader"], want) || len(unchecked["new-reader"]) != 0 {
 		t.Fatalf("the request shows %+v, unchecked %v", found["new-reader"], unchecked["new-reader"])
@@ -191,7 +191,7 @@ func TestAnAdminsAccountIsNeverLinked(t *testing.T) {
 			h := newJoinServer(t, s)
 			s.locked(func() { c.arrange(s) })
 			// The Admin presses every button there is.
-			joinApprove(t, h, url.Values{"link_abs": {"1"}, "link_grimmory": {"1"}, "link_bridge": {"1"}})
+			joinApprove(t, h, url.Values{"link_abs": {"1"}, "link_abs_account": {"any"}, "link_grimmory": {"1"}, "link_grimmory_account": {"9"}, "link_bridge": {"1"}, "link_bridge_account": {"2"}})
 			if code := joinPost(h, "/readers/retry", url.Values{"reader": {"new-reader"}, "step": {c.step}}); code != http.StatusAccepted {
 				t.Fatalf("Try again: %d", code)
 			}
@@ -256,7 +256,7 @@ func TestAChoiceNamesTheAccountItWouldLink(t *testing.T) {
 		}
 		return view.Readers[0].Steps[0].Target
 	}
-	want := joinFoundView{Service: "Audiobookshelf", Username: "an-old-name", Email: "New-Reader@example.org", Kind: "user", Linkable: true}
+	want := joinFoundView{Service: "Audiobookshelf", ID: "abs-old", Username: "an-old-name", Email: "New-Reader@example.org", Kind: "user", Linkable: true}
 	if got := target(); got == nil || *got != want {
 		t.Fatalf("the choice names %+v", got)
 	}
@@ -267,7 +267,7 @@ func TestAChoiceNamesTheAccountItWouldLink(t *testing.T) {
 		t.Errorf("with Audiobookshelf down the choice names %+v", got)
 	}
 	script := listenAsset(t, "readers.js")
-	for _, want := range []string{"Link ${esc(t.username)}", "holds it as ${account(t)}", "esc(a.email), esc(a.kind)", "if (t && t.linkable && links[s.step])", "They will be signed in as it."} {
+	for _, want := range []string{"Link ${esc(t.username)}", "holds it as ${account(t)}", "esc(a.email), esc(a.kind)", "if (t && t.linkable && t.id && links[s.step])", "[button.dataset.link + '_account']: button.dataset.id", "They will be signed in as it."} {
 		if !strings.Contains(script, want) {
 			t.Errorf("readers.js lacks %q", want)
 		}
@@ -309,13 +309,13 @@ func TestABookBridgeReaderThatIsThereWaitsForTheAdminsChoice(t *testing.T) {
 		if step.Step != "bridge" {
 			continue
 		}
-		want := joinFoundView{Service: "BookBridge", Username: "new-reader", Kind: "user", Linkable: true}
+		want := joinFoundView{Service: "BookBridge", ID: "2", Username: "new-reader", Kind: "user", Linkable: true}
 		if step.Target == nil || *step.Target != want || !strings.Contains(step.Why, "Link it only if it is this person's own") {
 			t.Errorf("the choice says %q and names %+v", step.Why, step.Target)
 		}
 	}
 	// The Admin links it, and the rest runs.
-	if code := joinPost(h, "/readers/approve", url.Values{"reader": {"new-reader"}, "link_bridge": {"1"}}); code != http.StatusAccepted {
+	if code := joinPost(h, "/readers/approve", url.Values{"reader": {"new-reader"}, "link_bridge": {"1"}, "link_bridge_account": {"2"}}); code != http.StatusAccepted {
 		t.Fatalf("linking: %d", code)
 	}
 	joinSettle(h)
@@ -339,7 +339,7 @@ func TestABookBridgeAdminIsNeverSetUpAsAReader(t *testing.T) {
 	s := newJoinStack(t)
 	h := newJoinServer(t, s)
 	s.locked(func() { s.bridgeAdmins = append(s.bridgeAdmins, "New-Reader") })
-	joinApprove(t, h, url.Values{"link_bridge": {"1"}})
+	joinApprove(t, h, url.Values{"link_bridge": {"1"}, "link_bridge_account": {"1"}})
 	if got := joinSteps(t, h, "new-reader")["bridge"]; got != "failed bridge_admin" {
 		t.Fatalf("bridge: %s", got)
 	}
@@ -552,7 +552,7 @@ func TestDecliningLeavesAnAccountAnAdminLinked(t *testing.T) {
 		s.absUsers = append(s.absUsers, &joinABSUser{id: "abs-old", username: "an-old-name", email: "new-reader@example.org", kind: "user", allLibraries: true, allTags: true, explicit: true})
 		s.grimUsers = append(s.grimUsers, &joinGrimUser{9, "New-Reader", "Someone", "someone@example.org", "a-password-somebody-typed", []int{3}})
 	})
-	joinApprove(t, h, url.Values{"link_abs": {"1"}})
+	joinApprove(t, h, url.Values{"link_abs": {"1"}, "link_abs_account": {"abs-old"}})
 	if steps := joinSteps(t, h, "new-reader"); steps["abs_user"] != "done" || steps["grimmory_user"] != "choice found" {
 		t.Fatalf("steps = %v", steps)
 	}
@@ -772,4 +772,78 @@ func TestAGrimmoryThatKeepsItsMarkDoesNotStopApprove(t *testing.T) {
 			t.Errorf("record %+v; the kept login signs in: %v", record, user.password == login.Password)
 		}
 	})
+}
+
+// An Admin's choice to link is for the account the page named. When another
+// account carries the name by the time the step runs, nothing is linked.
+func TestALinkIsForTheAccountTheAdminSaw(t *testing.T) {
+	s := newJoinStack(t)
+	h := newJoinServer(t, s)
+	s.locked(func() {
+		s.grimUsers = append(s.grimUsers, &joinGrimUser{9, "New-Reader", "Someone", "someone@example.org", "a-password-somebody-typed", []int{3}})
+	})
+	joinApprove(t, h, nil)
+	view, _ := joinList(t, h)
+	var target *joinFoundView
+	for _, step := range view.Readers[0].Steps {
+		if step.Step == "grimmory_user" {
+			target = step.Target
+		}
+	}
+	if target == nil || target.ID != "9" {
+		t.Fatalf("the choice names %+v", target)
+	}
+	// A choice that names no account is refused, and nothing is kept of it.
+	if code := joinPost(h, "/readers/approve", url.Values{"reader": {"new-reader"}, "link_grimmory": {"1"}}); code != http.StatusBadRequest {
+		t.Fatalf("a link with no account: %d", code)
+	}
+	joinSettle(h)
+	if got := joinSteps(t, h, "new-reader")["grimmory_user"]; got != "choice found" {
+		t.Fatalf("after a link with no account: %s", got)
+	}
+	// Between the page and the press, that user is removed and another is made under the name.
+	s.locked(func() {
+		s.grimUser(func(u *joinGrimUser) bool { return u.id == 9 }).id = 12
+	})
+	if code := joinPost(h, "/readers/approve", url.Values{"reader": {"new-reader"}, "link_grimmory": {"1"}, "link_grimmory_account": {"9"}}); code != http.StatusAccepted {
+		t.Fatalf("linking: %d", code)
+	}
+	joinSettle(h)
+	if got := joinSteps(t, h, "new-reader")["grimmory_user"]; got != "failed other_account" {
+		t.Fatalf("grimmory_user: %s", got)
+	}
+	view, _ = joinList(t, h)
+	for _, step := range view.Readers[0].Steps {
+		if step.Step == "grimmory_user" && !strings.Contains(step.Why, "not the one you chose to link") {
+			t.Errorf("the failure says %q", step.Why)
+		}
+	}
+	record, _ := h.db.ReaderRecord(t.Context(), "new-reader")
+	s.locked(func() {
+		user := s.grimUser(func(u *joinGrimUser) bool { return u.id == 12 })
+		if user.password != "a-password-somebody-typed" || record.GrimmoryAccount != "" || s.tally("grimmory PUT /api/v1/users/change-user-password") != 0 || s.people[8].active {
+			t.Errorf("another account was linked: %+v, record %+v", user, record)
+		}
+	})
+	// Try again asks about the account that is there now, and links only on a new choice.
+	if code := joinPost(h, "/readers/retry", url.Values{"reader": {"new-reader"}, "step": {"grimmory_user"}}); code != http.StatusAccepted {
+		t.Fatalf("Try again: %d", code)
+	}
+	joinSettle(h)
+	if got := joinSteps(t, h, "new-reader")["grimmory_user"]; got != "choice found" {
+		t.Fatalf("after Try again: %s", got)
+	}
+	view, _ = joinList(t, h)
+	for _, step := range view.Readers[0].Steps {
+		if step.Step == "grimmory_user" && (step.Target == nil || step.Target.ID != "12") {
+			t.Errorf("the new choice names %+v", step.Target)
+		}
+	}
+	if code := joinPost(h, "/readers/approve", url.Values{"reader": {"new-reader"}, "link_grimmory": {"1"}, "link_grimmory_account": {"12"}}); code != http.StatusAccepted {
+		t.Fatalf("linking again: %d", code)
+	}
+	joinSettle(h)
+	if record, _ := h.db.ReaderRecord(t.Context(), "new-reader"); record.State != store.ReaderReady || record.GrimmoryAccount != "12" {
+		t.Errorf("record = %+v, steps %v", record, joinSteps(t, h, "new-reader"))
+	}
 }

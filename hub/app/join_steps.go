@@ -136,9 +136,12 @@ func joinFailure(service string, err error) (string, string) {
 }
 
 const (
-	joinSSO    = "sso"
-	joinFound  = "found"
-	joinPrefix = "Personal library: "
+	joinSSO   = "sso"
+	joinFound = "found"
+	// joinOtherAccount is how a step fails when the account it finds is not
+	// the one the Admin chose to link.
+	joinOtherAccount = "other_account"
+	joinPrefix       = "Personal library: "
 	// joinBridgeKeyPrefix starts the name of the Audiobookshelf key BookBridge is
 	// given for a Reader. It is apart from the hub's own, which is made again
 	// by name whenever Audiobookshelf refuses it.
@@ -192,6 +195,8 @@ func (j *joinHub) why(step, state, detail string, record store.ReaderRecord) str
 		return "The Grimmory user with this name is an admin there. The hub never links an admin's account, and nothing was changed. Decline, and ask the person to choose another name."
 	case "bridge_admin":
 		return "The BookBridge account with this name is not a reader's. The hub never links an admin's account, and nothing was changed. Decline, and ask the person to choose another name."
+	case joinOtherAccount:
+		return "The account that carries this name now is not the one you chose to link. Nothing was changed. Try again to see the account that is there now."
 	case "reserved":
 		return "This name is one the hub signs in to Grimmory with. It is never linked to a Reader."
 	case "no_email":
@@ -219,12 +224,28 @@ func (h *Server) joinSetOption(ctx context.Context, name, option string) error {
 	return h.db.SaveReaderStep(ctx, store.ReaderStep{Reader: name, Step: option, State: store.StepDone, UpdatedAt: h.join.now()}, false)
 }
 
-// joinMayUse reports whether a step may go on with an account it found in
-// a Service: an Admin said to link it, or the hub made it in an earlier run
-// of the same step.
-func (h *Server) joinMayUse(ctx context.Context, name, link, made string) (bool, error) {
+// joinMayUse reports whether a step may go on with the account it found in
+// a Service: the hub made it in an earlier run of the same step, or an
+// Admin said to link it. An Admin's choice is for the one account the page
+// named, by the Service's own id. When the account found now is another,
+// other is true: the choice is forgotten, and the step fails without
+// touching the account, so the Admin is asked again about the one that is
+// there.
+func (h *Server) joinMayUse(ctx context.Context, name, link, made, account string) (may, other bool, err error) {
 	kept, err := h.db.ReaderSteps(ctx, name)
-	return kept[link].State == store.StepDone || kept[made].State == store.StepDone, err
+	if err != nil {
+		return false, false, err
+	}
+	if kept[made].State == store.StepDone {
+		return true, false, nil
+	}
+	if kept[link].State != store.StepDone {
+		return false, false, nil
+	}
+	if account != "" && kept[link].Detail == account {
+		return true, false, nil
+	}
+	return false, true, h.db.DeleteReaderStep(ctx, name, link)
 }
 
 // joinNotMade takes back the mark that the hub made an account, when the
@@ -317,9 +338,12 @@ func (h *Server) joinABSUser(ctx context.Context, record store.ReaderRecord) (st
 			if joinABSAdmin(found[0].Type) {
 				return joinFailed("abs_admin")
 			}
-			may, err := h.joinMayUse(ctx, record.Reader, joinLinkABS, joinMadeABS)
+			may, other, err := h.joinMayUse(ctx, record.Reader, joinLinkABS, joinMadeABS, found[0].ID)
 			if err != nil {
 				return joinFailure(absID, err)
+			}
+			if other {
+				return joinFailed(joinOtherAccount)
 			}
 			if !may {
 				return store.StepChoice, joinFound
@@ -486,9 +510,12 @@ func (h *Server) joinGrimmoryUser(ctx context.Context, record store.ReaderRecord
 			if users[at].Admin {
 				return joinFailed("grimmory_admin")
 			}
-			may, err := h.joinMayUse(ctx, record.Reader, joinLinkGrimmory, joinMadeGrimmory)
+			may, other, err := h.joinMayUse(ctx, record.Reader, joinLinkGrimmory, joinMadeGrimmory, strconv.Itoa(users[at].ID))
 			if err != nil {
 				return joinFailure(grimmoryID, err)
+			}
+			if other {
+				return joinFailed(joinOtherAccount)
 			}
 			if !may {
 				return store.StepChoice, joinFound
@@ -777,9 +804,12 @@ func (h *Server) joinBridge(ctx context.Context, record store.ReaderRecord) (str
 		if !joinBridgeReader(users[at].Role) {
 			return joinFailed("bridge_admin")
 		}
-		may, err := h.joinMayUse(ctx, record.Reader, joinLinkBridge, joinMadeBridge)
+		may, other, err := h.joinMayUse(ctx, record.Reader, joinLinkBridge, joinMadeBridge, strconv.Itoa(users[at].ID))
 		if err != nil {
 			return joinFailure(bookBridgeID, err)
+		}
+		if other && kept.Password == "" {
+			return joinFailed(joinOtherAccount)
 		}
 		if !may && kept.Password == "" {
 			return store.StepChoice, joinFound
