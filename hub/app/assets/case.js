@@ -187,7 +187,9 @@ function arrange(ids, place, tw, budget, foldW, minSide, preFold) {
 function foldHTML(run, key, thin) {
   const nums = run.map(i => B[i].num), seq = run.length > 1 && nums.every((x, i) => /^\d+$/.test(x) && (!i || +x === +nums[i - 1] + 1));
   const k = Math.min(run.length, thin ? 3 : 8), pick = [...Array(k)].map((_, i) => B[run[Math.round(i * (run.length - 1) / Math.max(1, k - 1))]]);
-  return `<button class="fold${thin ? ' thin' : ''}" data-fold="${esc(key)}" aria-label="${run.length} more"><b>${seq ? nums[0] + '–' + nums[nums.length - 1] : run.length}</b><span>${pick.map(b => { const l = look(b), s = state(b); return `<i class="${s === 'fin' ? 'fin' : ['look', 'fail', 'soon', 'offer', 'gap', 'dl'].includes(s) ? 'gap' : ''}" data-s="--c:${l.c};--h:${Math.round(l.h + (b.v % 5) * 2)}%"></i>`; }).join('')}</span></button>`;
+  // a bare number on a bundle is always a Book's number; a count carries a plus
+  const label = seq ? nums[0] + '–' + nums[nums.length - 1] : run.length === 1 && nums[0] ? nums[0] : '+' + run.length;
+  return `<button class="fold${thin ? ' thin' : ''}" data-fold="${esc(key)}" aria-label="${run.length} more"><b>${esc(label)}</b><span>${pick.map(b => { const l = look(b), s = state(b); return `<i class="${s === 'fin' ? 'fin' : ['look', 'fail', 'soon', 'offer', 'gap', 'dl'].includes(s) ? 'gap' : ''}" data-s="--c:${l.c};--h:${Math.round(l.h + (b.v % 5) * 2)}%"></i>`; }).join('')}</span></button>`;
 }
 function seq(sh, ids, vis, place, fits, a, b, thin) {
   let h = '';
@@ -256,7 +258,7 @@ function pileHTML() {
   const more = D.pileTotal - n;
   if (!pileOpen && more > 0) h += `<button id="older" data-pile aria-label="${more} more finished">${all.slice(n, n + 3).map((p, k) => { const l = look(p); return `<i data-s="--c:${l.c};--w:${200 - k * 14 + p.v % 3 * 8}px;--x:${(k % 2 ? 1 : -1) * (3 + p.v % 6)}px"></i>`; }).join('')}<b>${more}</b></button>`;
   else if (pileOpen && rest > 0) h += `<i id="deeper"></i>`;
-  if (all.length) h += '<span class="cap">Finished</span>';
+  if (all.length) h += '<span class="cap">Read</span>';
   if (pileOpen && all.length > first) h = `<button id="older" class="shut" data-pile aria-label="Fold">${ICON.up}</button>` + h;
   return h;
 }

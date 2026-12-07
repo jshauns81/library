@@ -60,18 +60,16 @@ svg{display:block}
 .end:empty{width:8px;height:30%}
 
 /* ───────── spines ───────── */
-.sp{position:relative;flex:none;width:var(--w);height:var(--h);background:var(--c);color:var(--f);border-radius:2px 2px 0 0;display:flex;flex-direction:column;align-items:center;padding:7px 0 6px;filter:brightness(var(--dim));transition:transform .18s ease;box-shadow:inset 0 0 0 1px var(--edge),inset 0 1px 0 rgba(255,255,255,.22),3px 0 5px -2px var(--shade);--round:linear-gradient(90deg,rgba(0,0,0,.24),rgba(255,255,255,.16) 13%,rgba(255,255,255,0) 40%,rgba(0,0,0,0) 68%,rgba(0,0,0,.22));--bands:linear-gradient(transparent 15.5%,rgba(255,255,255,.2) 15.5% 16.1%,rgba(0,0,0,.36) 17.6% 18.4%,transparent 18.4% 23.5%,rgba(255,255,255,.2) 23.5% 24.1%,rgba(0,0,0,.36) 25.6% 26.4%,transparent 26.4% 79%,rgba(255,255,255,.2) 79% 79.6%,rgba(0,0,0,.36) 81.1% 81.9%,transparent 81.9%);background-image:var(--bands),var(--round)}
+.sp{position:relative;flex:none;width:var(--w);height:var(--h);background:var(--c);color:var(--f);border-radius:2px 2px 0 0;display:flex;flex-direction:column;align-items:center;padding:7px 0 6px;filter:brightness(var(--dim));transition:transform .18s ease;box-shadow:inset 0 0 0 1px var(--edge),inset 0 1px 0 rgba(255,255,255,.22),3px 0 5px -2px var(--shade);--round:linear-gradient(90deg,rgba(0,0,0,.24),rgba(255,255,255,.16) 13%,rgba(255,255,255,0) 40%,rgba(0,0,0,0) 68%,rgba(0,0,0,.22));background-image:var(--round)}
 /* a band of colour bends with the back it is printed on */
-/* and takes the light like foil */
-.sp.f1::before,.sp.f2::after,.sp.f3::before,.sp.f5::after,.sp.fx.d0::before,.sp.fx.d2::before{background-image:linear-gradient(100deg,rgba(0,0,0,.28),rgba(255,255,255,.42) 30%,rgba(255,255,255,0) 52%,rgba(255,255,255,.46) 68%,rgba(0,0,0,.3))}
+.f1::before,.f2::after,.f3::before,.f5::after,.fx.d0::before,.fx.d2::before{background-image:var(--round)}
 .sp .t{flex:1;min-height:0;width:100%;writing-mode:vertical-rl;display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.02;white-space:nowrap;overflow:hidden;font-size:12px}
 .sp.wide .t{white-space:normal;text-wrap:balance}
-/* a Book's number: one plate at the head of every spine, in the Series' own lettering */
-.sp .n{flex:none;font-style:normal;font-size:11px;line-height:1;min-width:18px;height:18px;padding:0 3px;margin:0 0 6px;border:1.5px solid var(--k);border-radius:4px;display:grid;place-items:center;color:var(--f)}
+.sp .n{font-style:normal;font-size:10px;line-height:1;margin-bottom:5px;flex:none}
 .sp::before,.sp::after{content:"";position:absolute;left:0;right:0;pointer-events:none}
 
 .f0 .t{font-family:"Cormorant Garamond",serif;font-weight:700;letter-spacing:.01em}
-.f0 .n{font:700 12px "Cormorant Garamond",serif}
+.f0 .n{font:700 12px "Cormorant Garamond",serif;width:17px;height:17px;border:1.5px solid var(--k);border-radius:50%;display:grid;place-items:center;margin-bottom:6px}
 .f0{padding-bottom:16px}
 .f0::before{bottom:11px;border-top:1.5px solid var(--k)}
 .f0::after{bottom:7px;border-top:1.5px solid var(--k)}
@@ -79,17 +77,17 @@ svg{display:block}
 .f1 .t{font-family:"Vollkorn SC",serif;font-weight:600;letter-spacing:.02em}
 .f1{padding-top:20px}
 .f1::before{top:0;height:13px;background:var(--k);border-radius:2px 2px 0 0}
-.f1 .n{font:600 10.5px "Vollkorn SC",serif}
+.f1 .n{position:absolute;top:1px;left:0;right:0;text-align:center;font:600 10px "Vollkorn SC",serif;color:var(--c);margin:0}
 
 .f2 .t{font-family:Oswald,sans-serif;font-weight:500;text-transform:uppercase;letter-spacing:.07em}
-.f2 .n{font:500 10.5px Oswald,sans-serif}
+.f2 .n{font:500 10px Oswald,sans-serif;color:var(--k)}
 .f2{padding-bottom:17px}
 .f2::after{bottom:6px;height:6px;background:var(--k)}
 
 .f3 .t{font-family:Cinzel,serif;font-weight:700;letter-spacing:.03em}
 .f3{padding-top:26px}
 .f3::before{top:0;height:20px;background:var(--k);border-radius:2px 2px 0 0}
-.f3 .n{font:700 10px Cinzel,serif}
+.f3 .n{position:absolute;top:5px;left:0;right:0;text-align:center;font:700 10.5px Cinzel,serif;color:#fff;margin:0}
 .f3::after{bottom:6px;border-top:1px solid var(--f);opacity:.6;left:5px;right:5px}
 
 .f4 .t{font-family:Marcellus,serif;letter-spacing:.05em}
@@ -98,10 +96,10 @@ svg{display:block}
 .f5 .t{font-family:"Young Serif",serif;letter-spacing:.01em}
 .f5{padding-bottom:30px}
 .f5::after{bottom:0;height:22px;background:var(--k)}
-.f5 .n{font:400 11px "Young Serif",serif}
+.f5 .n{position:absolute;bottom:6px;left:0;right:0;text-align:center;font:400 11px "Young Serif",serif;color:#16233a;margin:0;z-index:1}
 
 .f6 .t{font-family:"Barlow Condensed",sans-serif;font-weight:600;text-transform:uppercase;letter-spacing:.06em}
-.f6 .n{font:600 11.5px "Barlow Condensed",sans-serif}
+.f6 .n{font:600 11px "Barlow Condensed",sans-serif;color:var(--k)}
 .f6{padding-bottom:14px}
 .f6::before{bottom:8px;border-top:1px solid var(--k)}
 .f6::after{bottom:5px;border-top:1px solid var(--k)}
@@ -109,7 +107,7 @@ svg{display:block}
 .f7 .t{font-family:"Instrument Sans",sans-serif;font-weight:600;text-transform:uppercase;letter-spacing:.09em}
 .f7{padding-top:22px}
 .f7::before{top:16px;height:3px;background:var(--k)}
-.f7 .n{font:600 10px "Instrument Sans",sans-serif}
+.f7 .n{position:absolute;top:3px;left:0;right:0;text-align:center;font:600 10px "Instrument Sans",sans-serif;color:var(--k);margin:0}
 
 .fx.d0 .t{font-family:"Barlow Condensed",sans-serif;font-weight:600;letter-spacing:.03em;text-transform:uppercase}
 .fx.d1 .t{font-family:"Libre Caslon Text",serif;font-style:italic}
@@ -120,7 +118,9 @@ svg{display:block}
 
 /* finished: its place is kept, the book itself is under the dragon */
 .sp.fin{background:color-mix(in srgb,var(--ink) 9%,color-mix(in srgb,var(--c) 24%,var(--back)));box-shadow:none;color:color-mix(in srgb,var(--ink) 74%,var(--back));height:calc(var(--h) - 9%);filter:none}
-.sp.fin::before,.sp.fin::after,.sp.fin .n{opacity:.25}
+.sp.fin::before,.sp.fin::after{opacity:.25}
+/* its number stays readable: which Books of a Series are Read is what the faded row is for */
+.sp.fin .n{color:var(--ink);border-color:color-mix(in srgb,currentColor 45%,transparent)}
 /* on its way: an outline */
 .sp.look,.sp.fail,.sp.offer{box-shadow:none;background:none;color:var(--quiet);border:1.5px dashed var(--ghost);border-bottom:0;filter:none}
 .sp.look::before,.sp.look::after,.sp.fail::before,.sp.fail::after,.sp.offer::before,.sp.offer::after,.sp.look .n,.sp.fail .n,.sp.offer .n,.sp.dl .n{display:none}
@@ -164,7 +164,7 @@ svg{display:block}
 .sp.out,.face.out,.flat.out,.hw.out{visibility:hidden}
 .nw{animation:slot .3s cubic-bezier(.2,.9,.25,1) backwards}
 @keyframes slot{from{opacity:0;transform:scaleX(.2)}}
-@media (hover:hover){.sp:hover{transform:translateY(-6px);box-shadow:inset 0 0 0 1px var(--edge),inset 0 1px 0 rgba(255,255,255,.22),0 10px 12px -6px var(--shade)}.sp.ask:hover{transform:rotate(-8deg) translateY(-5px)}}
+@media (hover:hover){.sp:hover{transform:translateY(-6px)}.sp.here:hover,.sp.ask:hover{box-shadow:inset 0 0 0 1px var(--edge),inset 0 1px 0 rgba(255,255,255,.22),0 10px 12px -6px var(--shade)}.sp.ask:hover{transform:rotate(-8deg) translateY(-5px)}}
 
 /* ───────── folded: the rest of a long shelf, bundled ───────── */
 .fold{flex:none;align-self:flex-end;width:35px;height:76%;margin:0 2px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:5px;color:var(--quiet)}
@@ -379,7 +379,7 @@ svg{display:block}
 #plain{background:var(--back);padding:24px;font:400 18px/1.4 var(--serif)}
 #plain a{text-decoration:underline;margin-left:10px}
 
-@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 /* ───────── desktop: the whole wall ───────── */
 @media (min-width:900px){
@@ -395,6 +395,7 @@ svg{display:block}
   .end{width:25px}
   .end span{font-size:11.5px}
   .sp .n{font-size:12px}
+  .f0 .n{width:19px;height:19px}
   .sp .plus{width:22px;height:22px;margin-left:-11px}.sp.offer{padding-top:34px;min-width:0}
   .fold.shut{width:26px}
   .face{margin:0 54px 0 9px;height:84%;transform:translateY(8px)}
