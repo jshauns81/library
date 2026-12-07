@@ -218,6 +218,56 @@ func (w *shareWorld) bookCopies(book int, format string) []store.LibraryCopy {
 	return copies
 }
 
+// caseCopyRef reads the copy a case id names: a Book the hub has not tied
+// to a Hardcover Book stands on the case under its copy.
+func caseCopyRef(id string) (source, item string, ok bool) {
+	if !validCaseID(id) || id[0] != 'c' {
+		return "", "", false
+	}
+	source, item, ok = strings.Cut(id[1:], ":")
+	return source, item, ok && libraryCopy(source) && item != ""
+}
+
+// copyCopies returns the household's copies of one Format of the Book a
+// copy is of: the copy itself, or, in the other Service, the copies that
+// carry its title and author.
+func (w *shareWorld) copyCopies(source, item, format string) []store.LibraryCopy {
+	named, found := w.copies[copyRef{source, item}]
+	if !found || !w.household(source, named.Library) {
+		return nil
+	}
+	shareable := func(copy store.LibraryCopy) bool {
+		// An ebook with no file is a record Grimmory has lost the Book of.
+		return w.household(copy.Source, copy.Library) && (copy.Source != grimmoryID || copy.File != "")
+	}
+	if formatSource(format) == source {
+		if !shareable(named) {
+			return nil
+		}
+		return []store.LibraryCopy{named}
+	}
+	title, author := findKey(named.Title), strings.ToLower(strings.TrimSpace(named.Author))
+	if title == "" {
+		return nil
+	}
+	var copies []store.LibraryCopy
+	for ref, copy := range w.copies {
+		if ref[0] == formatSource(format) && shareable(copy) && findKey(copy.Title) == title && strings.ToLower(strings.TrimSpace(copy.Author)) == author {
+			copies = append(copies, copy)
+		}
+	}
+	slices.SortFunc(copies, func(a, b store.LibraryCopy) int { return strings.Compare(a.ItemID, b.ItemID) })
+	return copies
+}
+
+// shareOf returns the household copies a share of one Book opens.
+func (w *shareWorld) shareOf(share store.Share) []store.LibraryCopy {
+	if share.ItemID != "" {
+		return w.copyCopies(share.Source, share.ItemID, share.Format)
+	}
+	return w.bookCopies(share.BookID, share.Format)
+}
+
 // whole lists the libraries a Reader holds whole: their Personal library in
 // each Service, each library Shared whole, and every household library when
 // everything is Shared.

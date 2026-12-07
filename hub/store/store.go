@@ -390,6 +390,12 @@ var migrations = []string{`
 	-- their bookcase before anybody has opened it.
 	ALTER TABLE library_copies ADD COLUMN title TEXT NOT NULL DEFAULT '';
 	ALTER TABLE library_copies ADD COLUMN author TEXT NOT NULL DEFAULT '';
+`, `
+	-- A Book the hub has not tied to a Hardcover Book is Shared by its copy:
+	-- source names the Service and item_id the household's copy.
+	ALTER TABLE shares ADD COLUMN item_id TEXT NOT NULL DEFAULT '';
+	DROP INDEX shares_live;
+	CREATE UNIQUE INDEX shares_live ON shares(reader, kind, format, book_id, series_id, source, library, item_id) WHERE ended_at = 0;
 `}
 
 const LazyLibrarianID = "lazylibrarian"

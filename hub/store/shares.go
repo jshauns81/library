@@ -138,16 +138,19 @@ type Share struct {
 	Reader, Kind, Format             string
 	BookID, SeriesID                 int
 	Source, Library, GivenBy, Reason string
-	CreatedAt, EndedAt               time.Time
+	// ItemID names the household's copy when a Book the hub has not tied to
+	// a Hardcover Book is Shared; Source then names its Service.
+	ItemID             string
+	CreatedAt, EndedAt time.Time
 }
 
-const shareColumns = "id, reader, kind, format, book_id, series_id, source, library, given_by, reason, created_at, ended_at"
+const shareColumns = "id, reader, kind, format, book_id, series_id, source, library, given_by, reason, created_at, ended_at, item_id"
 
 func scanShare(row interface{ Scan(...any) error }) (Share, error) {
 	var share Share
 	var created, ended int64
 	err := row.Scan(&share.ID, &share.Reader, &share.Kind, &share.Format, &share.BookID, &share.SeriesID, &share.Source,
-		&share.Library, &share.GivenBy, &share.Reason, &created, &ended)
+		&share.Library, &share.GivenBy, &share.Reason, &created, &ended, &share.ItemID)
 	share.CreatedAt, share.EndedAt = unixTime(created), unixTime(ended)
 	return share, err
 }
@@ -162,8 +165,8 @@ func (s *Store) AddShare(ctx context.Context, share Share) (id int64, added bool
 	}
 	defer tx.Rollback()
 	err = tx.QueryRowContext(ctx, `
-		SELECT id FROM shares WHERE reader = ? AND kind = ? AND format = ? AND book_id = ? AND series_id = ? AND source = ? AND library = ? AND ended_at = 0
-	`, share.Reader, share.Kind, share.Format, share.BookID, share.SeriesID, share.Source, share.Library).Scan(&id)
+		SELECT id FROM shares WHERE reader = ? AND kind = ? AND format = ? AND book_id = ? AND series_id = ? AND source = ? AND library = ? AND item_id = ? AND ended_at = 0
+	`, share.Reader, share.Kind, share.Format, share.BookID, share.SeriesID, share.Source, share.Library, share.ItemID).Scan(&id)
 	if err == nil {
 		return id, false, nil
 	}
@@ -171,8 +174,8 @@ func (s *Store) AddShare(ctx context.Context, share Share) (id int64, added bool
 		return 0, false, err
 	}
 	result, err := tx.ExecContext(ctx, `
-		INSERT INTO shares (reader, kind, format, book_id, series_id, source, library, given_by, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, share.Reader, share.Kind, share.Format, share.BookID, share.SeriesID, share.Source, share.Library, share.GivenBy, share.Reason, timeUnix(share.CreatedAt))
+		INSERT INTO shares (reader, kind, format, book_id, series_id, source, library, given_by, reason, created_at, item_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, share.Reader, share.Kind, share.Format, share.BookID, share.SeriesID, share.Source, share.Library, share.GivenBy, share.Reason, timeUnix(share.CreatedAt), share.ItemID)
 	if err != nil {
 		return 0, false, err
 	}

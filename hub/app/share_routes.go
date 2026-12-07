@@ -188,13 +188,17 @@ func (h *Server) shareGive(ctx context.Context, w http.ResponseWriter, r *http.R
 	switch base.Kind {
 	case store.ShareBook:
 		book, ok := caseBookID(form.Get("book"))
+		source, item, copied := caseCopyRef(form.Get("book"))
 		formats, known := shareFormats(form.Get("format"))
-		if !ok || !known {
+		if !ok && !copied || !known {
 			apiError(w, http.StatusBadRequest, "invalid")
 			return
 		}
 		for _, format := range formats {
 			copies := world.bookCopies(book, format)
+			if copied {
+				copies = world.copyCopies(source, item, format)
+			}
 			if len(copies) == 0 {
 				continue
 			}
@@ -208,6 +212,10 @@ func (h *Server) shareGive(ctx context.Context, w http.ResponseWriter, r *http.R
 			}
 			share := base
 			share.Format, share.BookID = format, book
+			if copied {
+				// The copy of this Format, which the other Format's copy named.
+				share.Source, share.ItemID = copies[0].Source, copies[0].ItemID
+			}
 			shares = append(shares, share)
 		}
 		if len(shares) == 0 {
@@ -355,12 +363,18 @@ func (h *Server) shareView(ctx context.Context, w http.ResponseWriter, r *http.R
 	switch {
 	case query.Get("book") != "":
 		book, ok := caseBookID(query.Get("book"))
-		if !ok {
+		source, item, copied := caseCopyRef(query.Get("book"))
+		if !ok && !copied {
 			apiError(w, http.StatusBadRequest, "invalid")
 			return
 		}
 		view.Title = h.bookTitle(ctx, book)
 		ebooks, audio := world.bookCopies(book, formatEbook), world.bookCopies(book, formatAudiobook)
+		if copied {
+			view.Title = caseTitle(world.copies[copyRef{source, item}].Title)
+			ebooks, audio = world.copyCopies(source, item, formatEbook), world.copyCopies(source, item, formatAudiobook)
+		}
+		same := itemIDs(append(slices.Clone(ebooks), audio...))
 		view.Can = &shareCanView{Ebook: "none", Audiobook: "none"}
 		switch {
 		case len(ebooks) > 0 && world.shareable(ebooks, nil):
@@ -382,8 +396,14 @@ func (h *Server) shareView(ctx context.Context, w http.ResponseWriter, r *http.R
 		covers = func(share store.Share) bool {
 			switch share.Kind {
 			case store.ShareBook:
-				return share.BookID == book
+				if share.ItemID != "" {
+					return copied && same[share.ItemID]
+				}
+				return !copied && share.BookID == book
 			case store.ShareSeries:
+				if copied {
+					return false
+				}
 				_, books, err := h.seriesBooks(ctx, share.SeriesID)
 				return err == nil && slices.Contains(books, book)
 			case store.ShareWholeLibrary:
@@ -426,6 +446,14 @@ func (h *Server) shareView(ctx context.Context, w http.ResponseWriter, r *http.R
 	sendJSON(w, view)
 }
 
+// shareTitle names the Book of a share.
+func (h *Server) shareTitle(ctx context.Context, world *shareWorld, share store.Share) string {
+	if share.ItemID != "" {
+		return cmp.Or(caseTitle(world.copies[copyRef{share.Source, share.ItemID}].Title), "A Book")
+	}
+	return cmp.Or(h.bookTitle(ctx, share.BookID), "A Book")
+}
+
 // shareEntry is one share as the page lists it: what it is, how far the
 // Services have come with it, and that in words when it is not simply
 // done. A share of everything has no Format.
@@ -433,7 +461,7 @@ func (h *Server) shareEntry(ctx context.Context, world *shareWorld, share store.
 	entry := shareEntryView{ID: share.ID, Reader: share.Reader, Kind: share.Kind, Format: share.Format}
 	switch share.Kind {
 	case store.ShareBook:
-		entry.Title = cmp.Or(h.bookTitle(ctx, share.BookID), "A Book")
+		entry.Title = h.shareTitle(ctx, world, share)
 	case store.ShareSeries:
 		name, _, _ := h.seriesBooks(ctx, share.SeriesID)
 		entry.Title = cmp.Or(name, "A Series")
