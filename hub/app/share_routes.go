@@ -336,12 +336,23 @@ type shareCanView struct {
 	Why       string `json:"why"`
 }
 
+// shareLibraryView is a household library an Admin may share whole, named
+// as /share/give takes it.
+type shareLibraryView struct {
+	Source string `json:"source"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+}
+
 type sharePageView struct {
 	CSRF    string            `json:"csrf"`
 	Title   string            `json:"title,omitempty"`
 	Readers []shareReaderView `json:"readers"`
 	Shares  []shareEntryView  `json:"shares"`
 	Can     *shareCanView     `json:"can,omitempty"`
+	// Libraries, for one Reader, lists the household libraries they do not
+	// hold whole yet.
+	Libraries []shareLibraryView `json:"libraries,omitempty"`
 }
 
 // shareView answers what is Shared: of one Book, of one Series, or with one Reader.
@@ -434,6 +445,12 @@ func (h *Server) shareView(ctx context.Context, w http.ResponseWriter, r *http.R
 			return
 		}
 		covers = func(share store.Share) bool { return share.Reader == name }
+		held := world.whole(name)
+		for _, key := range world.householdLibraries() {
+			if known, named := world.libraries[key]; named && !held[key] {
+				view.Libraries = append(view.Libraries, shareLibraryView{key[0], key[1], known.name})
+			}
+		}
 	default:
 		apiError(w, http.StatusBadRequest, "invalid")
 		return

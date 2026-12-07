@@ -17,7 +17,8 @@
   let timer = 0;
   const picked = {};        // an Admin's ticks on a Join request, kept across a redraw
   const said = {};          // what went wrong with the last action on a row
-  const shared = {};        // what is Shared with each Reader, from /api/share
+  const shared = {};        // what is Shared with each Reader and what could be, from /api/share
+  const again = {};         // a second look at a Reader's shares while the hub is at work on one
   let sharing = true;       // false once the hub says Sharing is off
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -87,8 +88,13 @@
     } catch (e) { return; }
     if (response.status === 404 || response.status === 503) { sharing = false; draw(true); return; }
     if (!response.ok) return;
-    try { shared[reader] = (await response.json()).shares || []; } catch (e) { return; }
+    let got;
+    try { got = await response.json(); } catch (e) { return; }
+    shared[reader] = { shares: got.shares || [], libraries: got.libraries || [] };
     draw(true);
+    // the hub is still at work on a share: look again in a while
+    clearTimeout(again[reader]);
+    if (shared[reader].shares.some(s => s.state === 'pending') && !document.hidden) again[reader] = setTimeout(() => loadShared(reader), 3000);
   }
 
   function say(text) {
@@ -134,17 +140,21 @@
 
   function sharedBlock(r) {
     if (!sharing) return '';
-    const list = shared[r.reader];
-    if (!list) return '';
+    const mine = shared[r.reader];
+    if (!mine) return '';
+    const list = mine.shares;
     const formats = { ebook: 'ebook', audiobook: 'audiobook' };
     const kinds = { all: 'Everything', library: 'Library' };
     const lines = list.map(s => {
-      const what = [kinds[s.kind] && !s.title ? kinds[s.kind] : s.title, formats[s.format], s.say || s.state].filter(Boolean).map(esc).join(' · ');
+      // a share that is done says nothing more: it stands under "Shared"
+      const what = [kinds[s.kind] && !s.title ? kinds[s.kind] : s.title, formats[s.format], s.say].filter(Boolean).map(esc).join(' · ');
       return `<li><p>${what}</p><button class="btn line" data-do="take" data-share="${esc(s.id)}">Stop sharing</button></li>`;
     }).join('');
-    const household = (view.libraries || []).filter(l => l.kind === 'household');
+    // the libraries the hub's Sharing calls the household's, named as /share/give takes them
+    const household = mine.libraries;
     const names = { abs: 'Audiobookshelf', grimmory: 'Grimmory' };
-    const choose = household.length ? `<div class="give"><select aria-label="A library to share with ${esc(r.name || r.reader)}">${household.map(l =>
+    const everything = list.some(s => s.kind === 'all');
+    const choose = household.length && !everything ? `<div class="give"><select aria-label="A library to share with ${esc(r.name || r.reader)}">${household.map(l =>
       `<option value="${esc(l.source)}/${esc(l.id)}">${esc(l.name)} (${names[l.source] || esc(l.source)})</option>`).join('')}</select>
       <button class="btn line" data-do="give-library">Share a library</button>
       <button class="btn line" data-do="give-all">Share everything</button></div>` : '';
@@ -201,9 +211,10 @@
       case 'retry': failed = await post('/readers/retry', { reader, step: button.dataset.step }); break;
       case 'link': failed = await post('/readers/approve', { reader, [button.dataset.link]: '1' }); break;
       case 'take': failed = await post('/share/take', { share: button.dataset.share }); delete shared[reader]; break;
-      case 'give-all': failed = await post('/share/give', { reader, kind: 'all', format: 'both' }); delete shared[reader]; break;
+      case 'give-all': failed = await post('/share/give', { reader, kind: 'all' }); delete shared[reader]; break;
       case 'give-library': {
-        const [source, library] = row.querySelector('.give select').value.split('/');
+        const value = row.querySelector('.give select').value, cut = value.indexOf('/');
+        const source = value.slice(0, cut), library = value.slice(cut + 1);
         failed = await post('/share/give', { reader, kind: 'library', source, library });
         delete shared[reader];
         break;
