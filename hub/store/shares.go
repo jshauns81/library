@@ -34,16 +34,35 @@ type LibraryCopy struct {
 	// Explicit is Audiobookshelf's mark on an audiobook. Such a copy is
 	// never here for a young Reader.
 	Explicit bool
+	// FirstSeen is when the hub first listed the copy. The zero time is a
+	// copy the hub knew before it kept the time, or one in the first
+	// listing its Service ever gave: the household held it before any ask.
+	// The store sets it; a caller's value is not kept.
+	FirstSeen time.Time
 }
 
 // ReplaceLibraryCopies keeps what one Service lists now, in place of what
-// it listed before.
+// it listed before. When each copy was first listed is kept apart and never
+// forgotten: a copy that drops out of one listing is not new in the next.
 func (s *Store) ReplaceLibraryCopies(ctx context.Context, source string, copies []LibraryCopy, at time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	// Everything in the first listing a Service ever gives was the
+	// household's before the hub looked.
+	first := timeUnix(at)
+	var listed int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM library_sources WHERE source = ?", source).Scan(&listed); err != nil {
+		return err
+	}
+	if listed == 0 {
+		first = 0
+		if _, err := tx.ExecContext(ctx, "INSERT INTO library_sources (source, listed_at) VALUES (?, ?)", source, timeUnix(at)); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM library_copies WHERE source = ?", source); err != nil {
 		return err
 	}
@@ -62,13 +81,19 @@ func (s *Store) ReplaceLibraryCopies(ctx context.Context, source string, copies 
 		`, source, copy.ItemID, copy.Library, copy.Folder, copy.File, string(packed), timeUnix(at), copy.Title, copy.Author, copy.Explicit); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO library_copies_seen (source, item_id, first_seen) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+			source, copy.ItemID, first); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
 
 // LibraryCopies returns every copy the Services listed at the last sharing pass.
 func (s *Store) LibraryCopies(ctx context.Context) ([]LibraryCopy, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT source, item_id, library, folder, file, tags, title, author, explicit FROM library_copies ORDER BY source, item_id")
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT c.source, c.item_id, c.library, c.folder, c.file, c.tags, c.title, c.author, c.explicit, coalesce(n.first_seen, 0)
+		FROM library_copies c LEFT JOIN library_copies_seen n ON n.source = c.source AND n.item_id = c.item_id ORDER BY c.source, c.item_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -77,15 +102,88 @@ func (s *Store) LibraryCopies(ctx context.Context) ([]LibraryCopy, error) {
 	for rows.Next() {
 		var copy LibraryCopy
 		var tags string
-		if err := rows.Scan(&copy.Source, &copy.ItemID, &copy.Library, &copy.Folder, &copy.File, &tags, &copy.Title, &copy.Author, &copy.Explicit); err != nil {
+		var first int64
+		if err := rows.Scan(&copy.Source, &copy.ItemID, &copy.Library, &copy.Folder, &copy.File, &tags, &copy.Title, &copy.Author, &copy.Explicit, &first); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(tags), &copy.Tags); err != nil {
 			return nil, err
 		}
+		copy.FirstSeen = unixTime(first)
 		copies = append(copies, copy)
 	}
 	return copies, rows.Err()
+}
+
+// HouseholdLibraries returns the libraries an Admin marked as the
+// household's, by Service and library id.
+func (s *Store) HouseholdLibraries(ctx context.Context) (map[[2]string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT source, library FROM household_libraries")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	marked := make(map[[2]string]bool)
+	for rows.Next() {
+		var key [2]string
+		if err := rows.Scan(&key[0], &key[1]); err != nil {
+			return nil, err
+		}
+		marked[key] = true
+	}
+	return marked, rows.Err()
+}
+
+// MarkHousehold marks a library as the household's, or takes the mark away.
+func (s *Store) MarkHousehold(ctx context.Context, source, library string, household bool, by string, at time.Time) error {
+	if !household {
+		_, err := s.db.ExecContext(ctx, "DELETE FROM household_libraries WHERE source = ? AND library = ?", source, library)
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, "INSERT INTO household_libraries (source, library, marked_by, marked_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+		source, library, by, timeUnix(at))
+	return err
+}
+
+// AssignedLibraries returns the libraries of one Service the hub itself
+// assigned to each Reader.
+func (s *Store) AssignedLibraries(ctx context.Context, source string) (map[string]map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT reader, library FROM assigned_libraries WHERE source = ?", source)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	assigned := make(map[string]map[string]bool)
+	for rows.Next() {
+		var reader, library string
+		if err := rows.Scan(&reader, &library); err != nil {
+			return nil, err
+		}
+		if assigned[reader] == nil {
+			assigned[reader] = make(map[string]bool)
+		}
+		assigned[reader][library] = true
+	}
+	return assigned, rows.Err()
+}
+
+// SetAssignedLibraries keeps the libraries of one Service the hub assigned
+// to a Reader, in place of the ones it kept before.
+func (s *Store) SetAssignedLibraries(ctx context.Context, reader, source string, libraries []string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "DELETE FROM assigned_libraries WHERE reader = ? AND source = ?", reader, source); err != nil {
+		return err
+	}
+	for _, library := range libraries {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO assigned_libraries (reader, source, library) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", reader, source, library); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // ShareLibrary is a Grimmory library the hub made of one Book's or one
@@ -376,6 +474,15 @@ func (s *Store) OpenBookAsks(ctx context.Context) ([]BookAsk, error) {
 // BookAsksBy returns the Books one Reader asked for.
 func (s *Store) BookAsksBy(ctx context.Context, reader string) ([]BookAsk, error) {
 	return s.bookAsks(ctx, "reader = ?", reader)
+}
+
+// CountBookAsks counts the Books one Reader asked for that still lack a
+// Format, and the ones they asked for since a time.
+func (s *Store) CountBookAsks(ctx context.Context, reader string, since time.Time) (open, recent int, err error) {
+	err = s.db.QueryRowContext(ctx, `
+		SELECT coalesce(sum(ebook_at = 0 OR audio_at = 0), 0), coalesce(sum(asked_at >= ?), 0) FROM book_asks WHERE reader = ?
+	`, timeUnix(since), reader).Scan(&open, &recent)
+	return open, recent, err
 }
 
 // StampBookAsk records that a Format of an asked Book was Shared with its Reader.

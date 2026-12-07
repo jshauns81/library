@@ -399,6 +399,49 @@ var migrations = []string{`
 `, `
 	-- Audiobookshelf's explicit mark on a copy: such a copy is never here for a young Reader.
 	ALTER TABLE library_copies ADD COLUMN explicit INTEGER NOT NULL DEFAULT 0;
+`, `
+	-- Sharing, after its review.
+	-- library_copies_seen: when the hub first listed each copy; 0 is before the
+	-- hub kept the time. A row is never deleted, so a copy a Service leaves
+	-- out of one listing is not new when it is listed again.
+	-- library_sources: the Services the hub has listed at least once.
+	-- household_libraries: the libraries an Admin marked as the household's.
+	-- Only these are ever Shared; the ones a whole-library share already
+	-- names start marked.
+	-- assigned_libraries: the Grimmory libraries the hub itself assigned to a
+	-- Reader, which are the only ones it takes away again.
+	CREATE TABLE library_copies_seen (
+		source TEXT NOT NULL,
+		item_id TEXT NOT NULL,
+		first_seen INTEGER NOT NULL,
+		PRIMARY KEY (source, item_id)
+	);
+	INSERT INTO library_copies_seen (source, item_id, first_seen) SELECT source, item_id, 0 FROM library_copies;
+	CREATE TABLE library_sources (
+		source TEXT PRIMARY KEY,
+		listed_at INTEGER NOT NULL
+	);
+	INSERT INTO library_sources (source, listed_at) SELECT DISTINCT source, 0 FROM library_copies;
+	CREATE TABLE household_libraries (
+		source TEXT NOT NULL,
+		library TEXT NOT NULL,
+		marked_by TEXT NOT NULL DEFAULT '',
+		marked_at INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (source, library)
+	);
+	INSERT INTO household_libraries (source, library)
+		SELECT DISTINCT source, library FROM shares WHERE kind = 'library' AND ended_at = 0 AND source != '' AND library != '';
+	CREATE TABLE assigned_libraries (
+		reader TEXT NOT NULL,
+		source TEXT NOT NULL,
+		library TEXT NOT NULL,
+		PRIMARY KEY (reader, source, library)
+	);
+	INSERT OR IGNORE INTO assigned_libraries (reader, source, library)
+		SELECT DISTINCT s.reader, i.source, c.library FROM share_items i
+		JOIN shares s ON s.id = i.share_id
+		JOIN library_copies c ON c.source = i.source AND c.item_id = i.item_id
+		WHERE s.kind IN ('library', 'all') AND i.source = 'grimmory' AND i.state != 'removed';
 `}
 
 const LazyLibrarianID = "lazylibrarian"
