@@ -17,6 +17,24 @@
 //   set?lapsed=1|0           answer as the sign-on does once a session has ended
 //   set?rotate=1             change the token, as a hub restart used to
 //   set?elsewhere=<seconds>  the Reader listened to this place on another device
+//   set?finished=<item>      the Reader has listened to this Book to the end
+//   set?wait=<ms>            wait this long before each Listen manifest answer
+//   set?late=<ms>            take this long to receive each progress post
+//   set?refuse=1|0           answer progress posts as a hub that cannot reach Audiobookshelf
+//   set?reader=<name>        who is signed in (default reader-one)
+//   set?changed=1|0          the files behind Ember Tide changed: another stream, another etag
+//   set?signon=1|2|0         answer with a sign-on page and status 200 where a session is
+//                            needed (1), and for the static files too (2)
+//   set?busy=<n>             answer the next n stream requests 429, too many streams open
+//   set?queue=<n>            answer Glass Orchard's next n manifests as failed, reason busy
+//   set?stall=1              send the next stream answer's first 32 kB, then close it after 1.5 s,
+//                            as the hub closes a stream nobody reads
+//
+// Progress follows the hub's rule. A post carries `age`, the milliseconds since
+// the place was recorded on the device, and the stand-in orders places by its
+// own clock: a place recorded at now less age. It answers applied:false only
+// when it holds a later place that is a different one. The manifest carries
+// `now`, the stand-in's clock.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -31,13 +49,13 @@ const ITEM = /^[A-Za-z0-9_-]+$/;
 const ELSEWHERE = '/stand-in/audiobookshelf/';
 
 /* ───────── the audio: a quiet tone, 8 kHz mono 16-bit ───────── */
-function tone(seconds) {
+function tone(seconds, pitch = 220) {
   const rate = 8000, n = rate * seconds, wav = Buffer.alloc(44 + n * 2);
   wav.write('RIFF', 0); wav.writeUInt32LE(36 + n * 2, 4); wav.write('WAVEfmt ', 8);
   wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
   wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
   wav.write('data', 36); wav.writeUInt32LE(n * 2, 40);
-  for (let i = 0; i < n; i++) wav.writeInt16LE(Math.round(900 * Math.sin(2 * Math.PI * 220 * i / rate)), 44 + i * 2);
+  for (let i = 0; i < n; i++) wav.writeInt16LE(Math.round(900 * Math.sin(2 * Math.PI * pitch * i / rate)), 44 + i * 2);
   return wav;
 }
 const etagOf = buf => crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16);
@@ -47,7 +65,8 @@ const chaptersOf = (names, each) => names.map((title, i) => ({ start: i * each, 
 function library() {
   const long = tone(600), short = tone(90);
   return {
-    'item-ready': { title: 'Ember Tide', author: 'Mara Example', cover: '/covers/cabs:item-ready', audio: long, duration: 600, position: 240,
+    // other: the same Book after its files changed
+    'item-ready': { title: 'Ember Tide', author: 'Mara Example', cover: '/covers/cabs:item-ready', audio: long, other: tone(600, 330), duration: 600, position: 240,
       chapters: chaptersOf(['The Tide Table', 'A Lamp in the Reeds', 'Salt and Ash', 'The Ferryman’s Ledger', 'What the Water Kept'], 120) },
     'item-joining': { title: 'Glass Orchard', author: 'Mara Example', cover: '/covers/cabs:item-joining', audio: short, duration: 90, position: 0, joining: 2,
       chapters: chaptersOf(['Grafting', 'First Frost', 'The Glasshouse'], 30) },
@@ -98,7 +117,9 @@ const coverArt = n => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 
 function start(port = 19210, host = '127.0.0.1') {
   const books = library();
   let st;
-  const reset = () => { st = { csrf: crypto.randomBytes(12).toString('hex'), slow: 0, lapsed: false, log: [], progress: {}, joins: {} }; };
+  const reset = () => { st = { csrf: crypto.randomBytes(12).toString('hex'), slow: 0, lapsed: false, log: [], progress: {}, joins: {}, wait: 0, late: 0, refuse: false, reader: 'reader-one', changed: false, signon: 0, busy: 0, queue: 0, stall: 0 }; };
+  const audioOf = item => (st.changed && books[item].other) || books[item].audio;
+  const SIGN_ON = '<!doctype html><title>Sign-on stand-in</title><p id="sign-on">Sign-on stand-in</p>';
   reset();
   const origin = `http://${host}:${port}`;
 
@@ -111,14 +132,16 @@ function start(port = 19210, host = '127.0.0.1') {
 
   function manifest(item) {
     const b = books[item], held = st.progress[item] || { position: b.position || 0, updated: 1765000000000, finished: false };
-    const m = { item, title: b.title, author: b.author, cover: b.cover, duration: b.duration, chapters: b.chapters || [], position: held.position, finished: held.finished, updated: held.updated, csrf: st.csrf };
+    const m = { item, title: b.title, author: b.author, cover: b.cover, duration: b.duration, chapters: b.chapters || [], position: held.position, finished: held.finished, updated: held.updated, now: Date.now(), csrf: st.csrf };
+    const audio = b.audio && audioOf(item);
     if (b.state) m.stream = { state: b.state, reason: b.reason };
-    else if (b.joining && (st.joins[item] = (st.joins[item] || 0) + 1) <= b.joining) { const etag = etagOf(b.audio); m.stream = { state: 'joining', url: `/api/listen/${item}/stream?v=${etag}`, type: 'audio/wav', etag }; }
-    else { const etag = etagOf(b.audio); m.stream = { state: 'ready', url: `/api/listen/${item}/stream?v=${etag}`, size: b.audio.length, type: 'audio/wav', etag }; }
+    else if (b.joining && st.queue > 0) { st.queue--; m.stream = { state: 'failed', reason: 'busy' }; }
+    else if (b.joining && (st.joins[item] = (st.joins[item] || 0) + 1) <= b.joining) { const etag = etagOf(audio); m.stream = { state: 'joining', url: `/api/listen/${item}/stream?v=${etag}`, type: 'audio/wav', etag }; }
+    else { const etag = etagOf(audio); m.stream = { state: 'ready', url: `/api/listen/${item}/stream?v=${etag}`, size: audio.length, type: 'audio/wav', etag }; }
     return m;
   }
   function stream(req, res, item, url) {
-    const b = books[item], audio = b.audio, size = audio.length, etag = etagOf(audio);
+    const audio = audioOf(item), size = audio.length, etag = etagOf(audio);
     const range = req.headers.range || '', entry = { route: 'stream', item, range };
     st.log.push(entry);
     const slow = st.slow;
@@ -127,34 +150,49 @@ function start(port = 19210, host = '127.0.0.1') {
     function answer() {
       const done = (code, more, body) => { entry.status = code; head(res, code, 'audio/wav', Object.assign({ 'Accept-Ranges': 'bytes', 'ETag': `"${etag}"`, 'Cache-Control': 'private, no-store' }, more)); res.end(body); };
       if (url.searchParams.get('v') !== etag) { entry.status = 409; return fail(res, 409, 'changed'); }
+      if (st.busy > 0) { st.busy--; entry.status = 429; return fail(res, 429, 'busy', { 'Retry-After': '1' }); }
       const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim()), ifRange = req.headers['if-range'];
       // several ranges, or an If-Range that does not match, get the whole Book
       if (!m || (!m[1] && !m[2]) || (ifRange && ifRange !== `"${etag}"`)) return done(200, { 'Content-Length': size }, audio);
       let a, z;
       if (m[1]) { a = +m[1]; z = m[2] ? Math.min(+m[2], size - 1) : size - 1; } else { a = Math.max(0, size - +m[2]); z = size - 1; }
       if (a >= size || a > z) return done(416, { 'Content-Range': `bytes */${size}`, 'Content-Length': 0 });
+      if (st.stall > 0 && z - a > 32768) {
+        st.stall--; entry.status = 206; entry.stalled = true;
+        head(res, 206, 'audio/wav', { 'Accept-Ranges': 'bytes', 'ETag': `"${etag}"`, 'Cache-Control': 'private, no-store', 'Content-Range': `bytes ${a}-${z}/${size}`, 'Content-Length': z - a + 1 });
+        res.write(audio.subarray(a, a + 32768));
+        return void setTimeout(() => res.destroy(), 1500);
+      }
       done(206, { 'Content-Range': `bytes ${a}-${z}/${size}`, 'Content-Length': z - a + 1 }, audio.subarray(a, z + 1));
     }
   }
   function progress(req, res, item) {
     let raw = '', over = false;
     req.on('data', c => { raw += c; if (raw.length > 4096) over = true; });
-    req.on('end', () => {
+    req.on('end', () => st.late ? setTimeout(receive, st.late) : receive());
+    function receive() {
       const f = new URLSearchParams(raw), entry = { route: 'progress', item, accept: req.headers.accept || '', position: +f.get('position'), duration: +f.get('duration'), at: +f.get('at'), finished: f.get('finished') };
+      const age = f.get('age');
+      if (age !== null) entry.age = /^\d+$/.test(age) ? +age : NaN;
       st.log.push(entry);
       // what the hub's validPost asks of a POST: a form, from this origin, with the token
       const ok = !over && /^application\/x-www-form-urlencoded\b/.test(req.headers['content-type'] || '') && req.headers.origin === origin && f.get('csrf') === st.csrf;
       if (!ok) { entry.status = 403; return text(res, 403, 'forbidden'); }
-      const fields = Number.isFinite(entry.position) && Number.isFinite(entry.duration) && entry.at > 0 && /^[01]$/.test(entry.finished || '');
+      const fields = Number.isFinite(entry.position) && Number.isFinite(entry.duration) && entry.at > 0 && /^[01]$/.test(entry.finished || '') && !Number.isNaN(entry.age);
       if (!fields) { entry.status = 400; return fail(res, 400, 'invalid'); }
-      const held = st.progress[item];
-      // the newer place wins: a device that was offline does not undo listening done since
-      if (held && held.updated > entry.at) { entry.status = 200; entry.applied = false; return json(res, 200, { applied: false, position: held.position, finished: held.finished, updated: held.updated }); }
-      const now = Date.now();
-      st.progress[item] = { position: entry.position, updated: now, finished: entry.finished === '1' };
-      entry.status = 200; entry.applied = true;
-      json(res, 200, { applied: true, position: entry.position, finished: entry.finished === '1', updated: now });
-    });
+      if (st.refuse) { entry.status = 503; return fail(res, 503, 'service'); }
+      const now = Date.now(), held = st.progress[item], finished = entry.finished === '1';
+      const stands = () => { entry.status = 200; entry.applied = false; json(res, 200, { applied: false, position: held.position, finished: held.finished, updated: held.updated }); };
+      const taken = updated => { st.progress[item] = { position: entry.position, updated, finished }; entry.status = 200; entry.applied = true; json(res, 200, { applied: true, position: entry.position, finished, updated }); };
+      // a page from before `age`: its clock is set beside this one, as the hub used to
+      if (entry.age === undefined) return held && held.updated > entry.at ? stands() : taken(now);
+      // The stand-in's own clock orders the places: this one was recorded `age` ago. A later
+      // place stands unless it is the same place, so a device that was offline does not undo
+      // listening done since.
+      const recorded = now - entry.age;
+      if (held && held.updated > recorded && held.position !== entry.position) return stands();
+      taken(recorded);
+    }
   }
 
   const server = http.createServer((req, res) => {
@@ -169,10 +207,16 @@ function start(port = 19210, host = '127.0.0.1') {
       if (q.has('lapsed')) st.lapsed = q.get('lapsed') === '1';
       if (q.has('rotate')) st.csrf = crypto.randomBytes(12).toString('hex');
       if (q.has('elsewhere')) st.progress['item-ready'] = { position: +q.get('elsewhere'), updated: Date.now() + 1000, finished: false };
+      if (q.has('finished') && books[q.get('finished')]) st.progress[q.get('finished')] = { position: books[q.get('finished')].duration, updated: Date.now() - 60000, finished: true };
+      for (const name of ['wait', 'late', 'signon', 'busy', 'queue', 'stall']) if (q.has(name)) st[name] = +q.get(name) || 0;
+      for (const name of ['refuse', 'changed']) if (q.has(name)) st[name] = q.get(name) === '1';
+      if (q.has('reader')) st.reader = q.get('reader') || 'reader-one';
       return json(res, 200, { slow: st.slow, lapsed: st.lapsed });
     }
     if (p === '/stand-in/register.js') return text(res, 200, REGISTER, TYPES['.js']);
-    if (p === '/stand-in/sign-on') return text(res, 200, '<!doctype html><title>Sign-on stand-in</title><p>Sign-on stand-in</p>', 'text/html; charset=utf-8');
+    if (p === '/stand-in/sign-on') return text(res, 200, SIGN_ON, 'text/html; charset=utf-8');
+    // a sign-on that answers an ended session with its page and 200, not with a redirect
+    if (st.signon && (st.signon > 1 || !p.startsWith('/assets/')) && !p.startsWith(ELSEWHERE)) return text(res, 200, SIGN_ON, 'text/html; charset=utf-8');
     if (p.startsWith(ELSEWHERE)) return text(res, 200, '<!doctype html><title>Audiobookshelf stand-in</title><p id="elsewhere">Audiobookshelf stand-in</p>', 'text/html; charset=utf-8');
 
     if (p.startsWith('/assets/')) {
@@ -190,13 +234,16 @@ function start(port = 19210, host = '127.0.0.1') {
     if (p === '/api/case') return json(res, 200, bookcase(origin));
     const cover = /^\/covers\/cabs:([A-Za-z0-9_-]+)$/.exec(decodeURIComponent(p));
     if (cover) return cover[1] === 'item-short' || !books[cover[1]] ? text(res, 404, 'not found') : text(res, 200, coverArt(Object.keys(books).indexOf(cover[1]) + 2), 'image/svg+xml');
-    if (p === '/api/listen') return json(res, 200, { enabled: true, reader: 'reader-one', csrf: st.csrf });
+    if (p === '/api/listen') return json(res, 200, { enabled: true, reader: st.reader, csrf: st.csrf });
 
     const m = /^\/api\/listen\/([^/]+)(\/stream|\/progress)?$/.exec(p);
     if (m) {
       const item = m[1], b = ITEM.test(item) && books[item];
       if (!b) return fail(res, 404, 'not_found');
-      if (!m[2] && req.method === 'GET') { const answer = manifest(item); st.log.push({ route: 'manifest', item, state: answer.stream.state }); return json(res, 200, answer); }
+      if (!m[2] && req.method === 'GET') {
+        const send = () => { const answer = manifest(item); st.log.push({ route: 'manifest', item, state: answer.stream.state }); json(res, 200, answer); };
+        return void (st.wait ? setTimeout(send, st.wait) : send());
+      }
       if (m[2] === '/stream' && req.method === 'GET') {
         if (!b.audio) return b.state === 'failed' ? fail(res, 502, 'service') : fail(res, 404, 'unsupported');
         return stream(req, res, item, url);

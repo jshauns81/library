@@ -10,6 +10,11 @@
 // inline style, a control under 44px or a bookcase that moves when the bar
 // appears.
 //
+// Then, once for each browser on a phone: a finished Book that is opened and
+// closed, a device whose clock is ten minutes behind, open-close-open in one
+// breath, Remove in the middle of a save (in this tab and from another), a
+// sign-on that answers 200 with its page, and a second Reader on the device.
+//
 // Usage, in the pinned Playwright image as e2e/shots.sh runs it:
 //   PLAYWRIGHT=/tmp/node_modules/playwright-core node scripts/listen-click-test.js
 //
@@ -20,7 +25,8 @@
 // WebKit that switch fails every request of the page before the service worker
 // is asked, so a Saved Book could never answer; there the stand-in itself is
 // stopped, which is a hub that really cannot be reached, and the page is told
-// by hand when it is back.
+// by hand when it is back. The steps that run once for each browser stop the
+// stand-in in Chromium too.
 const playwright = require(process.env.PLAYWRIGHT || 'playwright-core');
 const path = require('path');
 const { start } = require('./listen-stand-in.js');
@@ -32,6 +38,329 @@ const sizes = { phone: { width: 390, height: 844 }, desktop: { width: 1440, heig
 let failed = 0;
 const check = (where, ok, what) => { if (!ok) { failed++; console.log(`FAIL ${where}: ${what}`); } return ok; };
 const near = (x, want, slack) => Math.abs(x - want) <= slack;
+
+// script errors of a page, less the noise each browser makes when a request finds no network
+function watch(page, browserName) {
+  const errors = [];
+  // WebKit's words for a request that found no network (it reports them as errors of the page too), and the
+  // stylesheet Playwright's WebKit adds to take a picture
+  const webkitNoise = t => browserName === 'webkit' && /Fetch API cannot load |FetchEvent\.respondWith received an error|Refused to apply a stylesheet/.test(t);
+  page.on('pageerror', e => { if (!webkitNoise(String(e))) errors.push(String(e)); });
+  page.on('console', m => { if (m.type() !== 'error' || /Failed to load resource|ERR_INTERNET_DISCONNECTED/.test(m.text())) return;
+    if (webkitNoise(m.text())) return;
+    errors.push(m.text());
+  });
+  return errors;
+}
+
+// what a step does to a page and asks of it
+function kit({ page, context, browserName, server, name, scheme }) {
+  const shot = async what => { if (shots) await page.screenshot({ path: path.join(shots, `${browserName === 'chromium' ? '' : browserName + '-'}${name}-${scheme}-${what}.png`) }); };
+  const audio = () => page.evaluate(() => { const a = document.querySelector('#player audio'); return { paused: a.paused, t: a.currentTime, rate: a.playbackRate }; });
+  const playing = (after, ms = 8000) => page.waitForFunction(t => { const a = document.querySelector('#player audio'); return !a.paused && !a.seeking && a.currentTime > t; }, after, { timeout: ms }).then(() => true, () => false);
+  const paused = (ms = 8000) => page.waitForFunction(() => document.querySelector('#player audio').paused, null, { timeout: ms }).then(() => true, () => false);
+  const state = (want, ms = 8000) => page.waitForSelector(`#player[data-state="${want}"]`, { timeout: ms, state: 'attached' }).then(() => true, () => false);
+  const small = scope => page.evaluate(sel => [...document.querySelectorAll(sel + ' button,' + sel + ' a,' + sel + ' input')].filter(e => {
+    const r = e.getBoundingClientRect(); return r.width && getComputedStyle(e).visibility !== 'hidden' && (r.width < 43.5 || r.height < 43.5);
+  }).map(e => (e.getAttribute('aria-label') || e.textContent || e.className).trim()).join(', '), scope);
+  const rects = () => page.evaluate(() => [...document.querySelectorAll('#case, #lair, .bay, .face.big, .bay .sp')].map(e => {
+    const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(' ');
+  }).join(' | '));
+  const sheetOpen = async () => { if (!(await page.locator('#player.open').count())) { await page.locator('.l-open').click(); await page.waitForSelector('#player.open', { state: 'attached' }); await page.waitForTimeout(380); } };
+  const pull = async id => {
+    // on a narrow shelf the Book may be folded into a bundle: open bundles until it stands
+    for (let n = 0; n < 6 && !(await page.locator(`.bay [data-id="${id}"]`).count()); n++) { await page.locator('.bay:not(#find) .fold:not(.shut)').first().click(); await page.waitForTimeout(450); }
+    const el = page.locator(`.bay [data-id="${id}"] [data-open], .bay [data-id="${id}"][data-open]`).first(); await el.scrollIntoViewIfNeeded(); await el.click(); await page.waitForTimeout(380); };
+  // the hub out of reach, and back: the stand-in is really stopped
+  const reach = async on => {
+    if (!on) return new Promise(ok => { server.close(ok); server.closeAllConnections(); });
+    await new Promise(ok => server.listen(port, '127.0.0.1', ok));
+    await page.evaluate(() => dispatchEvent(new Event('online'))).catch(() => { /* a page that never loaded has nothing to tell */ });
+  };
+  const network = async on => browserName === 'chromium' ? context.setOffline(!on) : reach(on);
+  // a tap on something that may not be there: the step fails, the test goes on
+  const tap = sel => page.locator(sel).click({ timeout: 3000 }).then(() => true, () => false);
+  const says = (sel, want, ms = 4000) => page.waitForFunction(([sel, want]) => { const e = document.querySelector(sel); return !!e && e.textContent === want; }, [sel, want], { timeout: ms }).then(() => true, () => false);
+  return { shot, audio, playing, paused, state, small, rects, sheetOpen, pull, reach, network, tap, says };
+}
+
+// what this device holds of Saved Books: the pieces in the cache, the records, and what the page says
+const held = page => page.evaluate(async () => {
+  const pieces = await caches.has('saved-audio-v1') ? (await (await caches.open('saved-audio-v1')).keys()).map(k => new URL(k.url).pathname) : [];
+  const records = await new Promise(ok => {
+    const open = indexedDB.open('hoard.saved', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('books', { keyPath: 'item' });
+    open.onerror = () => ok(['unreadable']);
+    open.onsuccess = () => {
+      const db = open.result, all = db.transaction('books').objectStore('books').getAll();
+      all.onsuccess = () => { db.close(); ok(all.result.map(r => r.item + (r.complete ? ' complete' : ' ' + r.done + '/' + r.count))); };
+      all.onerror = () => { db.close(); ok(['unreadable']); };
+    };
+  });
+  const seen = window.hoardSaved && window.hoardSaved.peek('item-ready');
+  return { pieces, records, seen: seen ? (seen.complete ? 'complete' : 'part') : 'none' };
+});
+const nothingHeld = h => h.pieces.length === 0 && h.records.length === 0 && h.seen === 'none';
+
+/* What needs no second look at every size and in both themes: once for each browser, on a phone. */
+async function once({ browser, browserName, server, origin, get, log, asked }) {
+  // a phone that has just opened the bookcase, under the service worker where there is one
+  const phone = async (label, init) => {
+    await get('/stand-in/set?reset=1');
+    const context = await browser.newContext({ viewport: sizes.phone, hasTouch: true });
+    if (init) await context.addInitScript(init);
+    const page = await context.newPage(), errors = watch(page, browserName);
+    await page.goto(origin + '/');
+    const worker = await page.evaluate(() => 'serviceWorker' in navigator ? Promise.race([navigator.serviceWorker.ready.then(() => true), new Promise(ok => setTimeout(() => ok(false), 4000))]) : false);
+    if (worker) await page.reload();
+    await page.waitForTimeout(500);
+    const canSave = await page.evaluate(() => !!(window.hoardSaved && window.hoardSaved.supported && navigator.serviceWorker.controller));
+    const where = `${browserName}/once/${label}`;
+    if (browserName === 'chromium') check(where, canSave, 'the service worker does not control the page, so nothing can be Saved');
+    const tab = page.locator('.now a.tab[data-listen="item-ready"]');
+    const done = async () => { check(where, errors.length === 0, errors.join(' | ')); await context.close(); console.log(`${where} done`); };
+    return Object.assign({ context, page, where, canSave, tab, done }, kit({ page, context, browserName, server, name: 'phone', scheme: 'light' }));
+  };
+  const hide = (page, hidden) => page.evaluate(hidden => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden }); document.dispatchEvent(new Event('visibilitychange')); }, hidden);
+
+  { // ── a finished Book that is opened and closed stays finished
+    const t = await phone('finished'), { page, where } = t;
+    await get('/stand-in/set?finished=item-short');
+    // a browser that will not start sound by itself, as a phone often will not
+    await page.evaluate(() => { HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException('not allowed', 'NotAllowedError')); });
+    const mark = (await log()).length;
+    await t.pull('b7');
+    await page.locator('#pull a[data-listen="item-short"]').click();
+    check(where, await t.state('ready'), 'the finished Book did not open');
+    await page.waitForFunction(() => document.querySelector('#player audio').readyState > 0, null, { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    await hide(page, true);
+    await hide(page, false);
+    await t.sheetOpen();
+    await t.tap('.l-sheet [data-l="quit"]');
+    await page.waitForTimeout(700);
+    const posts = (await log()).slice(mark).filter(e => e.route === 'progress');
+    check(where, posts.length === 0, `opening and closing a finished Book sent a place: ${JSON.stringify(posts)}`);
+    check(where, (await get('/api/listen/item-short')).finished === true, 'opening and closing a finished Book un-finished it');
+    check(where, await page.evaluate(() => { const at = JSON.parse(localStorage.getItem('hoard.listen.at:reader-one') || '{}')['item-short']; return !!at && at.f === 1 && at.u === 0; }), 'the device no longer holds the Book as finished');
+    await t.done();
+  }
+
+  { // ── a device whose clock is ten minutes behind still saves, and does not jump back
+    const t = await phone('clock', () => { const real = Date.now.bind(Date); Date.now = () => real() - 600000; }), { page, where, tab } = t;
+    const toggle = '.l-bar [data-l="toggle"]';
+    await tab.click();
+    check(where, await t.state('ready') && await t.playing(240.2), 'the Book did not play');
+    await page.waitForTimeout(1200);
+    let mark = (await log()).length;
+    await t.tap(toggle); await t.paused();
+    let post = await asked(mark, e => e.route === 'progress' && e.status === 200);
+    check(where, post && post.applied && post.age >= 0 && post.age < 5000 && post.at < Date.now() - 500000, `the place was not sent with its age: ${JSON.stringify(post)}`);
+    await t.tap(toggle);
+    await t.playing((await t.audio()).t + 0.8);
+    mark = (await log()).length;
+    await t.tap(toggle); await t.paused();
+    post = await asked(mark, e => e.route === 'progress' && e.status === 200);
+    await page.waitForTimeout(400);
+    check(where, post && post.applied && near((await t.audio()).t, post.position, 1.5), `with the clock behind, a second pause was not saved or the player jumped back: ${JSON.stringify(post)}, now at ${(await t.audio()).t}s`);
+
+    // a place this device could not send stands when the Book is opened again
+    await get('/stand-in/set?refuse=1');
+    await t.sheetOpen();
+    await t.tap('.l-sheet [data-l="fwd"]');
+    await page.waitForTimeout(300);
+    const skipped = (await t.audio()).t;
+    mark = (await log()).length;
+    await t.tap('.l-sheet [data-l="quit"]');
+    check(where, await asked(mark, e => e.route === 'progress' && e.status === 503), 'the stand-in did not refuse the place, so nothing was tested');
+    await get('/stand-in/set?refuse=0');
+    await tab.click();
+    check(where, await t.state('ready') && await t.playing(skipped - 1, 6000) && near((await t.audio()).t, skipped + 2, 6), `the place this device had not sent gave way to the hub’s older one: it plays from ${(await t.audio()).t}s, not ${skipped}s`);
+
+    // ── pause, then 30 seconds forward before the hub has answered: the skip is kept
+    await page.waitForTimeout(600);
+    await get('/stand-in/set?late=1000');
+    mark = (await log()).length;
+    await t.tap(toggle); await t.paused();
+    const stopped = (await t.audio()).t;
+    await t.tap('.l-bar [data-l="fwd"]');
+    await hide(page, true);
+    post = await asked(mark, e => e.route === 'progress' && e.status === 200 && near(e.position, stopped + 30, 2), 8000);
+    check(where, post && post.applied && post.age >= 100 && post.age < 6000, `the skip after a pause was not saved with the age it had when it was sent: ${JSON.stringify(post || (await log()).slice(mark))}`);
+    await get('/stand-in/set?late=0');
+    await hide(page, false);
+    await page.waitForTimeout(800);
+    check(where, near((await t.audio()).t, stopped + 30, 2) && near((await get('/api/listen/item-ready')).position, stopped + 30, 2), `the skip after a pause was lost: the player is at ${(await t.audio()).t}s, paused at ${stopped}s`);
+    await t.done();
+  }
+
+  { // ── open, close, open again while the first is still loading: one Book starts, once
+    const t = await phone('taps'), { page, where } = t;
+    await get('/stand-in/set?wait=500');
+    await page.evaluate(() => {
+      const a = document.querySelector('#player audio'), tab = document.querySelector('.now a.tab[data-listen="item-ready"]'), quit = document.querySelector('.l-bar [data-l="quit"]');
+      window.starts = 0; a.addEventListener('loadstart', () => { window.starts++; });
+      tab.click(); quit.click(); tab.click();
+    });
+    check(where, await t.state('ready') && await t.playing(240.2), 'after open, close, open the Book did not play');
+    await page.waitForTimeout(1200);
+    const starts = await page.evaluate(() => window.starts);
+    check(where, starts === 1, `open, close, open started the Book ${starts} times`);
+    await get('/stand-in/set?wait=0');
+    await t.done();
+  }
+
+  { // ── the hub is too busy to join a Book: said as passing, and asked again without a tap
+    const t = await phone('busy'), { page, where } = t;
+    await get('/stand-in/set?queue=1');
+    const mark = (await log()).length;
+    await t.pull('b3');
+    await page.locator('#pull a[data-listen="item-joining"]').click();
+    check(where, await t.state('busy', 4000) && await page.locator('.l-say').innerText() === 'Busy getting other Books ready. Trying again shortly…', `a hub too busy to join the Book is shown as "${await page.locator('.l-say').innerText()}"`);
+    check(where, await page.locator('.l-do').innerText() === '' && await t.small('.l-bar') === '', 'a busy hub is shown with something to press, or with a small control');
+    if (shots) for (const [name, viewport] of Object.entries(sizes)) for (const scheme of ['light', 'dark']) {
+      await page.setViewportSize(viewport); await page.emulateMedia({ colorScheme: scheme }); await page.waitForTimeout(250);
+      await page.screenshot({ path: path.join(shots, `${browserName === 'chromium' ? '' : browserName + '-'}${name}-${scheme}-busy.png`) });
+    }
+    check(where, await t.state('joining', 13000), 'the Book was not asked for again after the hub was busy');
+    check(where, await t.state('ready', 9000) && await t.playing(0), 'the Book did not play once the hub had room');
+    check(where, (await log()).slice(mark).filter(e => e.route === 'manifest' && e.item === 'item-joining').length === 4, 'the hub was not asked once while busy and then every two seconds');
+    await t.done();
+  }
+
+  { // ── the hub closes a stream nobody reads: after a pause the Book plays on past what had arrived
+    const t = await phone('stall'), { page, where, tab } = t;
+    await get('/stand-in/set?stall=1');
+    const mark = (await log()).length;
+    await tab.click();
+    check(where, await t.state('ready'), 'the Book did not open');
+    await t.playing(240.2, 4000);
+    await page.evaluate(() => document.querySelector('#player audio').pause());
+    await page.waitForTimeout(2200);
+    const stalled = (await log()).slice(mark).some(e => e.route === 'stream' && e.stalled);
+    await t.tap('.l-bar [data-l="toggle"]');
+    const from = (await t.audio()).t;
+    if (stalled) check(where, await t.playing(Math.max(from, 240) + 4, 15000), `after the hub closed the stream, Play did not go on: at ${(await t.audio()).t}s`);
+    else console.log(`${where}: this browser asked for no byte range, so the stall is not tried`);
+    await t.done();
+  }
+
+  { // ── Remove in the middle of a save leaves nothing behind
+    const t = await phone('remove'), { page, where, tab } = t;
+    if (t.canSave) {
+      await tab.click();
+      check(where, await t.state('ready'), 'the Book did not open');
+      await t.sheetOpen();
+      // a device that is slow to write: the save is stopped and removed while a piece is on its way into the cache
+      await page.evaluate(() => {
+        const put = Cache.prototype.put; window.putting = 0;
+        Cache.prototype.put = async function (key, response) {
+          if (String(key && key.url || key).includes('/_saved/')) { window.putting++; await new Promise(ok => setTimeout(ok, 900)); }
+          return put.call(this, key, response);
+        };
+      });
+      await t.tap('.l-save [data-l="save"]');
+      check(where, await page.waitForFunction(() => window.putting > 0, null, { timeout: 8000 }).then(() => true, () => false), 'the save never wrote a piece, so nothing was tested');
+      await t.tap('.l-save [data-l="hold"]');
+      await t.tap('.l-save [data-l="unsave"]');
+      await page.waitForTimeout(1800);
+      let left = await held(page);
+      check(where, nothingHeld(left) && await t.says('.l-save button', 'Save for offline'), `Remove during a save left something behind: ${JSON.stringify(left)}`);
+
+      // and a save removed in another tab is not finished by this one
+      await page.reload();
+      await page.waitForTimeout(500);
+      await get('/stand-in/set?slow=1200');
+      await tab.click();
+      check(where, await t.state('ready'), 'the Book did not open again');
+      await t.sheetOpen();
+      await t.tap('.l-save [data-l="save"]');
+      check(where, await t.says('.l-save p', 'Saving · 4 MB of 10 MB', 9000), `the save did not get under way: "${await page.locator('.l-save p').innerText()}"`);
+      const other = await t.context.newPage();
+      await other.goto(origin + '/');
+      await other.evaluate(async () => { await window.hoardSaved.ready; await window.hoardSaved.remove('item-ready'); });
+      await page.waitForTimeout(5000);
+      left = await held(page);
+      check(where, nothingHeld(left) && await t.says('.l-save button', 'Save for offline'), `a save removed in another tab went on in this one: ${JSON.stringify(left)}, "${await page.locator('.l-save p').innerText()}"`);
+      await other.close();
+      await get('/stand-in/set?slow=0');
+    }
+    await t.done();
+  }
+
+  { // ── a sign-on that answers an ended session with its page and 200 is never kept as the app
+    const t = await phone('sign-on'), { page, where } = t;
+    if (t.canSave) {
+      const keptHome = () => page.evaluate(async () => { const r = await (await caches.open('shell-v1')).match('/'); return !r ? 'nothing' : (await r.text()).includes(' data-case="') ? 'the bookcase' : 'another page'; });
+      const keptScript = () => page.evaluate(async () => { await fetch('/assets/case.js?v=review'); await new Promise(ok => setTimeout(ok, 300)); const s = await caches.open('shell-v1'), r = await s.match('/assets/case.js?v=review'); if (r) await s.delete('/assets/case.js?v=review'); return !!r; });
+      await page.waitForFunction(async () => !!(await (await caches.open('shell-v1')).match('/')), null, { timeout: 6000 }).catch(() => {});
+      check(where, await keptHome() === 'the bookcase', `the device keeps ${await keptHome()}, so nothing was tested`);
+      check(where, await keptScript(), 'a script of the app is not kept');
+      await get('/stand-in/set?signon=2');
+      await page.goto(origin + '/');
+      check(where, await page.locator('#sign-on').count() === 1, 'the sign-on page was not shown');
+      await page.waitForTimeout(600);
+      check(where, await keptHome() === 'the bookcase', `after a sign-on page answered with 200 the device keeps ${await keptHome()}`);
+      check(where, !(await keptScript()), 'a sign-on page answered with 200 was kept as a script');
+      await get('/stand-in/set?signon=0');
+      await t.reach(false);
+      await page.goto(origin + '/').catch(() => {});
+      check(where, await page.evaluate(() => { const c = document.getElementById('case'); return !!c && !!c.dataset.case; }).catch(() => false), 'with the hub out of reach the kept bookcase did not open');
+      await t.reach(true);
+    }
+    await t.done();
+  }
+
+  { // ── what the device keeps is one Reader’s: the worker answers for no other, and another Reader starts clean
+    const t = await phone('readers'), { page, where, tab } = t;
+    if (t.canSave) {
+      await tab.click();
+      check(where, await t.state('ready') && await t.playing(240.2), 'the Book did not play');
+      await t.tap('.l-bar [data-l="toggle"]'); await t.paused();
+      await t.sheetOpen();
+      // the hub says this Reader has too many streams open: the piece is asked for again, and the save goes on
+      await get('/stand-in/set?busy=2');
+      const from = (await log()).length;
+      await t.tap('.l-save [data-l="save"]');
+      check(where, await t.says('.l-save p', 'Saved · 10 MB', 20000), `the Book was not Saved after the hub was busy: "${await page.locator('.l-save p').innerText()}"`);
+      check(where, (await log()).slice(from).some(e => e.route === 'stream' && e.status === 429), 'the stand-in never said it was busy, so nothing was tested');
+      const names = () => page.evaluate(async () => {
+        const meta = await (await caches.open('saved-audio-v1')).match('/_saved/item-ready/meta'), home = await (await caches.open('shell-v1')).match('/');
+        return (meta ? (await meta.json()).reader : 'no marker') + ' / ' + (home ? home.headers.get('X-Hoard-Reader') : 'no bookcase');
+      });
+      check(where, await names() === 'reader-one / reader-one', `the Saved Book and the kept bookcase are marked "${await names()}", not with the Reader’s name`);
+      const mark = reader => page.evaluate(async reader => {
+        const c = await caches.open('saved-audio-v1'), meta = await (await c.match('/_saved/item-ready/meta')).json();
+        meta.reader = reader;
+        await c.put('/_saved/item-ready/meta', new Response(JSON.stringify(meta), { headers: { 'Content-Type': 'application/json' } }));
+        const s = await caches.open('shell-v1'), home = await s.match('/'), headers = new Headers(home.headers);
+        headers.set('X-Hoard-Reader', reader);
+        await s.put('/', new Response(await home.text(), { headers }));
+      }, reader);
+      const piece = () => page.evaluate(async () => { try { return (await fetch(window.hoardSaved.peek('item-ready').url, { headers: { Range: 'bytes=0-9' } })).status; } catch (e) { return 0; } });
+      const opens = async () => { const other = await t.context.newPage(), ok = await other.goto(origin + '/').then(() => true, () => false); await other.close(); return ok; };
+      await t.reach(false);
+      check(where, await piece() === 206 && await opens(), 'with the hub out of reach the Reader’s own Saved Book and bookcase did not answer');
+      await mark('reader-nine');
+      check(where, await piece() === 0, 'a Book Saved for another Reader was played');
+      check(where, !(await opens()), 'a bookcase kept for another Reader was opened');
+      await mark('reader-one');
+      await t.reach(true);
+
+      // another Reader signs in, and nothing in localStorage says who was here before
+      await page.evaluate(() => localStorage.clear());
+      await get('/stand-in/set?reader=reader-two');
+      await page.reload();
+      const clean = await page.waitForFunction(async () => {
+        const pieces = await caches.has('saved-audio-v1') ? await (await caches.open('saved-audio-v1')).keys() : [], home = await (await caches.open('shell-v1')).match('/');
+        return pieces.length === 0 && !!home && home.headers.get('X-Hoard-Reader') === 'reader-two' && !!window.hoardSaved && !window.hoardSaved.peek('item-ready') && !document.querySelector('a[data-listen][data-saved]');
+      }, null, { timeout: 8000 }).then(() => true, () => false);
+      const left = await held(page);
+      check(where, clean && nothingHeld(left), `another Reader was left the last Reader’s Saved Book or bookcase: ${JSON.stringify(left)}, marked "${await names()}"`);
+    }
+    await t.done();
+  }
+}
 
 async function run(browserName, { server, origin, log: asked0 }) {
   const browser = await playwright[browserName].launch(browserName === 'chromium'
@@ -52,38 +381,9 @@ async function run(browserName, { server, origin, log: asked0 }) {
     await get('/stand-in/set?reset=1');
     const context = await browser.newContext({ viewport, colorScheme: scheme, hasTouch: name === 'phone' });
     const page = await context.newPage();
-    const errors = [];
-    // WebKit's words for a request that found no network (it reports them as errors of the page too), and the
-    // stylesheet Playwright's WebKit adds to take a picture
-    const webkitNoise = t => browserName === 'webkit' && /Fetch API cannot load |Refused to apply a stylesheet/.test(t);
-    page.on('pageerror', e => { if (!webkitNoise(String(e))) errors.push(String(e)); });
-    page.on('console', m => { if (m.type() !== 'error' || /Failed to load resource|ERR_INTERNET_DISCONNECTED/.test(m.text())) return;
-      if (webkitNoise(m.text())) return;
-      errors.push(m.text());
-    });
-    const shot = async what => { if (shots) await page.screenshot({ path: path.join(shots, `${browserName === 'chromium' ? '' : browserName + '-'}${name}-${scheme}-${what}.png`) }); };
-    const audio = () => page.evaluate(() => { const a = document.querySelector('#player audio'); return { paused: a.paused, t: a.currentTime, rate: a.playbackRate }; });
-    const playing = (after, ms = 8000) => page.waitForFunction(t => { const a = document.querySelector('#player audio'); return !a.paused && !a.seeking && a.currentTime > t; }, after, { timeout: ms }).then(() => true, () => false);
-    const paused = (ms = 8000) => page.waitForFunction(() => document.querySelector('#player audio').paused, null, { timeout: ms }).then(() => true, () => false);
-    const state = (want, ms = 8000) => page.waitForSelector(`#player[data-state="${want}"]`, { timeout: ms, state: 'attached' }).then(() => true, () => false);
-    const small = scope => page.evaluate(sel => [...document.querySelectorAll(sel + ' button,' + sel + ' a,' + sel + ' input')].filter(e => {
-      const r = e.getBoundingClientRect(); return r.width && getComputedStyle(e).visibility !== 'hidden' && (r.width < 43.5 || r.height < 43.5);
-    }).map(e => (e.getAttribute('aria-label') || e.textContent || e.className).trim()).join(', '), scope);
-    const rects = () => page.evaluate(() => [...document.querySelectorAll('#case, #lair, .bay, .face.big, .bay .sp')].map(e => {
-      const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(' ');
-    }).join(' | '));
-    const sheetOpen = async () => { if (!(await page.locator('#player.open').count())) { await page.locator('.l-open').click(); await page.waitForSelector('#player.open', { state: 'attached' }); await page.waitForTimeout(380); } };
-    const pull = async id => {
-      // on a narrow shelf the Book may be folded into a bundle: open bundles until it stands
-      for (let n = 0; n < 6 && !(await page.locator(`.bay [data-id="${id}"]`).count()); n++) { await page.locator('.bay:not(#find) .fold:not(.shut)').first().click(); await page.waitForTimeout(450); }
-      const el = page.locator(`.bay [data-id="${id}"] [data-open], .bay [data-id="${id}"][data-open]`).first(); await el.scrollIntoViewIfNeeded(); await el.click(); await page.waitForTimeout(380); };
+    const errors = watch(page, browserName);
+    const { shot, audio, playing, paused, state, small, rects, sheetOpen, pull, network, tap, says } = kit({ page, context, browserName, server, name, scheme });
     const listenTab = page.locator('.now a.tab[data-listen="item-ready"]');
-    const network = async on => {
-      if (browserName === 'chromium') return context.setOffline(!on);
-      if (!on) return new Promise(ok => { server.close(ok); server.closeAllConnections(); });
-      await new Promise(ok => server.listen(port, '127.0.0.1', ok));
-      await page.evaluate(() => dispatchEvent(new Event('online')));
-    };
 
     await page.goto(origin + '/');
     const worker = await page.evaluate(() => 'serviceWorker' in navigator ? Promise.race([navigator.serviceWorker.ready.then(() => true), new Promise(ok => setTimeout(() => ok(false), 4000))]) : false);
@@ -258,6 +558,53 @@ async function run(browserName, { server, origin, log: asked0 }) {
       check(where, await page.waitForFunction(() => { const b = document.querySelector('.l-save button'); return b && b.textContent === 'Save for offline'; }, null, { timeout: 4000 }).then(() => true, () => false), 'Remove did not offer Save for offline again');
       check(where, await page.evaluate(async () => (await (await caches.open('saved-audio-v1')).keys()).length) === 0, 'Remove left pieces in the cache');
       check(where, await page.evaluate(() => window.hoardSaved.peek('item-ready')) === undefined, 'Remove left the Book recorded as Saved');
+
+      // ── a Saved copy the browser cleared a piece of is not called Saved, on load and before it is played
+      const saveWhole = async () => { await tap('.l-save [data-l="save"]'); return says('.l-save p', 'Saved · 10 MB', 20000); };
+      const losePiece = () => page.evaluate(async () => { const c = await caches.open('saved-audio-v1'); for (const k of await c.keys()) if (/\/1$/.test(new URL(k.url).pathname)) await c.delete(k); });
+      const saveSays = async () => (await page.locator('.l-save p').innerText()) + ' [' + (await page.locator('.l-save button').allInnerTexts()).join(', ') + ']';
+      const missing = 'Part of the Saved copy is missing · 4 MB of 10 MB [Resume, Remove]';
+      check(where, await saveWhole(), 'the Book could not be Saved again');
+      await losePiece();
+      await page.reload();
+      await page.waitForFunction(() => !!window.hoardSaved && window.hoardSaved.ready.then(() => true));
+      await page.waitForTimeout(400);
+      check(where, await page.evaluate(() => !document.querySelector('a[data-listen="item-ready"][data-saved]') && !(window.hoardSaved.peek('item-ready') || {}).complete), 'a copy with a piece missing is still called Saved on the bookcase');
+      mark = (await log()).length;
+      await listenTab.click();
+      check(where, await state('ready') && await playing(0), 'a Book whose Saved copy lost a piece did not play');
+      check(where, await asked(mark, e => e.route === 'stream' && e.item === 'item-ready', 3000), 'a Book whose Saved copy lost a piece was not played from the hub');
+      await tap('.l-bar [data-l="toggle"]'); await paused();
+      await sheetOpen();
+      check(where, await saveSays() === missing, `a copy with a piece missing is shown as "${await saveSays()}"`);
+      await page.locator('.l-save').scrollIntoViewIfNeeded();
+      check(where, await small('.l-save') === '', `Save controls under 44px: ${await small('.l-save')}`);
+      await shot('missing');
+      check(where, await saveWhole() && await page.evaluate(async () => (await (await caches.open('saved-audio-v1')).keys()).length) === 4, 'Resume did not make the copy whole again');
+      await losePiece();
+      await tap('.l-sheet [data-l="quit"]');
+      await listenTab.click();
+      check(where, await state('ready') && await playing(0), 'a Book whose Saved copy lost a piece while the app was open did not play');
+      await tap('.l-bar [data-l="toggle"]'); await paused();
+      await sheetOpen();
+      check(where, await saveSays() === missing, `before it is played, a copy with a piece missing is shown as "${await saveSays()}"`);
+      check(where, await saveWhole(), 'Resume did not make the copy whole a second time');
+
+      // ── the Book's files changed after it was Saved: the hub's stream plays, and the copy is called out of date
+      await get('/stand-in/set?changed=1');
+      await tap('.l-sheet [data-l="quit"]');
+      mark = (await log()).length;
+      await listenTab.click();
+      check(where, await state('ready') && await playing(0), 'a Book whose files changed did not play');
+      check(where, await asked(mark, e => e.route === 'stream' && e.item === 'item-ready' && e.status < 300, 3000), 'the Saved copy of a Book whose files changed was played, not the hub’s stream');
+      await tap('.l-bar [data-l="toggle"]'); await paused();
+      await sheetOpen();
+      check(where, await saveSays() === 'The Saved copy is out of date · 10 MB [Remove]', `a copy of files that changed is shown as "${await saveSays()}"`);
+      await page.locator('.l-save').scrollIntoViewIfNeeded();
+      check(where, await small('.l-save') === '', `Save controls under 44px: ${await small('.l-save')}`);
+      await shot('out-of-date');
+      await tap('.l-save [data-l="unsave"]');
+      check(where, await says('.l-save button', 'Save for offline') && await page.evaluate(async () => (await (await caches.open('saved-audio-v1')).keys()).length) === 0, 'Remove did not free a copy that was out of date');
     }
 
     // ── leaving the page sends the place as a beacon; coming back plays on at the remembered speed
@@ -273,13 +620,16 @@ async function run(browserName, { server, origin, log: asked0 }) {
     await listenTab.click();
     check(where, await state('ready') && await playing(post ? post.position - 1 : 0), 'coming back did not play on');
     check(where, (await audio()).rate === 1.5, 'the remembered speed was not used');
-    await page.locator('.l-bar [data-l="toggle"]').click();
 
     // ── a Book the hub is still joining: the bar waits, asks again, then plays
+    await page.waitForTimeout(1300);
     mark = (await log()).length;
     await pull('b3');
     await page.locator('#pull a[data-listen="item-joining"]').click();
     check(where, await state('joining', 3000), 'a Book being joined is not shown as getting ready');
+    // the Book that was playing falls silent, and its place is sent
+    check(where, await page.evaluate(() => { const a = document.querySelector('#player audio'); return a.paused && !a.getAttribute('src'); }), 'the Book that was playing went on playing under the next one');
+    check(where, await asked(mark, e => e.route === 'progress' && e.item === 'item-ready' && e.status === 200), 'the place in the Book that was playing was not sent when another was opened');
     check(where, await page.locator('.l-say').innerText() === 'Getting this Book ready to play…' && await page.locator('.l-note .l-t').innerText() === 'Glass Orchard', 'the bar does not say the Book is being made ready');
     check(where, !(await page.evaluate(() => document.getElementById('pull').classList.contains('on'))), 'the Book stayed pulled out behind the player');
     await shot('joining');
@@ -352,6 +702,8 @@ async function run(browserName, { server, origin, log: asked0 }) {
   }
 
   // the sheet does not slide for a Reader who asked for less motion
+  await once({ browser, browserName, server, origin, get, log, asked });
+
   const calm = await browser.newContext({ viewport: sizes.phone, reducedMotion: 'reduce' });
   const page = await calm.newPage();
   await page.goto(origin + '/');
