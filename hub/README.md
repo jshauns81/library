@@ -71,6 +71,18 @@ never follows API redirects.
 - BookBridge 7.15 uses `GET /healthcheck` with a 4-second deadline. The badge
   shows health. When Reader progress is configured, the hub reads KoSync positions
   from the authenticated `GET /api/status/progress` dashboard feed.
+- For Join requests the hub calls the sign-on's API with `AUTHENTIK_TOKEN`: `GET /api/v3/core/users/` and
+  `/api/v3/core/groups/`, `PATCH` and `DELETE /api/v3/core/users/{id}/` and
+  `POST /api/v3/core/groups/{id}/add_user/`.
+- Approve and Sharing use the admin logins. In Audiobookshelf: `GET`, `POST` and `DELETE /api/users`,
+  `PATCH /api/users/{id}`, `GET` and `POST /api/libraries`, `GET /api/libraries/{id}/items` and
+  `POST /api/items/batch/update` for tags. In Grimmory, as `GRIMMORY_ADMIN_USERNAME`: `GET /api/v1/users`,
+  `POST /api/v1/auth/register`, `PUT` and `DELETE /api/v1/users/{id}`, `PUT /api/v1/users/change-user-password`,
+  `GET /api/v1/path`, and `GET`, `POST` and `PUT /api/v1/libraries`. As the Reader it made, the hub calls
+  `GET /api/v1/users/me`, `PUT /api/v1/users/change-password` and `PUT` and `PATCH /api/v1/koreader-users/me`. In
+  BookBridge, with `BOOKBRIDGE_ADMIN_TOKEN`: `GET /api/v1/admin/users` and `PUT` and `PATCH` of one user.
+- Read calls Grimmory as the Reader: `POST /api/v1/auth/login`, a Book's record, `GET /api/v1/epub/{id}/info` and
+  `/api/v1/epub/{id}/file/{path}`, `GET /api/v1/app/books/{id}/progress` and `POST /api/v1/books/progress`.
 - Hardcover uses its GraphQL `POST /v1/graphql` endpoint with a bearer token for
   Series search and paged Reading order, including Book identifiers, Positions,
   reader counts, edition ISBNs, and Novella and Omnibus information.
@@ -199,6 +211,18 @@ outcomes and reasons are in [operations](../docs/operations.md#the-keeper).
 | `GET /api/listen/{item}` | What the player needs for one audiobook: chapters, length, the Reader's place, the stream's state (`ready`, `joining`, `unsupported` or `failed`, with a `reason` for the last two) and `now`, the hub's clock in milliseconds since the epoch |
 | `GET /api/listen/{item}/stream?v=` | The audio as one file, whole or one byte range. 409 `changed` when the files behind `v` have changed, 503 `joining` with `Retry-After: 2` while a join runs, 429 `busy` with `Retry-After: 5` past the [stream limits](../docs/operations.md#listen-and-the-installable-app). A stream that moves no byte for 60 seconds is ended, and the page asks again from where it stopped |
 | `POST /api/listen/{item}/progress` | Saves the Reader's place to Audiobookshelf as the Reader. Form fields `position`, `duration`, `finished` and either `age` (whole milliseconds between recording the place and sending it, measured on the device) or `at` (the device's time in milliseconds, held to the hub's). With `age` the hub ignores `at`. Answers `applied: false` when Audiobookshelf's place wins ([which place wins](../docs/architecture.md#listen-and-the-installable-app)) |
+| `GET /api/read` | Whether Read is on, the signed-in Reader, a Reader token and `account`: whether the hub keeps a Grimmory login for them. GETs under `/api/read` answer 403 `cross_site` as Listen's do |
+| `GET /api/read/{record}` | What the reader needs for one EPUB: its chapters in order, contents, other files, the Reader's place and `now`. 404 `gone`, 502 `service`, 409 `no_account` or `changed`, 415 `unsupported` and 503 `off` are explained under [Read](../docs/operations.md#read) |
+| `GET /api/read/{record}/file/{path}?v=` | One file of the Book: a chapter rebuilt by the sanitiser, a stylesheet or an image, each under its own Content Security Policy. With the current `v` it is sent `private, no-cache` with an `ETag` |
+| `POST /api/read/{record}/progress` | Saves the Reader's place to Grimmory as the Reader. Form fields `href`, `fraction`, `percent`, `age`, and optionally `cfi` and `finished`. Answers `applied: false` when Grimmory's place wins |
+| `GET /readers`, `GET /api/readers` | Admin only: the Readers page and its data: Join requests, Approves under way and Readers ([Join requests](../docs/join-requests.md)) |
+| `POST /readers/approve`, `/readers/retry`, `/readers/decline`, `/readers/young` | Admin only: Approve a Join request, run a step again, Decline, and mark a Reader young or not |
+| `POST /join`, `GET /api/setup` | A signed-in person asks to join, and where they stand: `none`, `asked`, `approving`, `ready` or `declined` |
+| `GET /share/`, `GET /api/share` | Admin only: the Sharing page, and what is Shared as the Share sheet and the Readers page show it |
+| `POST /share/give`, `/share/take`, `/share/household` | Admin only: Share a Book, a Series, a library or everything with a Reader, Stop sharing, and mark or unmark a household library. With `back=1` the answer is a redirect to `/share/` |
+| `POST /case/ask`, `/case/ask-series` | A Reader who is not an Admin asks for a Book or a Series. 403 `not_allowed` for a young Reader or one the hub has not set up, 429 with a `message` past the limits |
+| `GET /api/notices` | The Reader's Notices, how many are unseen, and whether a device can be told and with which key |
+| `POST /notices/seen`, `/notices/subscribe`, `/notices/unsubscribe`, `/notices/test` | Mark Notices seen, keep or forget a device, and send the Reader's devices a test Notice, at most one a minute |
 | `GET /trial`, `GET /api/trial?standalone=0\|1` | The sign-in trial page and its check ([the trial on a phone](../docs/trial-on-a-phone.md)). Nothing links to it |
 | `POST /case/get`, `/case/get-series`, `/case/retry`, `/case/drop` | Admin requests to LazyLibrarian from the case ([ADR 0016](../docs/adr/0016-the-bookcase-is-home.md)). Retry and drop also settle the Keeper's records ([ADR 0017](../docs/adr/0017-the-keeper-writes-to-lazylibrarian.md)) |
 | `GET /workshop` | The earlier Home with Service tiles, Journeys and Needs attention. Nothing links to it |
@@ -247,13 +271,28 @@ BookBridge progress checks.
   the script that registers the service worker and tells it who is signed in, and the service worker that keeps the
   bookcase and clears a device for a different Reader. `scripts/shell-check.js` checks them. `app/trial_routes.go`, `app/trial.html` and
   `app/assets/trial.*` are the sign-in trial page.
+- `app/join*.go`, `app/readers.html`, `app/setup.html` and `app/assets/readers.*` are Join requests and Approve: the
+  gate, the Readers page, the steps and the accounts found before an Approve. `adapters/authentik.go`,
+  `abs_users.go`, `grimmory_users.go` and `bookbridge_admin.go` make and remove what a Reader needs in each Service.
+  `scripts/readers-click-test.js` drives the page against `scripts/readers-stand-in.js`.
+- `app/share*.go`, `app/asks.go`, `app/sharing.html` and `app/assets/sharing.*` are Sharing and asking:
+  `share_pass.go` is the pass that makes the Services agree with the hub's tables, and `share_access.go` what the
+  bookcase draws for one Reader. `adapters/abs_admin.go`, `abs_share.go`, `grimmory_admin.go` and
+  `grimmory_share.go` are its calls. `scripts/sharing-click-test.js` drives the page.
+- `app/notices*.go` and `app/push.go` are Notices and sending them to a device; `app/assets/notices.*` is the list
+  and `sw-notices.js` the service worker's part. `scripts/notices-click-test.js` drives them.
+- `app/read.go`, `app/read_routes.go` and `app/read_sanitise.go` are Read on the hub's side, with
+  `adapters/grimmory_reader.go` calling Grimmory as one Reader. `app/assets/read.*` is the reader, `read-page.css`
+  the one stylesheet a chapter gets and `sw-read.js` the answer for a Saved ebook. `scripts/read-click-test.js`
+  drives them against `scripts/read-stand-in.js`.
+- `app/credentials.go` keeps and opens the sealed logins these parts share.
 - `match` classifies file extensions and resolves Book identity for Followed
   series, Journeys, Bookdrop and Syncthing. It also holds the Keeper's rules for a
   copy the library holds and for the author a source lists.
 - `poll` schedules refreshes, probes Service health, tracks snapshot freshness
   and runs the Bookdrop and Syncthing observers.
 - `store` owns SQLite and its transactions for snapshots, Followed series,
-  Matches, Read records, Journeys and Keeper decisions. The legacy `book_journeys.kind` column
+  Matches, Read records, Journeys, Keeper decisions, Readers and their steps, shares, asks, Notices and devices. The legacy `book_journeys.kind` column
   stores Format and the persisted `inbox` stage labels Bookdrop for ebooks.
 
 ## Local checks and release

@@ -54,6 +54,7 @@ the ones marked "case"; the service worker (`assets/sw.js`) imports the two name
 | `readers.html`, `assets/readers.js`, `assets/readers.css` | the Readers page | Join requests, Approve and what is Shared with each Reader, for an Admin |
 | `setup.html`, `assets/setup.css` | the setup page | What a person sees until their library is ready |
 | `assets/sharing.js`, `assets/sharing.css` | case | The Share sheet, and asking for a Book |
+| `sharing.html`, `assets/sharing.css` | the Sharing page | The household libraries an Admin marks, what the hub does not narrow, and the asks that wait. A plain page with forms and no script |
 | `assets/notices.js`, `assets/notices.css` | case | The list of Notices |
 | `assets/sw-notices.js` | the service worker | Shows a Notice sent to the device |
 | `assets/read.js`, `assets/read.css` | case | The app's own reader, and Save for offline for an ebook |

@@ -32,8 +32,8 @@ address. A header sent from the LAN to BookBridge's published port is rejected a
 - `hub/`: the hub image source.
 - `authentik/`: idempotent provider/app setup.
 - `e2e/`: a test stack with every Service and synthetic Books, used to photograph each screen.
-- `scripts/`: the leak scan, headless-browser checks of the bookcase, player and app shell, and the post-release
-  live check.
+- `scripts/`: the leak scan, headless-browser checks of the bookcase, player, reader, Readers page, Sharing, Notices
+  and app shell, and the post-release live check.
 - `.github/workflows/`: CI on GitHub-hosted runners and the release that publishes the image.
 - `docs/operations.md`: settings that live inside app databases, verification commands and gotchas.
 
@@ -143,7 +143,8 @@ Audio takes a new path. The page asks only the hub, and the hub asks Audiobooksh
 Audiobookshelf applies that Reader's library access and keeps their progress
 ([ADR 0020](adr/0020-the-hub-acts-as-the-reader.md)). The older path, a link that opens Audiobookshelf at
 `AUDIO_HOST`, stays as the fallback ([ADR 0024](adr/0024-the-first-build-of-listen-narrows-earlier-decisions.md)).
-Read still opens Grimmory at `READER_HOST`.
+Read takes the same shape through Grimmory for a Reader the hub has set up ([the family app](#the-family-app)); for
+everyone else it still opens Grimmory at `READER_HOST`.
 
 The routes are `GET /api/listen`, `GET /api/listen/{item}`, its `/stream` and `POST .../progress`; their answers and
 error codes are in the [hub's endpoint table](../hub/README.md#http-endpoints).
@@ -204,3 +205,61 @@ name, so a place one Reader has not sent yet is never sent as another. A differe
 clears the caches and every Saved Book. The hub keeps nothing about a device.
 
 What is still untried on a real phone is listed under [the phone trial](operations.md#listen-and-the-installable-app).
+
+## The family app
+
+```
+Readers page, Sharing page, bookcase ──▶ library-hub ──admin token──────▶ sign-on API        (Join requests, Approve)
+                                          ├──admin logins─────────────▶ Audiobookshelf, Grimmory, BookBridge
+                                          │                              (users, Personal libraries, tags, Share libraries)
+reader on the bookcase ──────────────────▶├──as the Reader────────────▶ Grimmory            (an EPUB's files, the place)
+installed app on a phone ◀── push service ◀┘  Notices, encrypted for the device
+```
+
+Four parts are built and not released. Each is nil in the server while its settings are missing. Its routes then
+answer 404, and for Read 503 `off` ([what switches each on](operations.md#the-family-app)). Their routes are in the
+[hub's endpoint table](../hub/README.md#http-endpoints).
+
+**Join requests and Approve** ([ADR 0019](adr/0019-readers-ask-to-join.md)). Once a minute the hub asks the sign-on
+for people who are not active, lie under `HUB_JOIN_PATH` and carry the mark `book_hoard_join = confirmed`, and
+keeps each as a row in `readers` with the state `asked`. A gate in front of every route shows a person who is not
+`ready` the setup page and refuses everything else. An Admin, and a person with no row whom Audiobookshelf lists
+under their username or a mapped name, pass it. Approve is a list of steps kept in `reader_steps`, run in order by
+one worker, each safe to repeat; a step ends `done`, `failed` or `choice`, where the Admin must say whether an
+account that was found is the person's own. The sign-in is switched on as the last step before `ready`. Every step
+that runs leaves a row in `provisioning_log`. The logins made for a Reader are sealed in `reader_credentials`, as
+Listen's keys are: the Service is `abs`, `grimmory` or `bridge`.
+
+**Sharing** ([ADR 0020](adr/0020-the-hub-acts-as-the-reader.md),
+[ADR 0023](adr/0023-a-shared-ebook-is-a-share-library.md)). `shares` holds what an Admin gave, or an ask earned, and
+`share_items` the state of each household copy it opens. A sharing pass makes the Services agree with those tables.
+It runs after every change and on the library interval, one at a time, and a pass with nothing to change only reads.
+It lists every library into `library_copies`, and shares only from the libraries in `household_libraries`. In
+Audiobookshelf every Book carries an opaque tag for its library and one for each Reader it is Shared with alone,
+made from `HUB_SECRET_KEY`, and a Reader's user is allowed exactly their tags; tags are written before a user is
+changed. In Grimmory a Shared Book or Series is a Share library (`share_libraries`) assigned to the Reader, and
+`assigned_libraries` records what the hub assigned, which is all it ever takes away. A library that held Books and
+lists none is not believed for two minutes. The bookcase is built with the hub's own accounts, so for a Reader with
+a row in `readers` the hub draws only the copies in their Personal library and those Shared with them; an Admin and
+a Reader with no row see what they always did.
+
+**Asking.** `POST /case/ask` and `/case/ask-series` send a Reader's request to LazyLibrarian through the path Get it
+uses and keep a row in `book_asks`. A pass shares a Format that arrived after the ask with the Reader who asked. A
+Format the household held before the ask stays an ask, listed on the Sharing page. `reader_follows` holds the Series
+on a Reader's own case.
+
+**Notices.** `notices` holds one row for each piece of news, for a Reader or for the Admins together, unique by
+kind and subject: `book_here`, `shared`, `ready`, `join_request` and `ask_waiting`. With `HUB_PUSH_SUBJECT` set, a
+device that asked is a row in `push_subscriptions`, and each Notice is encrypted for the device and handed to its
+browser's push service, signed with a key made from `HUB_SECRET_KEY`. The hub sends only to the push services it
+names, over https, and follows no redirect. The service worker shows what arrives.
+
+**Read** ([ADR 0025](adr/0025-read-is-the-hubs-own-reader.md)). The page asks the hub for a Book by the household's
+Grimmory record. The hub first checks its own tables: a Reader with a row opens only a copy on their bookcase, and a
+Shared Book as their own second record of it. It then signs in to Grimmory with the Reader's sealed login, asks for
+the EPUB's list of files, and serves one file at a time under `/api/read/{record}/file/`: a chapter rebuilt from an
+allow-list, a stylesheet with everything that fetches taken out, or an image as it is. A font, a script and an SVG
+file are never served. A chapter is sent with a policy of its own that sandboxes it without scripts, and shown in a
+frame. The Reader's place is saved to Grimmory by the rule Listen uses for which place wins. A Saved ebook is every
+file of the Book in the browser's Cache Storage, answered by the service worker. Nothing about Read is stored in
+SQLite.
