@@ -663,7 +663,7 @@ func TestListenProgressNewerWins(t *testing.T) {
 			t.Errorf("answer = %+v", got)
 		}
 		// The length is the one Audiobookshelf plays the Book at, not the page's.
-		if len(fake.written()) != 1 || fmt.Sprint(fake.written()[0]["currentTime"], fake.written()[0]["duration"], fake.written()[0]["isFinished"]) != "12.5 60 false" ||
+		if len(fake.written()) != 1 || fmt.Sprint(fake.written()[0]["currentTime"], fake.written()[0]["duration"], fake.written()[0]["isFinished"]) != "12.5 60 <nil>" ||
 			fmt.Sprintf("%.4f", fake.written()[0]["progress"]) != "0.2083" {
 			t.Errorf("written progress = %v", fake.written())
 		}

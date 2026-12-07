@@ -297,14 +297,22 @@ func (r *ABSReader) Progress(ctx context.Context, item string) (ABSProgress, err
 
 // SaveProgress writes the Reader's place in an audiobook. LastUpdate is not
 // sent: Audiobookshelf stamps the change itself.
+//
+// isFinished is sent only to finish a Book. Audiobookshelf 2.38 reads
+// "isFinished": false as an order to start a finished Book again from the
+// beginning, and drops the place and the fraction sent with it; left out, a
+// new place in a finished Book makes it unfinished at that place.
 func (r *ABSReader) SaveProgress(ctx context.Context, item string, p ABSProgress) error {
 	if !validABSID(item) {
 		return Failure{Code: "http_error", Status: http.StatusNotFound}
 	}
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
-	body, err := json.Marshal(map[string]any{
-		"duration": p.Duration, "currentTime": p.CurrentTime, "progress": p.Progress, "isFinished": p.Finished})
+	fields := map[string]any{"duration": p.Duration, "currentTime": p.CurrentTime, "progress": p.Progress}
+	if p.Finished {
+		fields["isFinished"] = true
+	}
+	body, err := json.Marshal(fields)
 	if err != nil {
 		return Failure{Code: "invalid_request"}
 	}

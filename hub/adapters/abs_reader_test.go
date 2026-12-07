@@ -173,6 +173,13 @@ func TestAudiobookshelfAsReader(t *testing.T) {
 		saved["isFinished"] != true || len(saved) != 4 {
 		t.Errorf("saved progress = %v, error = %v", saved, err)
 	}
+	// A place that does not finish the Book says nothing about finishing:
+	// Audiobookshelf would start a finished Book again from the beginning.
+	saved = nil
+	err = reader.SaveProgress(ctx, "item-1", ABSProgress{CurrentTime: 54, Duration: 180.5, Progress: 0.3})
+	if _, sent := saved["isFinished"]; err != nil || sent || saved["currentTime"] != 54.0 || saved["progress"] != 0.3 || len(saved) != 3 {
+		t.Errorf("saved progress = %v, error = %v", saved, err)
+	}
 	if strings.Contains(fmt.Sprint(err), "fixture") {
 		t.Error("an error carried a key")
 	}
