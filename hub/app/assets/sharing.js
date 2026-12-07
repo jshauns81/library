@@ -32,6 +32,7 @@ function build() {
   <div class="s-head"><div><p class="s-kind"></p><h2 id="s-title" tabindex="-1"></h2></div><button class="s-x" data-share-close>Close</button></div>
   <div class="s-body"></div>
   <p class="s-word" role="status"></p>
+  <p class="s-more"><a href="/share/">Household libraries and Books asked for</a></p>
 </div>`;
 }
 const word = text => { const w = $('.s-word'); if (w) w.textContent = text || ''; };
@@ -54,6 +55,8 @@ function draw() {
       const how = wider ? WIDER[wider.kind] || 'with more' : '';
       if (own) says.push(`${label}: ${own.say || 'Shared'}`);
       else if (wider) says.push(wider.state === 'applied' ? `${label}: Shared ${how}` : `${label}, ${how}: ${wider.say}`);
+      // they asked for a Book the household already had: it is theirs when an Admin ticks it
+      else if ((view.asks || []).some(a => a.reader === r.reader && a.format === format)) says.push(`${label}: asked for`);
       const off = !!busy || (!own && (!!wider || !able));
       // the tick just pressed keeps its new state until the hub has answered
       const pressed = busy && busy.reader === r.reader && busy.format === format;

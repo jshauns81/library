@@ -42,3 +42,30 @@ button.quiet{height:44px;margin:10px 14px 0 0;padding:0 16px;border-radius:22px;
   .s-sheet{left:50%;right:auto;width:460px;margin-left:-230px;max-height:min(calc(100vh - 44px),760px);padding:18px 24px 24px;border-radius:10px 10px 0 0}
   .s-head h2{font-size:24px}
 }
+
+/* ───────── the way from the sheet to the Sharing page ───────── */
+.s-more{margin:14px 0 0;padding-top:12px;border-top:1px solid var(--ghost-2);font:400 14.5px/1.4 var(--ui)}
+.s-more a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-weight:600;text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--ghost)}
+
+/* ───────── the Sharing page: one sheet of paper for each list, as the Readers page ───────── */
+#sharing{max-width:760px;margin:0 auto;padding:max(20px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(40px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+#sharing>header{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 16px;color:#fff;margin:0 4px 16px}
+#sharing h1{font:400 30px/1.15 var(--serif);margin:0 auto 0 0}
+#sharing .back{display:inline-flex;align-items:center;min-height:44px;padding:0 4px;font:600 15px/1 var(--ui);text-decoration:underline;text-underline-offset:3px}
+#sharing section,#said{background:var(--paper);color:var(--ink);border-radius:10px;box-shadow:0 0 0 1px var(--edge);padding:20px;margin:0 0 14px}
+#said{font:600 15px/1.4 var(--ui)}
+#sharing h2{font:400 21px/1.2 var(--serif);margin:0 0 4px}
+#sharing p{margin:0;font:400 15px/1.45 var(--ui);text-wrap:pretty}
+#sharing section>p{color:var(--quiet)}
+#sharing .none{padding:10px 0 2px}
+#sharing ul{list-style:none;margin:10px 0 0;padding:0}
+/* the words take the row and wrap; the button drops under them before it would push the sheet's edge out */
+#sharing li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;min-height:44px;padding:10px 0;border-top:1px solid var(--ghost-2)}
+#sharing li:first-child{border-top:0}
+#sharing li p{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}
+#sharing li b{font-weight:600}
+#sharing li.failed p{font-weight:600}
+#sharing form{flex:none;margin:0;max-width:100%}
+#sharing .btn{max-width:100%;cursor:pointer}
+#sharing .btn:focus-visible,#sharing .back:focus-visible{outline:2.5px solid var(--gold);outline-offset:2px}
+@media (max-width:480px){#sharing section,#said{padding:16px}}
