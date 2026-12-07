@@ -1,6 +1,10 @@
 # Book Hoard
 
-Book Hoard is a series-first family library hub for a self-hosted book stack. Readers pick up their own Books in **Continue**, see **Up next** after finishing a Book, and open a Series to browse its **Reading order** and Owned Formats. Admins use **Next in your series** to browse Followed series, **On the way** to see where each active Format is in its Journey and **Needs attention** to find stalled Journeys, Match conflicts, and Services that need a look. A Reader can add Book Hoard to a phone's home screen, **Listen** in its own player and **Save for offline**; this is built and not yet released or tried on a real phone ([design](docs/design.md#what-shipped)).
+Book Hoard is a series-first family library hub for a self-hosted book stack. Home is a bookcase: one shelf for each live Series in **Reading order**, the Book a Reader is reading facing out at their place, and finished Books on the pile under the dragon. A Series or Book page shows its Reading order and Owned Formats.
+
+Admins search from the empty shelf, ask LazyLibrarian for missing Books with **Get it**, and answer **Try again** or **I'll find it myself** when a Book fails. Service health is a small dot on the case; Service and Journey detail, including **Needs attention**, is on the unlinked `/workshop` page ([ADR 0016](docs/adr/0016-the-bookcase-is-home.md)).
+
+**Listen**, **Save for offline** and the installable app shipped in 0.18.0 and are off until `HUB_SECRET_KEY` is set. They stay off until the [sign-in trial](docs/trial-on-a-phone.md) passes on a real phone ([ADR 0024](docs/adr/0024-the-first-build-of-listen-narrows-earlier-decisions.md)).
 
 | Connection | What it supplies |
 |---|---|
@@ -34,7 +38,7 @@ These screenshots use a synthetic household and book catalogue.
    ```
 
 4. Join the Authentik proxy outpost to the private SSO network at `SSO_PROXY_IP`. Set up the [Authentik proxy application](authentik/README.md) and route `HUB_HOST` through it to the hub on port `8080`. If LazyLibrarian uses the seedbox relay, start the [relay stack](relay/compose.yaml) after the SSO network exists.
-5. Sign in at `HUB_HOST`. As an Admin, search for a Series, open its Reading order, and select **Follow**. Check the [startup log and Service verification steps](docs/operations.md#verify-the-hub) to confirm the connections you configured.
+5. Sign in at `HUB_HOST`. As an Admin, type a Series name on the bookcase; the best match from Hardcover arrives as a shelf, and the plus at its end gets every missing Book and follows the Series. Check the [startup log and Service verification steps](docs/operations.md#verify-the-hub) to confirm the connections you configured.
 
 ## Hub configuration
 
@@ -97,4 +101,4 @@ Defaults below are for the hub process. The supplied Compose stack defaults `HUB
 - [Architecture](docs/architecture.md) and [operations](docs/operations.md)
 - [Hub development, API connections, and smoke test](hub/README.md)
 
-GitHub-hosted CI runs Go formatting, vet, staticcheck, race tests, both Compose config checks, a hub image build, and the leak scan. Annotated `vX.Y.Z` tags publish hub images to GHCR. The supplied Compose stack uses hub `0.14.2`.
+GitHub-hosted CI runs Go formatting, vet, staticcheck, race tests, both Compose config checks, a hub image build, and the leak scan. Annotated `vX.Y.Z` tags publish hub images to GHCR as `X.Y.Z`, `X.Y` and `latest`. [stack/compose.yaml](stack/compose.yaml) pins the hub version the stack runs.
