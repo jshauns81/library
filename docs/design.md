@@ -268,7 +268,9 @@ departs from them.
   their shelves in Reading order from the first visit.
 - **Sharing.** An Admin shares one Book, a Series or a whole library with a Reader, and can switch on everything for
   a Reader. Sharing never copies a file. How each Service enforces it is settled by a trial against real Services
-  before it is built, and recorded as an ADR.
+  before it is built, and recorded as an ADR. In Grimmory a Shared Book or Series is a Share library
+  ([ADR 0023](adr/0023-a-shared-ebook-is-a-share-library.md)); the [sharing trial](../e2e/sharing-trial.md) holds
+  the evidence for both Services.
 - **Asking for Books.** Any Reader can ask for a Book or a Series from the case. The request goes straight to
   LazyLibrarian, the hub records who asked, and the Book is Shared with them when it arrives. It lands in the
   household library, so the route from the seedbox does not change.

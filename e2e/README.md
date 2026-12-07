@@ -174,3 +174,5 @@ outside the repository, and use a Reader account made for this check, never a pe
 
 [`sharing-trial.md`](sharing-trial.md) records how Audiobookshelf and Grimmory can let a Reader open their Personal
 library plus Books Shared from another library. The scripts under [`trial/`](trial) repeat it against this stack.
+`grimmory_share_trial.py` is the second pass at Grimmory, which found the Share library
+([ADR 0023](../docs/adr/0023-a-shared-ebook-is-a-share-library.md)).

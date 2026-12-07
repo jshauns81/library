@@ -31,6 +31,12 @@ A Book, Series or whole library an Admin lets a Reader open. A Book a Reader ask
 arrives.
 _Avoid_: Granted, visible to
 
+**Share library**:
+A Grimmory library whose only folder is one Book's or one Series' folder inside the household library. Assigning it
+to a Reader is how that Book or Series is Shared in Grimmory. It holds second records of the same files, never
+copies.
+_Avoid_: Shared library (that is a whole library that is Shared), link library, mirror
+
 ## Services
 
 **Service**:
