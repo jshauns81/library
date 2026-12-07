@@ -244,6 +244,8 @@ before they reach Audiobookshelf.
   - **Unverified.** Nothing above has been tried on a real phone: sign-in inside the home-screen app, audio with the
     screen locked, the lock-screen buttons and how much a phone lets the app keep. Playing a Saved Book with no
     connection is unproven in WebKit at the time of writing. Leave `HUB_SECRET_KEY` unset until the trial passes.
+- **0.18.1** changes nothing in the hub. Each release now also publishes the image as `latest`, so a deployment
+  that follows `latest` takes every release without a hand edit.
 
 ## Family app (agreed 2026-12-06)
 
