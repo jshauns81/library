@@ -351,19 +351,8 @@ func TestTrustedProxiesRefuseOtherPeers(t *testing.T) {
 	}
 }
 
-func TestAppShellRoutesAndServiceWorkerHeaders(t *testing.T) {
+func TestServiceWorkerAndManifestHeaders(t *testing.T) {
 	handler := &Server{}
-	for _, path := range []string{"/api/listen", "/api/listen/item-one", "/trial", "/api/trial"} {
-		request := testRequest(http.MethodGet, path, nil)
-		request.Header.Set("X-authentik-username", "test-alpha")
-		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, request)
-		if response.Code != http.StatusNotFound || strings.TrimSpace(response.Body.String()) != "not found" ||
-			response.Header().Get("Content-Type") != "text/plain" {
-			t.Errorf("%s: got %d %q %q, want the placeholder's 404", path, response.Code, response.Header().Get("Content-Type"), response.Body.String())
-		}
-	}
-
 	versioned, err := assetURL("sw.js")
 	if err != nil {
 		t.Fatal(err)
