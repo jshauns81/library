@@ -195,7 +195,9 @@ type grimmoryContents struct {
 
 // EPUB returns the files, reading order and contents list of a Book held as
 // an EPUB. Grimmory answers 403 for a Book outside the Reader's libraries
-// and cannot answer at all for a Book that is not an EPUB.
+// and cannot answer at all for a Book that is not an EPUB. An EPUB that
+// names no chapter to read comes back with an empty Spine: the caller says
+// what becomes of a Book with nothing to open.
 func (r *GrimmoryReader) EPUB(ctx context.Context, id string) (GrimmoryEPUB, error) {
 	if !GrimmoryRecord(id) {
 		return GrimmoryEPUB{}, notFound()
@@ -214,7 +216,7 @@ func (r *GrimmoryReader) EPUB(ctx context.Context, id string) (GrimmoryEPUB, err
 	if err := r.readJSON(ctx, "/api/v1/epub/"+id+"/info", &info); err != nil {
 		return GrimmoryEPUB{}, err
 	}
-	if len(info.Spine) == 0 || len(info.Manifest) == 0 || len(info.Manifest) > epubFilesLimit || len(info.Spine) > epubFilesLimit {
+	if len(info.Manifest) == 0 || len(info.Manifest) > epubFilesLimit || len(info.Spine) > epubFilesLimit {
 		return GrimmoryEPUB{}, invalidResponse()
 	}
 	epub := GrimmoryEPUB{}
