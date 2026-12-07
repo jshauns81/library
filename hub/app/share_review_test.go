@@ -325,6 +325,47 @@ func TestAnEmptyListingIsNotBelievedAtOnce(t *testing.T) {
 	}
 }
 
+// A Book the hub only remembers, from a library that lists none, is not
+// written to: Audiobookshelf refuses a whole write that names a Book it does
+// not have, and the rest of the pass would be lost with it.
+func TestABookOfALibraryThatListsNoneIsNotWrittenTo(t *testing.T) {
+	h, db, fake := shareFixture(t)
+	settle(t, h, fake)
+	audio := give(t, h, map[string]string{"reader": "reader-two", "kind": "book", "format": "audiobook", "book": "h900"})
+	pass(t, h, fake)
+	pass(t, h, fake)
+	if got := stateOf(t, db, audio, "abs lone-audio"); got != store.ShareItemApplied {
+		t.Fatalf("the audiobook is %q", got)
+	}
+
+	// The Book is deleted, and its library lists none. The share is taken
+	// away while the hub still remembers the Book.
+	fake.mutex.Lock()
+	audiobooks := fake.absItems
+	fake.absItems = nil
+	fake.mutex.Unlock()
+	take(t, h, audio)
+	for _, call := range pass(t, h, fake) {
+		if strings.Contains(call, "/api/items/batch/update") {
+			t.Errorf("a pass over an empty listing wrote to a Book it only remembers: %s", call)
+		}
+	}
+
+	// Listed again, the Book loses the tag that opened it to the Reader.
+	fake.mutex.Lock()
+	fake.absItems = audiobooks
+	fake.mutex.Unlock()
+	wrote := strings.Join(pass(t, h, fake), "\n")
+	if !strings.Contains(wrote, "/api/items/batch/update") || !strings.Contains(wrote, "lone-audio") {
+		t.Errorf("the pass that lists the Book again wrote %q, want its tags set", wrote)
+	}
+	for _, item := range audiobooks {
+		if item.id == "lone-audio" && slices.ContainsFunc(item.tags, func(tag string) bool { return strings.HasPrefix(tag, "hoard:to:") }) {
+			t.Errorf("the Book still carries a Reader's tag: %v", item.tags)
+		}
+	}
+}
+
 // C5. A library an Admin assigned by hand in Grimmory is kept.
 func TestALibraryAssignedByHandInGrimmoryIsKept(t *testing.T) {
 	h, _, fake := shareFixture(t)

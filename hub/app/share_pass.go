@@ -88,6 +88,9 @@ type sharePass struct {
 	wholeOf map[string]map[libraryKey]bool
 	// before holds every copy of every share as the last pass left it.
 	before map[itemKey]store.ShareItem
+	// unlisted names the audiobooks the hub remembers from a library that
+	// listed none at this pass (see holdOver).
+	unlisted map[string]bool
 }
 
 // whole lists the libraries a Reader holds whole, read once in a pass.
@@ -165,8 +168,17 @@ func (p *sharePass) readAudiobookshelf() error {
 				Title: copy.Title, Author: copy.Author, Explicit: copy.Explicit})
 		}
 	}
-	if copies, _, err = p.holdOver(absID, copies, known); err != nil {
+	copies, held, err := p.holdOver(absID, copies, known)
+	if err != nil {
 		return err
+	}
+	for _, kept := range held {
+		for _, copy := range kept {
+			if p.unlisted == nil {
+				p.unlisted = make(map[string]bool)
+			}
+			p.unlisted[copy.ItemID] = true
+		}
 	}
 	if err := p.h.db.ReplaceLibraryCopies(p.ctx, absID, copies, p.now); err != nil {
 		return err
@@ -549,6 +561,13 @@ func (p *sharePass) applyAudiobookshelf() error {
 		copies := slices.Clone(p.w.inLibrary[key])
 		slices.SortFunc(copies, func(a, b store.LibraryCopy) int { return strings.Compare(a.ItemID, b.ItemID) })
 		for _, copy := range copies {
+			// A Book its library did not list at this pass is one the hub
+			// only remembers. Its tags are not known and it may be gone, and
+			// Audiobookshelf refuses a whole write that names a Book it does
+			// not have: it is written when its library lists it again.
+			if p.unlisted[copy.ItemID] {
+				continue
+			}
 			// A Book's other tags are kept, in the order it had them.
 			var tags []string
 			for _, tag := range copy.Tags {
