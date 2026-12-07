@@ -25,10 +25,12 @@ Two kinds of person can ask:
 - **Signed in already.** They have a sign-on user but no account in any Service. They press **Ask to join**.
 
 A person the hub's Services already know, and every Admin, goes straight to the bookcase as before. The hub knows
-such a person by their sign-on **username** only: the same name as their Audiobookshelf or Grimmory user, or a name
-mapped to it under `identity_mappings` in the hub's settings file. The email address is not used, because a person can
-change their own at the sign-on. A Reader whose Service user has another name and no mapping sees **Ask to join**;
-add the mapping, or Approve them and link their account.
+such a person by their sign-on **username** only: the same name as their Audiobookshelf user, or a name mapped to it
+under `identity_mappings` in the hub's settings file. The email address is not used, because a person can change
+their own at the sign-on. The hub reads no list of users from Grimmory for this, so a person with a Grimmory user and
+no Audiobookshelf user is not known. A Reader whose Audiobookshelf user has another name and no mapping, or who has
+none, sees **Ask to join**; add the mapping, or Approve them and link their account.
+[Operations](operations.md#join-requests-and-approve) has the check to make before Join requests are turned on.
 
 Until Audiobookshelf and Grimmory have each answered the hub once since it started, the hub cannot tell such a Reader
 from a stranger. A person with no record then sees **Book Hoard is busy**, and cannot ask to join. A Service that
@@ -120,7 +122,8 @@ names the step and the outcome and never the person. No password, key or token i
 
 ## Settings
 
-Join requests are on when all of these are set. Leave `AUTHENTIK_URL` empty to keep them off.
+Join requests are on when all of these are set. Leave `AUTHENTIK_URL` empty to keep them off. Each setting is
+described in the [README table](../README.md#hub-configuration).
 
 | Setting | For |
 | --- | --- |

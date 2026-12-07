@@ -386,6 +386,228 @@ docker logs library-hub 2>&1 | grep 'trial sign-in check'
 To try Listen without a phone, [the test stack](../e2e/README.md#trying-listen) plays a Book in one file, joins
 one held as three MP3 files and refuses one held as three M4A files.
 
+### The family app
+
+Join requests and Approve, Sharing, Notices and Read are built and not released. Each is off until its settings are
+given. Every setting named below is described in the [README table](../README.md#hub-configuration).
+
+| Part | On when all of these are set |
+|---|---|
+| Join requests and Approve | `HUB_SECRET_KEY`, `AUTHENTIK_URL`, `AUTHENTIK_TOKEN`, `HUB_READER_GROUP` (not the admin group) and `HUB_JOIN_PATH` |
+| Sharing, and asking for Books | `HUB_SECRET_KEY`, `ABS_URL`, `ABS_TOKEN`, `GRIMMORY_URL`, `GRIMMORY_ADMIN_USERNAME` and `GRIMMORY_ADMIN_PASSWORD`. Asking also needs LazyLibrarian with a full key |
+| The list of Notices | `HUB_SECRET_KEY` alone |
+| Notices sent to a phone | `HUB_SECRET_KEY` and `HUB_PUSH_SUBJECT` |
+| Read | `HUB_SECRET_KEY` and `GRIMMORY_URL`, and for each Reader a Grimmory login the hub made in Approve |
+
+After the startup line the hub writes one line for each part that is off. The line names settings and never a
+value. Its list for Join requests leaves out `HUB_READER_GROUP` and `HUB_JOIN_PATH`, which are needed too.
+
+```text
+Join requests: off. Needs HUB_SECRET_KEY, AUTHENTIK_URL and AUTHENTIK_TOKEN, and for each Service a Reader is set up in: ABS_TOKEN, the GRIMMORY_ADMIN login, BOOKBRIDGE_ADMIN_TOKEN.
+Sharing: off. Needs HUB_SECRET_KEY, ABS_TOKEN and the GRIMMORY_ADMIN login.
+Notices: off. Needs HUB_SECRET_KEY, and HUB_PUSH_SUBJECT to reach a phone.
+Read: off. Needs HUB_SECRET_KEY and GRIMMORY_URL.
+```
+
+**What `HUB_SECRET_KEY` alone switches on.** Setting the secret for Listen also switches on the list of Notices and,
+with Grimmory configured, the routes of Read. Neither changes anything for the Readers a household has today. A
+Notice is written only by Join requests and Sharing, so the list stays empty. Read opens in the app only for a Reader
+whose Grimmory login the hub keeps, and only Approve makes one: for everyone else, Admins included, Read stays the
+link to Grimmory.
+
+**Changing or losing `HUB_SECRET_KEY`.** [Listen](#listen-and-the-installable-app) says what it costs there: each
+Reader's Audiobookshelf key is made again by itself, and form tokens end. With these parts on it costs more.
+
+- The Grimmory and BookBridge logins the hub keeps for each Reader it set up no longer open. Read then answers
+  `no_account` for that Reader and their Read button is the link to Grimmory again. The Readers page offers Try
+  again only on a step that failed, so it has no button that makes these logins again. Keep the secret backed up.
+- The tags Sharing writes in Audiobookshelf are made from the secret. The next sharing pass writes every tag under a
+  new name, on the audiobooks first and then on each Reader's user, and removes the old ones.
+- The key Notices are signed with is made from the secret. Every phone's subscription ends, and the app asks for a
+  new one the next time its Reader opens it. Until then that phone is sent nothing.
+
+#### What has not been tried
+
+Everything here was tried on the test stack in `e2e/` and by the hub's own tests. These were not:
+
+- **A real sign-on.** Join requests and Approve ran against a stand-in for the sign-on's API. `authentik/join.py`,
+  the public page, its mailed link and its bot check have never run.
+- **A real phone, and real Safari.** The reader, the Notices and the pages were tried in desktop Chromium and
+  Playwright's WebKit only.
+- **A real push service.** No Notice has been handed to one, so how each answers a bad or an old subscription is
+  taken from its documentation.
+- **Asking with LazyLibrarian and Hardcover.** The test stack runs neither. Asking was tried there once, with a
+  LazyLibrarian address that did not answer and a hand-made Match.
+
+Until they are tried, leave Join requests, Sharing and Notices to phones off on a household stack: keep
+`AUTHENTIK_URL`, `GRIMMORY_ADMIN_USERNAME`, `GRIMMORY_ADMIN_PASSWORD` and `HUB_PUSH_SUBJECT` empty.
+
+### Join requests and Approve
+
+A person asks to join and an Admin Approves or Declines on the Readers page, `/readers`.
+[Join requests and Approve](join-requests.md) describes every screen, each step, linking an account and Decline.
+This section is what to do before and after turning it on.
+
+Settings: `HUB_SECRET_KEY`, `AUTHENTIK_URL`, `AUTHENTIK_TOKEN`, `HUB_READER_GROUP`, `HUB_JOIN_PATH`, and for the
+Services a Reader is set up in `ABS_URL`, `ABS_TOKEN`, `GRIMMORY_ADMIN_USERNAME`, `GRIMMORY_ADMIN_PASSWORD`,
+`BOOKBRIDGE_ADMIN_TOKEN`, `HUB_PERSONAL_EBOOK_ROOT` and `HUB_PERSONAL_AUDIO_ROOT`.
+
+**Before turning it on.** With Join requests on, every signed-in person who is not an Admin and has no record at the
+hub is checked on each request. Someone the hub does not know sees **Ask to join** in place of the bookcase.
+
+1. The hub knows a household member by username only, never by email address: their sign-on username must be the
+   username of an Audiobookshelf user, or be mapped to one. For each member, compare the sign-on username with the
+   one under Settings, Users in Audiobookshelf. Where they differ, add a line under `identity_mappings` in the hub's
+   settings file (`HUB_CONFIG`), which is read again on each request:
+
+   ```json
+   {"identity_mappings": {"abs": {"example-reader": "example-listener"}}}
+   ```
+
+   The hub reads no list of users from Grimmory for this. A member who has a Grimmory user and no Audiobookshelf
+   user sees Ask to join: Approve them and link their Grimmory account.
+2. In the sign-on, switch off letting people change their own username. The hub trusts the username the sign-on
+   sends, and a person who could take a Reader's name would be let in as that Reader.
+3. `HUB_READER_GROUP` must name another group than `HUB_ADMIN_GROUP`. While they are the same, Join requests stay
+   off, the log says so and `/readers` shows an Admin the reason.
+4. Run `authentik/join.py` on the sign-on ([what it makes](join-requests.md#the-sign-ons-public-page)).
+
+**What an Admin does.** Before each Approve, make the folder of the Reader's Personal library for ebooks by hand,
+because Grimmory does not make it ([the command](join-requests.md#make-the-ebook-folder-yourself)). Then Approve on
+`/readers`, read each step, and press Try again on one that failed.
+
+**What the log says.** The log names the step and the outcome and never the person.
+
+```text
+join: a Join request arrived
+join: step grimmory_library: failed
+join: an Admin declined a Join request
+join: HUB_READER_GROUP names the admin group. Join requests and Approve stay off until it names another group
+```
+
+The hub asks the sign-on for new requests once a minute. A line that starts
+`join: read Join requests from the sign-on` with a `code=` and a `status=` means that call failed: check
+`AUTHENTIK_URL` and the token's rights. Who ran which step is kept in the `provisioning_log` table of `HUB_DB`.
+
+**Failure states.**
+
+- A person sees **Book Hoard is busy** and cannot ask until Audiobookshelf and Grimmory have each answered the hub
+  once since it started.
+- A step stays *failed* until Try again. The page says which Service did not answer or what is missing.
+- A step that finds an account with the person's name waits for the Admin. The hub never links an admin's account.
+- On a test stack, a Reader Approved by an earlier build of this branch keeps Grimmory's default-password mark until
+  the step "Grimmory user" runs again for them (`POST /readers/retry` with `step=grimmory_user`; the page has no
+  button for a step that is done).
+
+### Sharing
+
+An Admin Shares a Book, a Series, a whole library or everything with a Reader the hub has set up, from a Book's
+Share sheet on the bookcase or from the Readers page. Only Readers set up by Approve can be Shared with, so Sharing
+does nothing without Join requests. The Readers a household had before keep exactly what their Service users open.
+
+Settings: `HUB_SECRET_KEY`, `ABS_URL`, `ABS_TOKEN`, `GRIMMORY_URL`, `GRIMMORY_ADMIN_USERNAME`,
+`GRIMMORY_ADMIN_PASSWORD`, and `HUB_PERSONAL_EBOOK_ROOT` and `HUB_PERSONAL_AUDIO_ROOT` as for Approve.
+
+**Turning it on.** First open the Sharing page, `/share/`, as an Admin and press **Mark as household** on each
+library that is the household's. Until a library is marked, nothing in it is Shared: it is not offered under Share a
+library, it is no part of Share everything, and a Book in it cannot be Shared alone. A Reader's Personal library and
+a Share library cannot be marked. The page lists a library a few minutes after the hub starts, once its Service has
+been read.
+
+**What the hub changes in the Services.** A sharing pass runs after every change and on `HUB_LIBRARY_INTERVAL`.
+
+- In Audiobookshelf it writes tags that start `hoard:` on audiobooks, and sets the libraries and the allowed tags
+  of each Reader it set up. Leave the tags alone. A tag or a library added by hand to such a user is removed at the
+  next pass. A Book's other tags are kept.
+- In Grimmory it makes one Share library for each Book or Series Shared and assigns it. Never delete a Share
+  library or a Book in one ([ADR 0023](adr/0023-a-shared-ebook-is-a-share-library.md)). A library assigned to a
+  Reader by hand in Grimmory is kept: the hub takes away only the libraries it assigned itself.
+- Grimmory refuses a user with no library at all. The hub therefore keeps one empty library, named
+  **Book Hoard: nothing Shared**, on the folder `.book-hoard-nothing-shared` under `HUB_PERSONAL_EBOOK_ROOT`, and
+  assigns it to a Reader who would otherwise have none. Leave it alone and put no Book in it.
+
+**What the log says.**
+
+```text
+sharing: wrote the tags of 3 audiobook(s)
+sharing: set what a Reader's Audiobookshelf user may open
+sharing: made a Share library in Grimmory
+sharing: set the libraries of a Reader's Grimmory user
+sharing: a library that held Books lists none; what it held is kept until it has listed none for a while
+sharing: a library that held Books has gone on listing none, and is taken to hold none
+```
+
+**Failure states.**
+
+- **An empty listing is doubted.** When a library that held Books lists none, the hub keeps what it held and
+  withdraws nothing. It believes the listing only when the library still lists none on a pass at least two minutes
+  later. A Service that is starting or scanning does not take Books away from Readers.
+- **Not narrowed.** A Reader whose Audiobookshelf user is of type `admin` or `root`, or any type but `user`, is
+  left as it is. The Sharing page and the Readers page say **Not narrowed** and name the Reader: that user opens
+  every audiobook it opened before, whatever is Shared, and a Share to them reads "Not Shared".
+- **Not Shared**, on the Readers page, with the reason: the Book's folder holds another Book, so it can be Shared
+  only with its Series; the library is not marked as the household's; the Reader has no user in that Service; the
+  Service did not answer, and the hub tries again; or the audiobook is marked explicit and the Reader is young.
+- **Asked for**, on the Sharing page, lists each ask for a Book the household already held. The Admins get one
+  Notice for each, and nothing is Shared until an Admin presses Share there.
+- A Service that does not answer rules on nothing: what was Shared stays Shared until it answers.
+
+### Notices and push
+
+A Notice is a line on the bookcase's list: a Book a Reader asked for is here, something was Shared with them, their
+library is ready, and for the Admins a Join request or an ask that waits. One seen more than 90 days ago is deleted.
+
+Settings: `HUB_SECRET_KEY` for the list, and `HUB_PUSH_SUBJECT` to send to phones.
+
+**Turning push on.** Push is off unless `HUB_PUSH_SUBJECT` is set, to `https://<HUB_HOST>` or a `mailto:` address
+that a push service may use to reach whoever runs the hub. Any other value stops the hub at startup with
+`HUB_PUSH_SUBJECT must be an https:// or mailto: address`. The hub then needs to reach the push services of the
+browsers its Readers use, over https. A Reader turns Notices on for a phone from the list in the installed app, and
+can send themselves a test Notice once a minute; a second one inside the minute answers 429 `too_soon`.
+
+**How a Notice is sent.** A Notice counts as sent once the push service of one of the Reader's devices took it, or
+when no device is left that could take it. A device whose push service gave no answer, or said to come back, is
+tried three more times on later passes. A device its push service no longer knows is forgotten, and so is one
+refused five times in a row. A Notice older than 24 hours is not sent. The hub looks for unsent Notices every ten
+minutes and as soon as one is written.
+
+**What the log says.** A device is named by its row in `push_subscriptions`, never by its address.
+
+```text
+send a Notice to a device: refused device=4 status=403
+```
+
+**Failure states.** With `HUB_PUSH_SUBJECT` empty the list works and `POST /notices/subscribe` and `/notices/test`
+answer 503 `off`. A device on a push service the hub does not send to is refused with 422 `unknown_service`. After a
+change of `HUB_SECRET_KEY` every device subscribes again by itself when its Reader next opens the app.
+
+### Read
+
+Read opens an EPUB in the app's own reader. The hub fetches it from Grimmory as the Reader, rewrites each chapter
+and saves the Reader's place to Grimmory ([ADR 0025](adr/0025-read-is-the-hubs-own-reader.md)).
+
+Settings: `HUB_SECRET_KEY` and `GRIMMORY_URL`. There is no setting of its own to turn it on or off.
+
+**Who gets it.** A Reader whose Grimmory login the hub keeps, which Approve makes in its step "Grimmory user".
+`GET /api/read` as a signed-in Reader answers `"enabled"` for the hub and `"account"` for that Reader. Without an
+account, and for any Book that is not an EPUB, Read is the link to Grimmory it always was. Grimmory must keep
+password sign-in available, so its sign-on-only mode stays off.
+
+**What the log says.** Read logs only failures, as `read code=<code> status=<status>`, with no Book and no Reader.
+
+**Failure states**, as the routes under `/api/read/` answer them:
+
+| Answer | Meaning | What the page does |
+|---|---|---|
+| 404 `gone` | The Book is not on this Reader's bookcase. For a Reader the hub set up, only the hub's own records say so. For an Admin or a Reader with no record, a refusal from Grimmory says so | Says the Book is no longer on their shelves and removes a Saved copy |
+| 502 `service` | Grimmory did not answer, or refused a Book the hub's records put on the Reader's bookcase, as can happen for a moment during a sharing pass | Says Grimmory isn't answering and offers to try again. A Saved copy is kept and opens |
+| 409 `no_account` | The hub keeps no Grimmory login for the Reader, or Grimmory no longer takes it | Read is the link to Grimmory |
+| 409 `changed` | The Book's files changed since the page opened it | Opens the Book again |
+| 415 `unsupported` | Not an EPUB, or an EPUB with no chapters | Read is the link to Grimmory |
+| 503 `off` | Read is off | Read is the link to Grimmory |
+
+What a device keeps of a Saved ebook is cleared when a different Reader signs in there, as for a Saved audiobook.
+
 ### Needs attention
 
 Open **Needs attention** on the Workshop (`/workshop`) as an Admin. Expand the group when it contains
