@@ -406,10 +406,24 @@ func (h *Server) waitingAsks(ctx context.Context, world *shareWorld) ([]waitingA
 				continue
 			}
 			waiting = append(waiting, waitingAsk{ID: ask.ID, Reader: ask.Reader, Name: cmp.Or(strings.TrimSpace(record.Name), ask.Reader),
-				Book: "h" + strconv.Itoa(ask.BookID), Title: cmp.Or(h.bookTitle(ctx, ask.BookID), "A Book"), Format: format})
+				Book: "h" + strconv.Itoa(ask.BookID), Title: askTitle(h.bookTitle(ctx, ask.BookID), copies), Format: format})
 		}
 	}
 	return waiting, nil
+}
+
+// askTitle names a Book a Reader asked for: as the catalogue names it, or,
+// when the catalogue no longer holds it, as the household's own copy does.
+func askTitle(known string, copies []store.LibraryCopy) string {
+	if known = strings.TrimSpace(known); known != "" {
+		return known
+	}
+	for _, copy := range copies {
+		if title := strings.TrimSpace(copy.Title); title != "" {
+			return title
+		}
+	}
+	return "A Book"
 }
 
 // wideProblems says, for each Reader whose Audiobookshelf user the hub does

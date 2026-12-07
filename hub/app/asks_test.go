@@ -394,3 +394,20 @@ func TestAskingForASeriesAsksForItsNovels(t *testing.T) {
 	h.series.refreshes.Add(1)
 	h.workers.Wait()
 }
+
+func TestAnAskedBookIsNamedAsTheHouseholdsCopyWhenTheCatalogueForgotIt(t *testing.T) {
+	copies := []store.LibraryCopy{{ItemID: "a", Title: " "}, {ItemID: "b", Title: "The Brass Sparrow"}}
+	for _, c := range []struct {
+		known  string
+		copies []store.LibraryCopy
+		want   string
+	}{
+		{"Ember Ledger", copies, "Ember Ledger"},
+		{"", copies, "The Brass Sparrow"},
+		{" ", nil, "A Book"},
+	} {
+		if got := askTitle(c.known, c.copies); got != c.want {
+			t.Errorf("askTitle(%q) = %q, want %q", c.known, got, c.want)
+		}
+	}
+}
