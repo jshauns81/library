@@ -23,3 +23,19 @@ repository (https://github.com/google/fonts, under `ofl/`).
 `assets/dragon.webp` is the drawing on the finished pile. To replace it with a larger original, save the new image over
 `dragon.webp` with a transparent background and rebuild. The page sizes it by height, so any proportions work, and
 the versioned asset URL changes with the file.
+
+# The app icons
+
+`assets/icon-180.png`, `icon-192.png`, `icon-512.png` and `icon-maskable-512.png` are drawn from `assets/dragon.webp`
+and nothing else, so they share its provenance. They are the icons of the installable app: the manifest
+(`assets/app.webmanifest`) lists the 192 and 512 pixel ones, and pages name `icon-180.png` for a phone's home screen.
+
+| File | Ground | The dragon fills |
+|---|---|---|
+| `icon-180.png` | the wall colour of `case.css`, `#5d3a5a`, opaque | 80% |
+| `icon-192.png`, `icon-512.png` | transparent | 96% |
+| `icon-maskable-512.png` | the wall colour, opaque | 62%, inside the central circle a phone may crop to |
+
+To draw them again after replacing the dragon: crop `dragon.webp` to its drawing, scale it to the share above of the
+icon's side, centre it on the ground and save as PNG with no metadata. `go test ./app/` checks the sizes, the solid
+ground and that the files carry no text, time or profile chunks.

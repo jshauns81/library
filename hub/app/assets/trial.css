@@ -1,0 +1,35 @@
+/* Book Hoard: the sign-in trial page. Hand-written, no build step.
+   Colours and fonts are the bookcase's, from case.css, which the page loads first. */
+body.trial{background:var(--paper);overflow-x:visible}
+#trial{max-width:42rem;margin:0 auto;padding:max(24px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right)) max(32px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left));font:400 16px/1.5 var(--ui)}
+#trial h1{font:400 28px/1.2 var(--serif);margin:0 0 8px}
+#trial h2{font:600 13px/1.2 var(--ui);letter-spacing:.06em;text-transform:uppercase;color:var(--quiet);margin:0 0 12px}
+#trial p{margin:0 0 12px}
+#trial section{border-top:1px solid var(--ghost-2);margin-top:22px;padding-top:20px}
+#trial [hidden]{display:none}
+
+#trial #signin{font-weight:600;font-size:18px;margin-bottom:2px}
+#signin-at{color:var(--quiet);font-size:14px;min-height:21px}
+.acts{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.act{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border:1px solid var(--ghost);border-radius:8px;font:600 15px/1.2 var(--ui)}
+.act.main{background:var(--gold);border-color:transparent;color:var(--gold-ink)}
+.act:disabled{opacity:.55;cursor:default}
+
+#trial dl{margin:0 0 14px}
+#trial dl div{display:grid;grid-template-columns:9.5rem 1fr;gap:12px;padding:9px 0;border-bottom:1px solid var(--ghost-2)}
+#trial dl div:last-child{border-bottom:0}
+#trial dt{color:var(--quiet)}
+#trial dd{margin:0}
+
+#steps fieldset{border:0;border-bottom:1px solid var(--ghost-2);margin:0;padding:0 0 2px;min-width:0}
+#steps fieldset:last-child{border-bottom:0}
+#steps legend{padding:10px 0 0}
+#steps fieldset div{display:flex;flex-wrap:wrap;gap:0 18px}
+#steps label{display:inline-flex;align-items:center;gap:8px;min-height:44px;color:var(--quiet);cursor:pointer}
+#steps label:has(:checked){color:var(--ink)}
+#steps input{width:20px;height:20px;margin:0;accent-color:var(--gold)}
+
+#result{display:block;width:100%;margin:0 0 12px;padding:12px;border:1px solid var(--ghost);border-radius:8px;background:color-mix(in srgb,var(--paper),var(--ink) 5%);color:var(--ink);font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;resize:vertical}
+#copied{color:var(--quiet)}
+.foot{margin-top:22px;padding-top:16px;border-top:1px solid var(--ghost-2);color:var(--quiet);font-size:14px}
+.foot a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);text-decoration:underline;text-underline-offset:3px}

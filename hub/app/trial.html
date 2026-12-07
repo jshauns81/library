@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<title>Sign-in trial · Book Hoard</title>
+<link rel="icon" href="{{asset "dragon-32.webp"}}" type="image/webp" sizes="32x32">
+<meta name="theme-color" content="#fbfaf6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#26272d" media="(prefers-color-scheme: dark)">
+<!-- No manifest here: it starts the app at the bookcase, and nothing there links
+     to this page. Without one, the phone starts the home-screen app on this page. -->
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Hoard trial">
+<link rel="apple-touch-icon" href="/assets/icon-180.png">
+<link rel="stylesheet" href="{{asset "case.css"}}">
+<link rel="stylesheet" href="{{asset "trial.css"}}">
+<script src="{{asset "shell.js"}}" defer></script>
+<script src="{{asset "trial.js"}}" defer></script>
+</head>
+<body class="trial">
+<main id="trial">
+<h1>Sign-in trial</h1>
+<p>Signed in as <b>{{.Name}}</b>. This page shows whether sign-in lasts inside the home-screen app.</p>
+<noscript><p>This page needs JavaScript.</p></noscript>
+
+<section aria-labelledby="t-signin">
+<h2 id="t-signin">Sign-in</h2>
+<p id="signin" role="status">Not checked yet</p>
+<p id="signin-at"></p>
+<p class="acts">
+<button type="button" id="check" class="act main">Check sign-in</button>
+<a id="again" class="act" href="/trial" hidden>Sign in again</a>
+</p>
+</section>
+
+<section aria-labelledby="t-install">
+<h2 id="t-install">This install</h2>
+<dl>
+<div><dt>Opened as</dt><dd id="f-mode"></dd></div>
+<div><dt>Service worker</dt><dd id="f-worker"></dd></div>
+<div><dt>Storage</dt><dd id="f-kept"></dd></div>
+<div><dt>Space</dt><dd id="f-space"></dd></div>
+<div><dt>First opened</dt><dd id="f-first"></dd></div>
+<div><dt>Opened before this</dt><dd id="f-last"></dd></div>
+<div><dt>Times opened</dt><dd id="f-opens"></dd></div>
+</dl>
+<p class="acts"><button type="button" id="keep" class="act" hidden>Ask the phone to keep storage</button></p>
+</section>
+
+<section aria-labelledby="t-steps">
+<h2 id="t-steps">Checklist</h2>
+<p>Mark each step after you have tried it.</p>
+<div id="steps"></div>
+</section>
+
+<section aria-labelledby="t-result">
+<h2 id="t-result">Result</h2>
+<p>Send this text back when the trial is over. It names the phone's browser, not you.</p>
+<textarea id="result" readonly rows="18" spellcheck="false" aria-labelledby="t-result"></textarea>
+<p class="acts"><button type="button" id="copy" class="act main">Copy result</button> <span id="copied" role="status"></span></p>
+</section>
+
+<p class="foot"><a href="/">Open the bookcase</a> · Book Hoard {{.Version}}</p>
+</main>
+</body>
+</html>
