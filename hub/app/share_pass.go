@@ -43,6 +43,12 @@ const (
 	shareSoonTries = 24
 )
 
+// shareEmptyAfter is how long a library that held copies must go on listing
+// none before the hub believes it. A Service that is starting, or scanning a
+// library again, can list a library as empty for a moment; taking that as
+// the truth would take every Book in it away from the Readers it is Shared with.
+const shareEmptyAfter = 2 * time.Minute
+
 type itemKey struct {
 	share        int64
 	source, item string
@@ -56,6 +62,9 @@ type wantedItem struct {
 	// decided is set once a Service's part of the pass has ruled on the copy.
 	decided                   bool
 	state, readerItem, detail string
+	// unanswered is set when the Service did not answer what the hub asked
+	// about the copy. It is no ruling: a copy that was applied stays so.
+	unanswered bool
 }
 
 type sharePass struct {
@@ -74,6 +83,8 @@ type sharePass struct {
 	// waiting is set when Grimmory has yet to scan a record the hub needs.
 	waiting bool
 	wholeOf map[string]map[libraryKey]bool
+	// before holds every copy of every share as the last pass left it.
+	before map[itemKey]store.ShareItem
 }
 
 // whole lists the libraries a Reader holds whole, read once in a pass.
@@ -150,11 +161,59 @@ func (p *sharePass) readAudiobookshelf() error {
 				Title: copy.Title, Author: copy.Author, Explicit: copy.Explicit})
 		}
 	}
+	if copies, _, err = p.holdOver(absID, copies, known); err != nil {
+		return err
+	}
 	if err := p.h.db.ReplaceLibraryCopies(p.ctx, absID, copies, p.now); err != nil {
 		return err
 	}
 	p.s.know(absID, known)
 	return nil
+}
+
+// holdOver keeps the copies of a library that held some at the last pass
+// and lists none now, whether the Service lists the library as empty or does
+// not list it at all. One such listing is not believed: the copies stand,
+// and with them everything Shared from the library, until the library has
+// listed none on a later pass at least shareEmptyAfter after the first. It
+// returns the listing with those copies put back, and the copies by library.
+func (p *sharePass) holdOver(source string, listed []store.LibraryCopy, known map[libraryKey]knownLibrary) ([]store.LibraryCopy, map[string][]store.LibraryCopy, error) {
+	before, err := p.h.db.LibraryCopies(p.ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	had := make(map[string][]store.LibraryCopy)
+	for _, copy := range before {
+		if copy.Source == source {
+			had[copy.Library] = append(had[copy.Library], copy)
+		}
+	}
+	has := make(map[string]bool)
+	for _, copy := range listed {
+		has[copy.Library] = true
+	}
+	named := p.s.knownLibraries()
+	held := make(map[string][]store.LibraryCopy)
+	for _, library := range slices.Sorted(maps.Keys(had)) {
+		key := libraryKey{source, library}
+		if has[library] {
+			p.s.listsCopies(key)
+			continue
+		}
+		if !p.s.doubtEmpty(key, p.now) {
+			log.Print("sharing: a library that held Books has gone on listing none, and is taken to hold none")
+			continue
+		}
+		log.Print("sharing: a library that held Books lists none; what it held is kept until it has listed none for a while")
+		held[library] = had[library]
+		listed = append(listed, had[library]...)
+		if _, there := known[key]; !there {
+			if old, was := named[key]; was {
+				known[key] = old
+			}
+		}
+	}
+	return listed, held, nil
 }
 
 // readGrimmory lists every record of every Grimmory library, Share libraries included.
@@ -183,6 +242,23 @@ func (p *sharePass) readGrimmory() error {
 				Title: copy.Title, Author: strings.Join(copy.Authors, ", ")})
 		}
 	}
+	copies, held, err := p.holdOver(grimmoryID, copies, known)
+	if err != nil {
+		return err
+	}
+	// The records of a library whose empty listing is not believed yet are
+	// the ones it listed last.
+	for library, kept := range held {
+		id, err := strconv.Atoi(library)
+		if err != nil {
+			continue
+		}
+		for _, copy := range kept {
+			if record, err := strconv.Atoi(copy.ItemID); err == nil {
+				records[id] = append(records[id], adapters.GrimmoryCopy{ID: record, Library: id, File: copy.File, Title: copy.Title})
+			}
+		}
+	}
 	if err := p.h.db.ReplaceLibraryCopies(p.ctx, grimmoryID, copies, p.now); err != nil {
 		return err
 	}
@@ -194,6 +270,12 @@ func (p *sharePass) readGrimmory() error {
 // expand shares the asked Books that have arrived, then lists the copies
 // each share that stands should open.
 func (p *sharePass) expand() error {
+	p.before = make(map[itemKey]store.ShareItem)
+	for _, items := range p.w.items {
+		for _, item := range items {
+			p.before[itemKey{item.ShareID, item.Source, item.ItemID}] = item
+		}
+	}
 	asks, err := p.h.db.OpenBookAsks(p.ctx)
 	if err != nil {
 		return err
@@ -209,6 +291,12 @@ func (p *sharePass) expand() error {
 				continue
 			}
 			if len(p.w.bookCopies(ask.BookID, format)) == 0 {
+				continue
+			}
+			// Asking shares only what arrives after the ask. A Format the
+			// household held already stays an ask: the Sharing page shows
+			// it to an Admin, who alone decides what a Reader may open.
+			if p.w.heldBefore(ask.BookID, format, ask.AskedAt) {
 				continue
 			}
 			if _, _, err := p.h.db.AddShare(p.ctx, store.Share{Reader: ask.Reader, Kind: store.ShareBook, Format: format, BookID: ask.BookID,
@@ -313,8 +401,14 @@ func sameStrings(a, b []string) bool {
 // applyAudiobookshelf writes the tags and then sets what each Reader's user
 // may open. Tags first, users second, always.
 func (p *sharePass) applyAudiobookshelf() error {
+	// A Service that does not answer rules on nothing. The copies it was
+	// asked about are left undecided, so one that was applied stays applied.
 	fail := func(err error) error {
-		p.each(absID, func(item *wantedItem) { item.decide(store.ShareItemFailed, "", shareWhyService) })
+		p.each(absID, func(item *wantedItem) {
+			if !item.decided {
+				item.unanswered = true
+			}
+		})
 		return err
 	}
 	users, err := p.s.abs.Users(p.ctx)
@@ -330,9 +424,13 @@ func (p *sharePass) applyAudiobookshelf() error {
 	plans := make(map[string]*plan)
 	var order []string
 	readerTags := make(map[string]string)
+	wide := make(map[string]string)
 	for _, record := range p.readyReaders() {
-		user, found := absUser(users, record)
-		if !found {
+		user, state := absUser(users, record)
+		if state == absUserWide {
+			wide[record.Reader] = user.Type
+		}
+		if state != absUserFound {
 			continue
 		}
 		tag := p.s.readerTag(record.Reader)
@@ -350,10 +448,19 @@ func (p *sharePass) applyAudiobookshelf() error {
 		plans[record.Reader] = entry
 		order = append(order, record.Reader)
 	}
+	p.s.setWide(wide)
+	// noUser rules on a copy Shared with a Reader the hub narrows no user of.
+	noUser := func(item *wantedItem) {
+		if _, is := wide[item.share.Reader]; is {
+			item.decide(store.ShareItemFailed, "", shareWhyWide)
+			return
+		}
+		item.decide(store.ShareItemFailed, "", shareWhyAccount)
+	}
 	if len(plans) == 0 {
 		// Nobody is on the allow-list, so no tag opens or closes anything:
 		// Audiobookshelf is left exactly as it is.
-		p.each(absID, func(item *wantedItem) { item.decide(store.ShareItemFailed, "", shareWhyAccount) })
+		p.each(absID, noUser)
 		p.done[absID] = true
 		return nil
 	}
@@ -376,7 +483,7 @@ func (p *sharePass) applyAudiobookshelf() error {
 	p.each(absID, func(item *wantedItem) {
 		entry := plans[item.share.Reader]
 		if entry == nil {
-			item.decide(store.ShareItemFailed, "", shareWhyAccount)
+			noUser(item)
 			return
 		}
 		if entry.record.Young && item.copy.Explicit {
@@ -394,6 +501,23 @@ func (p *sharePass) applyAudiobookshelf() error {
 		}
 		shared[item.copy.ItemID][p.s.readerTag(item.share.Reader)] = true
 	})
+	// setUser sets what a Reader's user may open. The allow-list is exactly
+	// the hub's own tags: a tag an Admin put on the user by hand would open
+	// every Book that carries it, in every library the user is given, so it
+	// is not kept. The tags on the Books themselves are.
+	setUser := func(entry *plan) error {
+		want := adapters.ABSUser{ID: entry.user.ID, Libraries: sortedKeys(entry.libraries), Tags: sortedKeys(entry.tags), Explicit: !entry.record.Young}
+		if !entry.user.AllLibraries && !entry.user.AllTags && entry.user.Explicit == want.Explicit &&
+			sameStrings(entry.user.Libraries, want.Libraries) && sameStrings(entry.user.Tags, want.Tags) {
+			return nil
+		}
+		if err := p.s.abs.UpdateUser(p.ctx, want); err != nil {
+			entry.failed = true
+			return err
+		}
+		log.Print("sharing: set what a Reader's Audiobookshelf user may open")
+		return nil
+	}
 	var changes []adapters.ABSTags
 	for _, key := range slices.SortedFunc(maps.Keys(p.w.inLibrary), func(a, b libraryKey) int { return strings.Compare(a[1], b[1]) }) {
 		if key[0] != absID {
@@ -419,31 +543,27 @@ func (p *sharePass) applyAudiobookshelf() error {
 	}
 	if len(changes) > 0 {
 		if err := p.s.abs.TagItems(p.ctx, changes); err != nil {
-			// No user is changed on tags that may not be there.
-			return fail(err)
+			// No user is given anything on tags that may not be there. A
+			// user that still opens every library or every tag is narrowed
+			// all the same: until the tags are written it opens less than
+			// it should, and never more.
+			problems := []error{err}
+			for _, name := range order {
+				if entry := plans[name]; entry.user.AllLibraries || entry.user.AllTags {
+					if err := setUser(entry); err != nil {
+						problems = append(problems, err)
+					}
+				}
+			}
+			return fail(errors.Join(problems...))
 		}
 		log.Printf("sharing: wrote the tags of %d audiobook(s)", len(changes))
 	}
 
 	var problems []error
 	for _, name := range order {
-		entry := plans[name]
-		var tags []string
-		for _, tag := range entry.user.Tags {
-			if !ownTag(tag) {
-				tags = append(tags, tag)
-			}
-		}
-		want := adapters.ABSUser{ID: entry.user.ID, Libraries: sortedKeys(entry.libraries), Tags: append(tags, sortedKeys(entry.tags)...),
-			Explicit: !entry.record.Young}
-		if entry.user.AllLibraries || entry.user.AllTags || entry.user.Explicit != want.Explicit ||
-			!sameStrings(entry.user.Libraries, want.Libraries) || !sameStrings(entry.user.Tags, want.Tags) {
-			if err := p.s.abs.UpdateUser(p.ctx, want); err != nil {
-				entry.failed = true
-				problems = append(problems, err)
-				continue
-			}
-			log.Print("sharing: set what a Reader's Audiobookshelf user may open")
+		if err := setUser(plans[name]); err != nil {
+			problems = append(problems, err)
 		}
 	}
 	p.each(absID, func(item *wantedItem) {
@@ -451,7 +571,8 @@ func (p *sharePass) applyAudiobookshelf() error {
 			return
 		}
 		if plans[item.share.Reader].failed {
-			item.decide(store.ShareItemFailed, "", shareWhyService)
+			// Audiobookshelf did not take the change: nothing is ruled.
+			item.unanswered = true
 			return
 		}
 		item.decide(store.ShareItemApplied, item.copy.ItemID, "")
@@ -506,7 +627,8 @@ func (p *sharePass) shareLibrary(folder, parent, kind string, seriesID int) (sto
 	// A library Grimmory already has of exactly this folder is taken up, as
 	// one the hub made and lost its note of.
 	for key, known := range p.w.libraries {
-		if key[0] == grimmoryID && len(known.paths) == 1 && path.Clean(known.paths[0]) == folder && p.w.household(grimmoryID, key[1]) && key[1] != parent {
+		if key[0] == grimmoryID && len(known.paths) == 1 && path.Clean(known.paths[0]) == folder && key[1] != parent &&
+			!p.w.marked[key] && p.w.markable(grimmoryID, key[1]) == "" {
 			entry.Library = key[1]
 		}
 	}
@@ -529,10 +651,12 @@ func (p *sharePass) shareLibrary(folder, parent, kind string, seriesID int) (sto
 // Reader's record to the household's by its file, and sets each Reader's
 // libraries.
 func (p *sharePass) applyGrimmory() error {
+	// A Service that does not answer rules on nothing: a copy that was
+	// applied stays applied.
 	fail := func(err error) error {
 		p.each(grimmoryID, func(item *wantedItem) {
 			if !item.decided {
-				item.decide(store.ShareItemFailed, "", shareWhyService)
+				item.unanswered = true
 			}
 		})
 		return err
@@ -541,7 +665,12 @@ func (p *sharePass) applyGrimmory() error {
 	if err != nil {
 		return fail(err)
 	}
+	assigned, err := p.h.db.AssignedLibraries(p.ctx, grimmoryID)
+	if err != nil {
+		return fail(err)
+	}
 	type plan struct {
+		reader    string
 		user      adapters.GrimmoryUser
 		whole     map[libraryKey]bool
 		libraries map[int]bool
@@ -556,7 +685,7 @@ func (p *sharePass) applyGrimmory() error {
 		if !found {
 			continue
 		}
-		entry := &plan{user: user, whole: p.whole(record.Reader), libraries: make(map[int]bool), series: make(map[string]store.ShareLibrary)}
+		entry := &plan{reader: record.Reader, user: user, whole: p.whole(record.Reader), libraries: make(map[int]bool), series: make(map[string]store.ShareLibrary)}
 		for key := range entry.whole {
 			if id, err := strconv.Atoi(key[1]); key[0] == grimmoryID && err == nil && id > 0 {
 				entry.libraries[id] = true
@@ -649,7 +778,7 @@ func (p *sharePass) applyGrimmory() error {
 			if err != nil {
 				problems = append(problems, err)
 				for _, item := range group {
-					item.decide(store.ShareItemFailed, "", shareWhyService)
+					item.unanswered = true
 				}
 				continue
 			}
@@ -684,13 +813,22 @@ func (p *sharePass) applyGrimmory() error {
 			same = itemIDs(p.w.shareOf(item.share))
 		}
 		if !p.w.alone(item.copy, same) {
+			// Another Book has landed in the folder since. A copy that was
+			// applied through the folder's own Share library stays so: the
+			// library is there and the Reader is part-way through the Book.
+			// Nothing new is Shared from such a folder.
+			was := p.before[itemKey{item.share.ID, grimmoryID, item.copy.ItemID}]
+			if library, made := p.bookLibrary(item.copy); made && was.State == store.ShareItemApplied {
+				through(item, entry, library)
+				continue
+			}
 			item.decide(store.ShareItemFailed, "", shareWhyFolder)
 			continue
 		}
 		library, err := p.shareLibrary(item.copy.Folder, item.copy.Library, store.ShareBook, 0)
 		if err != nil {
 			problems = append(problems, err)
-			item.decide(store.ShareItemFailed, "", shareWhyService)
+			item.unanswered = true
 			continue
 		}
 		through(item, entry, library)
@@ -705,25 +843,51 @@ func (p *sharePass) applyGrimmory() error {
 				delete(entry.libraries, id)
 			}
 		}
-		want := slices.Sorted(maps.Keys(entry.libraries))
+		// The hub adds and takes away only its own: the Reader's Personal
+		// library, the household libraries Shared whole and the Share
+		// libraries. A library an Admin assigned by hand in Grimmory, which
+		// the hub never assigned, is kept.
+		own := make([]string, 0, len(entry.libraries))
+		for id := range entry.libraries {
+			own = append(own, strconv.Itoa(id))
+		}
+		slices.Sort(own)
+		keep := maps.Clone(entry.libraries)
+		for _, id := range entry.user.Libraries {
+			name := strconv.Itoa(id)
+			_, share := p.w.shareLibs[name]
+			if !share && !assigned[entry.reader][name] {
+				keep[id] = true
+			}
+		}
+		want := slices.Sorted(maps.Keys(keep))
 		have := slices.Clone(entry.user.Libraries)
 		slices.Sort(have)
-		if slices.Equal(slices.Compact(have), want) {
-			continue
+		if !slices.Equal(slices.Compact(have), want) {
+			if err := p.s.grimmory.Assign(p.ctx, entry.user.ID, want); err != nil {
+				entry.failed = true
+				problems = append(problems, err)
+				continue
+			}
+			log.Print("sharing: set the libraries of a Reader's Grimmory user")
 		}
-		if err := p.s.grimmory.Assign(p.ctx, entry.user.ID, want); err != nil {
-			entry.failed = true
-			problems = append(problems, err)
-			continue
+		if !slices.Equal(own, sortedKeys(assigned[entry.reader])) {
+			if err := p.h.db.SetAssignedLibraries(p.ctx, entry.reader, grimmoryID, own); err != nil {
+				problems = append(problems, err)
+			}
 		}
-		log.Print("sharing: set the libraries of a Reader's Grimmory user")
 	}
 	p.each(grimmoryID, func(item *wantedItem) {
 		entry := plans[item.share.Reader]
 		switch {
 		case entry == nil:
 		case entry.failed:
-			item.decide(store.ShareItemFailed, "", shareWhyService)
+			// Grimmory did not take the Reader's libraries. A copy the hub
+			// would have called applied is not ruled on.
+			if !item.decided || item.state == store.ShareItemApplied {
+				item.decided, item.unanswered = false, true
+			}
+		case item.unanswered:
 		case !item.decided && item.state != "":
 			item.decide(item.state, item.readerItem, "")
 		case !item.decided:
@@ -736,34 +900,40 @@ func (p *sharePass) applyGrimmory() error {
 	return errors.Join(problems...)
 }
 
+// bookLibrary returns the Share library the hub made of exactly a copy's folder.
+func (p *sharePass) bookLibrary(copy store.LibraryCopy) (store.ShareLibrary, bool) {
+	for _, library := range p.w.shareLibs {
+		if library.Folder == copy.Folder && library.Parent == copy.Library && library.Kind == store.ShareBook {
+			return library, true
+		}
+	}
+	return store.ShareLibrary{}, false
+}
+
 // finish keeps what the pass made of each copy, takes back the copies no
 // share wants any more, and tells each Reader what is newly theirs.
 func (p *sharePass) finish() error {
-	before := make(map[itemKey]store.ShareItem)
-	for _, items := range p.w.items {
-		for _, item := range items {
-			before[itemKey{item.ShareID, item.Source, item.ItemID}] = item
-		}
-	}
+	before := p.before
 	fresh := make(map[int64]bool)
-	open := make(map[int64]bool)
 	for _, key := range p.order {
 		item := p.wanted[key]
 		was, existed := before[key]
 		state, readerItem, detail := item.state, item.readerItem, item.detail
 		if !item.decided {
-			// Its Service was not reached this time: what was known stands.
-			if existed && was.State != store.ShareItemRemoved {
+			switch {
+			case existed && was.State == store.ShareItemApplied:
+				// Its Service was not reached, or did not answer: only a
+				// Service's own answer takes a copy that was applied away.
 				state, readerItem, detail = was.State, was.ReaderItem, was.Detail
-			} else {
+			case item.unanswered:
+				state, readerItem, detail = store.ShareItemFailed, "", shareWhyService
+			case existed && was.State != store.ShareItemRemoved:
+				state, readerItem, detail = was.State, was.ReaderItem, was.Detail
+			default:
 				state, readerItem, detail = store.ShareItemPending, "", shareWhyService
 			}
 		}
-		if state == store.ShareItemFailed && detail == shareWhyExplicit {
-			// Hidden from a young Reader for good: the rest of the share is not kept waiting for it.
-		} else if state != store.ShareItemApplied {
-			open[key.share] = true
-		} else if !existed || was.State != store.ShareItemApplied {
+		if state == store.ShareItemApplied && (!existed || was.State != store.ShareItemApplied) {
 			fresh[key.share] = true
 		}
 		if existed && was.State == state && was.ReaderItem == readerItem && was.Detail == detail {
@@ -788,7 +958,10 @@ func (p *sharePass) finish() error {
 	shares := slices.Clone(p.w.shares)
 	slices.SortFunc(shares, func(a, b store.Share) int { return cmp.Compare(a.ID, b.ID) })
 	for _, share := range shares {
-		if fresh[share.ID] && !open[share.ID] && share.EndedAt.IsZero() {
+		// The Reader is told as soon as something of the share is theirs to
+		// open, and not kept waiting for a copy that cannot be applied. The
+		// same news is kept once, so what arrives later is not told again.
+		if fresh[share.ID] && share.EndedAt.IsZero() {
 			p.h.notify(p.ctx, p.h.shareNotice(p.ctx, p.w, share))
 		}
 	}

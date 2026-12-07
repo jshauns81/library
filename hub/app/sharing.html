@@ -1,0 +1,58 @@
+{{define "sharing"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Sharing</title>
+<link rel="icon" href="{{asset "dragon-32.webp"}}" type="image/webp" sizes="32x32">
+<meta name="theme-color" content="#5d3a5a" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1d1220" media="(prefers-color-scheme: dark)">
+<link rel="preload" href="/assets/font-instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{asset "case.css"}}">
+<link rel="stylesheet" href="{{asset "sharing.css"}}">
+</head>
+<body>
+<main id="sharing">
+<header>
+<h1>Sharing</h1>
+<a class="back" href="/readers">Readers</a>
+<a class="back" href="/">Bookcase</a>
+</header>
+{{if .Said}}<p id="said" role="status">{{.Said}}</p>{{end}}
+{{if .Problems}}<section aria-labelledby="h-problems">
+<h2 id="h-problems">Not narrowed</h2>
+<ul>{{range .Problems}}<li class="failed"><p>{{.}}</p></li>{{end}}</ul>
+</section>{{end}}
+<section aria-labelledby="h-household">
+<h2 id="h-household">Household libraries</h2>
+<p>Books are Shared only from the libraries marked here. A library that is not marked is never offered under Share a library and is no part of Share everything.</p>
+{{if .Libraries}}<ul>{{range .Libraries}}<li>
+<p><b>{{.Name}}</b><br>{{.Holds}}{{if .Household}}. Marked as the household's{{end}}{{if .Why}}. {{.Why}}{{end}}</p>
+{{if or .Household (not .Why)}}<form method="post" action="/share/household">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="back" value="1">
+<input type="hidden" name="source" value="{{.Source}}"><input type="hidden" name="library" value="{{.ID}}">
+{{if .Household}}<input type="hidden" name="household" value="0"><button class="btn line" aria-label="Unmark {{.Name}}">Unmark</button>
+{{else}}<input type="hidden" name="household" value="1"><button class="btn line" aria-label="Mark {{.Name}} as the household's">Mark as household</button>{{end}}
+</form>{{end}}
+</li>{{end}}</ul>
+{{else}}<p class="none">No library has been read yet. Audiobookshelf and Grimmory are read every few minutes.</p>{{end}}
+</section>
+<section aria-labelledby="h-asks">
+<h2 id="h-asks">Asked for</h2>
+<p>Books the household already had when a Reader asked for them. Nothing is Shared until you share it.</p>
+{{if .Asks}}<ul>{{range .Asks}}<li>
+<p><b>{{.Title}}</b><br>{{.What}}, asked for by {{.Name}}</p>
+<form method="post" action="/share/give">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="back" value="1">
+<input type="hidden" name="reader" value="{{.Reader}}"><input type="hidden" name="kind" value="book">
+<input type="hidden" name="format" value="{{.Format}}"><input type="hidden" name="book" value="{{.Book}}">
+<button class="btn line" aria-label="Share the {{.Format}} of {{.Title}} with {{.Name}}">Share</button>
+</form>
+</li>{{end}}</ul>
+{{else}}<p class="none">Nothing is waiting.</p>{{end}}
+</section>
+</main>
+</body>
+</html>
+{{end}}

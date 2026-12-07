@@ -154,7 +154,7 @@ func TestShareSheetSaysWhatIsSharedInWords(t *testing.T) {
 	if can := shareSheet(t, h, "book=h901").Can; can.Ebook != "series_only" || can.Audiobook != "none" || !strings.Contains(can.Why, "shares its folder") {
 		t.Errorf("a Book in a folder with another = %+v", can)
 	}
-	if can := shareSheet(t, h, "book=h105").Can; can.Ebook != "none" || can.Audiobook != "none" || !strings.Contains(can.Why, "not in the household library") {
+	if can := shareSheet(t, h, "book=h105").Can; can.Ebook != "none" || can.Audiobook != "none" || !strings.Contains(can.Why, "not in a library marked as the household") {
 		t.Errorf("a Book the household does not hold = %+v", can)
 	}
 	if view := shareSheet(t, h, "series=17"); view.Title != "Oz" || *view.Can != (shareCanView{Ebook: "series", Audiobook: "series"}) {

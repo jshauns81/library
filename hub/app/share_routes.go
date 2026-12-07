@@ -1,9 +1,13 @@
 package app
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	_ "embed"
+	"encoding/json"
 	"errors"
+	"html/template"
 	"maps"
 	"net/http"
 	"slices"
@@ -22,6 +26,11 @@ import (
 // route were not there. A change is a POST, which the hub has already
 // checked for its own origin and the Admin's token before it arrives here.
 
+//go:embed sharing.html
+var sharingHTML string
+
+var sharingPages = template.Must(template.New("sharing").Funcs(template.FuncMap{"asset": assetURL}).Parse(sharingHTML))
+
 // shareHub holds what Sharing needs. The Server's is nil while Sharing is off.
 type shareHub struct {
 	abs      *adapters.Audiobookshelf
@@ -30,8 +39,11 @@ type shareHub struct {
 	// protect names the Grimmory accounts the hub itself signs in with.
 	// Their libraries are never changed.
 	protect map[string]bool
-	now     func() time.Time
-	clock   poll.Clock
+	// roots names, for each Service, the folder that holds the Personal
+	// libraries. A library under it is never the household's.
+	roots map[string]string
+	now   func() time.Time
+	clock poll.Clock
 
 	// wake asks for a pass soon; passing lets one pass run at a time.
 	wake    chan struct{}
@@ -42,6 +54,68 @@ type shareHub struct {
 	known map[string]map[libraryKey]knownLibrary
 	// tries counts the passes run in a row to wait for a scan in Grimmory.
 	tries int
+	// emptySince says since when a library that held copies has listed none.
+	emptySince map[libraryKey]time.Time
+	// wide names the Readers whose Audiobookshelf user is not an ordinary
+	// one, with its type, as the last pass that read the users found them.
+	wide map[string]string
+	// reasked says when each Reader last asked again for a Book they had asked for.
+	reasked map[string]time.Time
+}
+
+// doubtEmpty reports whether a library that held copies and lists none now
+// is still to be doubted: it is, until it has listed none again at least
+// shareEmptyAfter after it first did.
+func (s *shareHub) doubtEmpty(key libraryKey, now time.Time) bool {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	if s.emptySince == nil {
+		s.emptySince = make(map[libraryKey]time.Time)
+	}
+	since, seen := s.emptySince[key]
+	if !seen {
+		s.emptySince[key] = now
+		return true
+	}
+	if now.Sub(since) < shareEmptyAfter {
+		return true
+	}
+	delete(s.emptySince, key)
+	return false
+}
+
+// listsCopies forgets that a library ever listed none.
+func (s *shareHub) listsCopies(key libraryKey) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	delete(s.emptySince, key)
+}
+
+func (s *shareHub) setWide(wide map[string]string) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	s.wide = wide
+}
+
+func (s *shareHub) wideUsers() map[string]string {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	return maps.Clone(s.wide)
+}
+
+// mayReask reports whether a Reader may ask again now for a Book they have
+// asked for already, and notes that they did.
+func (s *shareHub) mayReask(reader string, now time.Time) bool {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	if last, asked := s.reasked[reader]; asked && now.Sub(last) < askAgainAfter && !now.Before(last) {
+		return false
+	}
+	if s.reasked == nil {
+		s.reasked = make(map[string]time.Time)
+	}
+	s.reasked[reader] = now
+	return true
 }
 
 // startSharing switches Sharing on when its settings are given: the secret
@@ -52,7 +126,8 @@ func (h *Server) startSharing(opts Options, clients upstreamClients, clock poll.
 	}
 	h.sharing = &shareHub{abs: clients.abs, grimmory: clients.grimmoryAdmin, tagKey: shareTagKey(h.vault), clock: clock,
 		now: h.pageNow, wake: make(chan struct{}, 1), known: make(map[string]map[libraryKey]knownLibrary),
-		protect: map[string]bool{strings.ToLower(opts.Upstreams.GrimmoryUsername): true, strings.ToLower(opts.Upstreams.GrimmoryAdminUsername): true}}
+		protect: map[string]bool{strings.ToLower(opts.Upstreams.GrimmoryUsername): true, strings.ToLower(opts.Upstreams.GrimmoryAdminUsername): true},
+		roots:   map[string]string{absID: opts.PersonalAudioRoot, grimmoryID: opts.PersonalEbookRoot}}
 	interval := opts.Upstreams.LibraryInterval
 	if interval <= 0 {
 		interval = DefaultLibraryInterval
@@ -129,6 +204,22 @@ func (h *Server) serveShare(w http.ResponseWriter, r *http.Request, who reader) 
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
+	// A form on the Sharing page asks to be taken back to the page, which
+	// then says in words what the hub answered.
+	if r.Method == http.MethodPost && r.PostForm.Get("back") == "1" {
+		answer := &shareAnswer{header: make(http.Header)}
+		h.shareChange(ctx, answer, r, who)
+		to := "/share/"
+		if answer.status >= 400 {
+			var refused struct {
+				Error string `json:"error"`
+			}
+			_ = json.Unmarshal(answer.body.Bytes(), &refused)
+			to += "?said=" + cmp.Or(sharingCode(refused.Error), "failed")
+		}
+		http.Redirect(w, r, to, http.StatusSeeOther)
+		return
+	}
 	switch path := r.URL.EscapedPath(); {
 	case path == "/api/share" && r.Method == http.MethodGet:
 		if crossSite(r) {
@@ -136,13 +227,259 @@ func (h *Server) serveShare(w http.ResponseWriter, r *http.Request, who reader) 
 			return
 		}
 		h.shareView(ctx, w, r, who)
-	case path == "/share/give" && r.Method == http.MethodPost:
-		h.shareGive(ctx, w, r, who)
-	case path == "/share/take" && r.Method == http.MethodPost:
-		h.shareTake(ctx, w, r)
+	case path == "/share/" && r.Method == http.MethodGet:
+		h.sharingPage(ctx, w, r, who)
+	case r.Method == http.MethodPost:
+		h.shareChange(ctx, w, r, who)
 	default:
 		h.notFound(w, r, who)
 	}
+}
+
+// shareChange answers the POSTs of Sharing.
+func (h *Server) shareChange(ctx context.Context, w http.ResponseWriter, r *http.Request, who reader) {
+	switch r.URL.EscapedPath() {
+	case "/share/give":
+		h.shareGive(ctx, w, r, who)
+	case "/share/take":
+		h.shareTake(ctx, w, r)
+	case "/share/household":
+		h.shareHousehold(ctx, w, r, who)
+	default:
+		apiError(w, http.StatusNotFound, "not_found")
+	}
+}
+
+// shareAnswer keeps what a route answered, for a form that is sent back to its page.
+type shareAnswer struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
+}
+
+func (a *shareAnswer) Header() http.Header { return a.header }
+
+func (a *shareAnswer) WriteHeader(status int) {
+	if a.status == 0 {
+		a.status = status
+	}
+}
+
+func (a *shareAnswer) Write(body []byte) (int, error) {
+	a.WriteHeader(http.StatusOK)
+	return a.body.Write(body)
+}
+
+// sharingSaid holds what the Sharing page says when the hub refused a change.
+var sharingSaid = map[string]string{
+	shareWhyFolder:   "Not Shared: another Book lies in the same folder, so it can be Shared only with its Series.",
+	"has_library":    "Not Shared: this Reader has the whole library already.",
+	"no_copy":        "Not Shared: there is no copy of it in a household library.",
+	"not_ready":      "Not Shared: this Reader is not set up yet.",
+	shareNotPersonal: "Not marked: that is a Reader's Personal library.",
+	shareNotShare:    "Not marked: the hub made that library to share one Book or one Series.",
+	shareNotRoot:     "Not marked: that library lies in the folder that holds Personal libraries.",
+	shareNotKnown:    "Not marked: its Service has not listed that library yet. Try again in a few minutes.",
+	"failed":         "That did not go through. Nothing was changed.",
+}
+
+// sharingCode returns a code the Sharing page has words for, or "".
+func sharingCode(code string) string {
+	if _, known := sharingSaid[code]; known {
+		return code
+	}
+	return ""
+}
+
+// shareHousehold marks a library as the household's, or takes the mark
+// away. Only a library its Service named at the last pass is marked, and
+// never a Reader's Personal library, a Share library or one that lies in
+// the folder of the Personal libraries.
+func (h *Server) shareHousehold(ctx context.Context, w http.ResponseWriter, r *http.Request, who reader) {
+	form := r.PostForm
+	source, library, mark := form.Get("source"), form.Get("library"), form.Get("household")
+	if source != absID && source != grimmoryID || library == "" || len(library) > 80 || mark != "0" && mark != "1" {
+		apiError(w, http.StatusBadRequest, "invalid")
+		return
+	}
+	if mark == "1" {
+		world, err := h.shareWorld(ctx)
+		if err != nil {
+			shareFailed(w, "read what is Shared", err)
+			return
+		}
+		if _, named := world.libraries[libraryKey{source, library}]; !named {
+			apiError(w, http.StatusConflict, shareNotKnown)
+			return
+		}
+		if why := world.markable(source, library); why != "" {
+			apiError(w, http.StatusConflict, why)
+			return
+		}
+	}
+	if err := h.db.MarkHousehold(ctx, source, library, mark == "1", readerName(who), h.sharing.now().UTC()); err != nil {
+		shareFailed(w, "keep a household library", err)
+		return
+	}
+	h.sharing.settled()
+	h.sharePass()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// waitingAsk is one Format of a Book a Reader asked for that the household
+// held already. It is Shared when an Admin shares it, and not before.
+type waitingAsk struct {
+	Reader string `json:"reader"`
+	Name   string `json:"name"`
+	Book   string `json:"book"`
+	Title  string `json:"title"`
+	Format string `json:"format"`
+}
+
+// What is the capitalised Format, as the page prints it.
+func (a waitingAsk) What() string {
+	if a.Format == formatAudiobook {
+		return "Audiobook"
+	}
+	return "Ebook"
+}
+
+// waitingAsks lists the asks that wait for an Admin: a Format the household
+// held before the Reader asked, which nothing has opened to them since.
+func (h *Server) waitingAsks(ctx context.Context, world *shareWorld) ([]waitingAsk, error) {
+	asks, err := h.db.OpenBookAsks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// The copies a share that stands already opens, or is opening, to each Reader.
+	opened := make(map[string]map[copyRef]bool)
+	for _, share := range world.shares {
+		if !share.EndedAt.IsZero() {
+			continue
+		}
+		if opened[share.Reader] == nil {
+			opened[share.Reader] = make(map[copyRef]bool)
+		}
+		for _, item := range world.items[share.ID] {
+			if item.State == store.ShareItemApplied || item.State == store.ShareItemPending {
+				opened[share.Reader][copyRef{item.Source, item.ItemID}] = true
+			}
+		}
+	}
+	var waiting []waitingAsk
+	for _, ask := range asks {
+		record, ready := world.ready(ask.Reader)
+		if !ready || record.Young {
+			continue
+		}
+		held := world.whole(ask.Reader)
+		for _, format := range []string{formatEbook, formatAudiobook} {
+			if format == formatEbook && !ask.EbookAt.IsZero() || format == formatAudiobook && !ask.AudioAt.IsZero() {
+				continue
+			}
+			copies := world.bookCopies(ask.BookID, format)
+			if len(copies) == 0 || !world.heldBefore(ask.BookID, format, ask.AskedAt) {
+				continue
+			}
+			if !slices.ContainsFunc(copies, func(copy store.LibraryCopy) bool {
+				return !held[libraryKey{copy.Source, copy.Library}] && !opened[ask.Reader][copyRef{copy.Source, copy.ItemID}]
+			}) {
+				continue
+			}
+			waiting = append(waiting, waitingAsk{Reader: ask.Reader, Name: cmp.Or(strings.TrimSpace(record.Name), ask.Reader),
+				Book: "h" + strconv.Itoa(ask.BookID), Title: cmp.Or(h.bookTitle(ctx, ask.BookID), "A Book"), Format: format})
+		}
+	}
+	return waiting, nil
+}
+
+// wideProblems says, for each Reader whose Audiobookshelf user the hub does
+// not narrow, that it does not. only names one Reader, or "" for all.
+func (h *Server) wideProblems(world *shareWorld, only string) []string {
+	wide := h.sharing.wideUsers()
+	var problems []string
+	for _, name := range slices.Sorted(maps.Keys(wide)) {
+		record, ready := world.ready(name)
+		if !ready || only != "" && only != name {
+			continue
+		}
+		kind := "is not an ordinary user there"
+		if wide[name] == "root" || wide[name] == "admin" {
+			kind = "is an administrator there"
+		}
+		problems = append(problems, cmp.Or(strings.TrimSpace(record.Name), name)+": their Audiobookshelf user "+kind+
+			", so the hub does not narrow it. It opens every audiobook it could open before, whatever is Shared here.")
+	}
+	return problems
+}
+
+type sharingLibrary struct {
+	Source, ID, Name, Holds string
+	Household               bool
+	// Why says why the library can never be marked.
+	Why string
+}
+
+// sharingPage answers /share/, the page an Admin marks the household's
+// libraries on and sees what waits for them.
+func (h *Server) sharingPage(ctx context.Context, w http.ResponseWriter, r *http.Request, who reader) {
+	world, err := h.shareWorld(ctx)
+	if err != nil {
+		poll.LogFailure("read what is Shared", err)
+		http.Error(w, "could not read what is Shared", http.StatusServiceUnavailable)
+		return
+	}
+	view := struct {
+		CSRF, Said string
+		Libraries  []sharingLibrary
+		Asks       []waitingAsk
+		Problems   []string
+	}{CSRF: h.csrfToken(who), Said: sharingSaid[r.URL.Query().Get("said")], Problems: h.wideProblems(world, "")}
+	keys := make(map[libraryKey]bool)
+	for key := range world.libraries {
+		keys[key] = true
+	}
+	for key := range world.marked {
+		keys[key] = true
+	}
+	for key := range keys {
+		if _, share := world.shareLibs[key[1]]; key[0] == grimmoryID && share {
+			continue // one for each Book or Series ever Shared: never the household's, and not listed
+		}
+		entry := sharingLibrary{Source: key[0], ID: key[1], Name: cmp.Or(world.libraries[key].name, "A library its Service no longer lists"),
+			Holds: "Ebooks, in Grimmory", Household: world.marked[key]}
+		if key[0] == absID {
+			entry.Holds = "Audiobooks, in Audiobookshelf"
+		}
+		switch world.markable(key[0], key[1]) {
+		case shareNotPersonal:
+			owner := world.records[world.personal[key]]
+			entry.Why = "The Personal library of " + cmp.Or(strings.TrimSpace(owner.Name), owner.Reader) + ": never the household's"
+		case shareNotRoot:
+			entry.Why = "It lies in the folder that holds Personal libraries: never the household's"
+		case shareNotKnown:
+			entry.Why = "Its Service has not listed it since the hub started"
+		}
+		if entry.Why != "" && entry.Household {
+			entry.Why += ", whatever it is marked"
+		}
+		view.Libraries = append(view.Libraries, entry)
+	}
+	slices.SortFunc(view.Libraries, func(a, b sharingLibrary) int {
+		return cmp.Or(strings.Compare(a.Source, b.Source), strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), strings.Compare(a.ID, b.ID))
+	})
+	if view.Asks, err = h.waitingAsks(ctx, world); err != nil {
+		poll.LogFailure("read the Books Readers asked for", err)
+		http.Error(w, "could not read what is Shared", http.StatusServiceUnavailable)
+		return
+	}
+	var body bytes.Buffer
+	if err := sharingPages.ExecuteTemplate(&body, "sharing", view); err != nil {
+		poll.LogFailure("render the Sharing page", err)
+		http.Error(w, "could not render page", http.StatusInternalServerError)
+		return
+	}
+	send(w, http.StatusOK, "text/html; charset=utf-8", body.Bytes())
 }
 
 func shareFailed(w http.ResponseWriter, what string, err error) {
@@ -183,7 +520,7 @@ func (h *Server) shareGive(ctx context.Context, w http.ResponseWriter, r *http.R
 		return
 	}
 	held := world.whole(name)
-	base := store.Share{Reader: name, Kind: form.Get("kind"), GivenBy: readerName(who), Reason: store.ShareByAdmin, CreatedAt: h.pageNow().UTC()}
+	base := store.Share{Reader: name, Kind: form.Get("kind"), GivenBy: readerName(who), Reason: store.ShareByAdmin, CreatedAt: h.sharing.now().UTC()}
 	var shares []store.Share
 	switch base.Kind {
 	case store.ShareBook:
@@ -271,6 +608,23 @@ func (h *Server) shareGive(ctx context.Context, w http.ResponseWriter, r *http.R
 			return
 		}
 		ids = append(ids, id)
+		if share.Kind == store.ShareBook && share.BookID > 0 {
+			// A Book the Reader asked for is no longer waiting for an Admin.
+			asks, err := h.db.BookAsksBy(ctx, share.Reader)
+			if err != nil {
+				shareFailed(w, "read the Books a Reader asked for", err)
+				return
+			}
+			for _, ask := range asks {
+				if ask.BookID != share.BookID {
+					continue
+				}
+				if err := h.db.StampBookAsk(ctx, ask.ID, share.Format, base.CreatedAt); err != nil {
+					shareFailed(w, "keep a Book a Reader asked for", err)
+					return
+				}
+			}
+		}
 	}
 	h.sharing.settled()
 	h.sharePass()
@@ -306,7 +660,7 @@ func (h *Server) shareTake(ctx context.Context, w http.ResponseWriter, r *http.R
 		shareFailed(w, "read a share", err)
 		return
 	}
-	if _, err := h.db.EndShare(ctx, id, h.pageNow().UTC()); err != nil {
+	if _, err := h.db.EndShare(ctx, id, h.sharing.now().UTC()); err != nil {
 		shareFailed(w, "end a share", err)
 		return
 	}
@@ -353,6 +707,11 @@ type sharePageView struct {
 	// Libraries, for one Reader, lists the household libraries they do not
 	// hold whole yet.
 	Libraries []shareLibraryView `json:"libraries,omitempty"`
+	// Asks lists what a Reader asked for that waits for an Admin: of the
+	// Book asked about, or of the Reader asked about.
+	Asks []waitingAsk `json:"asks,omitempty"`
+	// Problems, for one Reader, says in words what the hub cannot narrow.
+	Problems []string `json:"problems,omitempty"`
 }
 
 // shareView answers what is Shared: of one Book, of one Series, or with one Reader.
@@ -370,6 +729,11 @@ func (h *Server) shareView(ctx context.Context, w http.ResponseWriter, r *http.R
 	}
 	slices.SortFunc(view.Readers, func(a, b shareReaderView) int { return strings.Compare(a.Reader, b.Reader) })
 	query := r.URL.Query()
+	waiting, err := h.waitingAsks(ctx, world)
+	if err != nil {
+		shareFailed(w, "read the Books Readers asked for", err)
+		return
+	}
 	var covers func(store.Share) bool
 	switch {
 	case query.Get("book") != "":
@@ -380,6 +744,11 @@ func (h *Server) shareView(ctx context.Context, w http.ResponseWriter, r *http.R
 			return
 		}
 		view.Title = h.bookTitle(ctx, book)
+		for _, ask := range waiting {
+			if !copied && ask.Book == "h"+strconv.Itoa(book) {
+				view.Asks = append(view.Asks, ask)
+			}
+		}
 		ebooks, audio := world.bookCopies(book, formatEbook), world.bookCopies(book, formatAudiobook)
 		if copied {
 			view.Title = caseTitle(world.copies[copyRef{source, item}].Title)
@@ -398,7 +767,7 @@ func (h *Server) shareView(ctx context.Context, w http.ResponseWriter, r *http.R
 			view.Can.Audiobook = "book"
 		}
 		if len(ebooks) == 0 && len(audio) == 0 {
-			view.Can.Why = "This Book is not in the household library yet."
+			view.Can.Why = "This Book is not in a library marked as the household's."
 		}
 		in := make(map[libraryKey]bool)
 		for _, copy := range append(slices.Clone(ebooks), audio...) {
@@ -445,6 +814,12 @@ func (h *Server) shareView(ctx context.Context, w http.ResponseWriter, r *http.R
 			return
 		}
 		covers = func(share store.Share) bool { return share.Reader == name }
+		view.Problems = h.wideProblems(world, name)
+		for _, ask := range waiting {
+			if ask.Reader == name {
+				view.Asks = append(view.Asks, ask)
+			}
+		}
 		held := world.whole(name)
 		for _, key := range world.householdLibraries() {
 			if known, named := world.libraries[key]; named && !held[key] {
@@ -491,6 +866,10 @@ func (h *Server) shareEntry(ctx context.Context, world *shareWorld, share store.
 	default:
 		entry.Title, entry.Format = "Everything", ""
 	}
+	if share.Kind == store.ShareWholeLibrary && !world.household(share.Source, share.Library) {
+		entry.State, entry.Say = store.ShareItemFailed, "Not Shared: this library is not marked as the household's"
+		return entry
+	}
 	var failed, pending, applied, hidden int
 	why := ""
 	for _, item := range world.items[share.ID] {
@@ -518,6 +897,8 @@ func (h *Server) shareEntry(ctx context.Context, world *shareWorld, share store.
 		switch why {
 		case shareWhyFolder:
 			entry.Say = "Not Shared: its folder holds another Book"
+		case shareWhyWide:
+			entry.Say = "Not Shared: this Reader's Audiobookshelf user is not an ordinary user, so the hub does not narrow it"
 		case shareWhyAccount:
 			entry.Say = "Not Shared: this Reader has no " + service + " user"
 			if entry.Format == "" {
@@ -535,8 +916,12 @@ func (h *Server) shareEntry(ctx context.Context, world *shareWorld, share store.
 		entry.State = store.ShareItemApplied // done: there is nothing to say
 	case hidden > 0:
 		entry.State, entry.Say = store.ShareItemFailed, "Not Shared: Audiobookshelf hides explicit Books from a young Reader"
+	case share.Kind == store.ShareBook && len(world.shareOf(share)) == 0:
+		entry.State, entry.Say = store.ShareItemFailed, "Not Shared: no copy of it is in a library marked as the household's"
 	case share.Kind == store.ShareBook:
 		entry.State, entry.Say = store.ShareItemPending, "Being Shared"
+	case share.Kind == store.ShareAll && len(world.householdLibraries()) == 0:
+		entry.State, entry.Say = store.ShareItemApplied, "Shared. No library is marked as the household's yet"
 	default:
 		// A standing share with nothing in it yet: a Series none of whose
 		// Books is here, or an empty library.
