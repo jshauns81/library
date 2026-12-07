@@ -5,8 +5,8 @@
 // and Readers) and drives the real page assets against it at phone and
 // desktop size, in both themes: the Share buttons on a pulled Book, the sheet
 // of a Book and of a Series, a give, a take, a give the hub refuses, a hub
-// that cannot answer, no Reader set up, Escape, and the words a Reader asks
-// for a Book with. It fails on a script error, a blocked inline style or a
+// that cannot answer, no Reader set up, Escape, a Book a Reader asked for,
+// and the words a Reader asks for a Book with. It fails on a script error, a blocked inline style or a
 // control under 44px.
 //
 // Usage, in the pinned Playwright image as e2e/shots.sh runs it:
@@ -67,6 +67,7 @@ const check = (where, ok, what) => { if (!ok) { failed++; console.log(`FAIL ${wh
       check(where, await page.locator('#s-title').textContent() === 'The Salt Lantern', 'the sheet is not named for the Book');
       check(where, await page.locator('#share .s-list li').count() === 3, 'the sheet does not list each Reader once');
       check(where, await small('#share') === '', `sheet controls under 44px: ${await small('#share')}`);
+      check(where, await page.locator('#share .s-more a[href="/share/"]').count() === 1, 'the sheet has no way to the Sharing page');
       check(where, await page.evaluate(() => document.getElementById('case').inert && document.getElementById('pull').inert), 'the case behind the sheet can still be used');
       check(where, await page.evaluate(() => { const r = document.querySelector('#share .s-sheet').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1; }), 'the sheet runs off the screen');
       await shot('2-sheet');
@@ -104,6 +105,17 @@ const check = (where, ok, what) => { if (!ok) { failed++; console.log(`FAIL ${wh
       check(where, await closed(), 'Escape did not close the sheet');
       check(where, await page.evaluate(() => document.getElementById('pull').classList.contains('on') && !document.getElementById('case').inert), 'Escape put the Book back, or left the case unusable');
       check(where, await page.evaluate(() => document.activeElement && document.activeElement.matches('#pull button[data-share]')), 'closing the sheet did not return to the Share button');
+
+      /* ───────── a Book a Reader asked for, which the household held already ───────── */
+      await set('asked=reader-three:ebook');
+      await one.click(); await page.waitForSelector('#share .s-list');
+      check(where, /^Ebook: asked for\.$/.test(await says('reader-three')), `a Book a Reader asked for says "${await says('reader-three')}"`);
+      check(where, !(await tick('reader-three', 'ebook').isChecked()) && await tick('reader-three', 'ebook').isEnabled(), 'an ask shows as Shared, or cannot be answered with the tick');
+      check(where, await page.evaluate(() => { const r = document.querySelector('#share .s-sheet').getBoundingClientRect(); return [...document.querySelectorAll('#share .s-list li, #share .s-more')].every(e => { const b = e.getBoundingClientRect(); return b.left >= r.left - 1 && b.right <= r.right + 1; }); }), 'a row runs outside the sheet');
+      await shot('5b-asked-for');
+      await page.keyboard.press('Escape');
+      check(where, await closed(), 'Escape did not close the sheet of an asked Book');
+      await set('asked=');
 
       /* ───────── a Series, with shares that stand ───────── */
       await set('given=reader-one:series:ebook,reader-three:all:,reader-two:series:audiobook:failed');
