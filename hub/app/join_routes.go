@@ -1,14 +1,28 @@
 package app
 
 import (
+	"bytes"
+	"context"
 	_ "embed"
+	"errors"
 	"html/template"
 	"net/http"
+	"strings"
+	"sync"
+	"time"
 
+	"github.com/jshauns81/library/hub/adapters"
 	"github.com/jshauns81/library/hub/poll"
+	"github.com/jshauns81/library/hub/store"
 )
 
-// Placeholder: package A (Join requests and Approve) replaces this file.
+// Join requests and Approve (ADR 0019). A person asks to join on the
+// sign-on's public page; an Admin Approves or declines here. Approve is a
+// list of steps, each safe to run again, because any Service can be down
+// when an Admin presses the button. The hub's admin powers in the sign-on
+// and the Services are used by these routes and nothing else of this part,
+// so every one of them is for an Admin, from the hub's own origin, with the
+// Admin's token, and every step that runs is recorded.
 
 //go:embed readers.html
 var readersHTML string
@@ -20,19 +34,266 @@ var setupHTML string
 // until their library is ready ("setup").
 var joinPages = template.Must(template.Must(template.New("join").Funcs(template.FuncMap{"asset": assetURL}).Parse(readersHTML)).Parse(setupHTML))
 
+// joinLookEvery is how often the hub asks the sign-on for new Join requests,
+// and joinLookFor how long the Readers page trusts the last look.
+const (
+	joinLookEvery = time.Minute
+	joinLookFor   = 10 * time.Second
+)
+
 // joinHub holds what Join requests and Approve need. The Server's is nil while they are off.
-type joinHub struct{}
+type joinHub struct {
+	sso      *adapters.Authentik
+	abs      *adapters.Audiobookshelf
+	grimmory *adapters.GrimmoryAdmin
+	bridge   *adapters.BookBridgeAdmin
+
+	readerGroup, joinPath string
+	ebookRoot, audioRoot  string
+	// reserved are the Grimmory accounts the hub itself signs in with. No
+	// Reader is ever linked to one: linking gives the account a new password.
+	reserved []string
+	// serviceAccount is the hub's own Grimmory account, which is assigned
+	// every Personal library so the bookcase can show what is in it.
+	serviceAccount string
+	steps          []joinStep
+	now            func() time.Time
+
+	// work lets one Reader be set up at a time.
+	work sync.Mutex
+	// mutex guards every change to a Reader's record, and what follows.
+	mutex      sync.Mutex
+	lookedAt   time.Time
+	lookFailed bool
+	libraries  []joinLibraryView
+	listedAt   time.Time
+}
+
+// newJoinHub builds what Join requests need, or nothing when they are off:
+// without the secret the hub can keep no Reader's login, and without the
+// sign-on there is nobody to Approve. A Reader is set up in each Service
+// the hub has an admin for.
+func newJoinHub(opts Options, clients upstreamClients, now func() time.Time) *joinHub {
+	if opts.SecretKey == "" || clients.sso == nil || opts.ReaderGroup == "" || opts.JoinPath == "" {
+		return nil
+	}
+	j := &joinHub{sso: clients.sso, grimmory: clients.grimmoryAdmin, bridge: clients.bridgeAdmin,
+		readerGroup: opts.ReaderGroup, joinPath: opts.JoinPath, ebookRoot: opts.PersonalEbookRoot, audioRoot: opts.PersonalAudioRoot,
+		serviceAccount: opts.Upstreams.GrimmoryUsername, now: now,
+		reserved: []string{opts.Upstreams.GrimmoryUsername, opts.Upstreams.GrimmoryAdminUsername}}
+	if opts.Upstreams.ABSToken != "" {
+		j.abs = clients.abs
+	}
+	j.steps = j.buildSteps()
+	return j
+}
 
 // startJoin switches Join requests and Approve on when their settings are given.
-func (h *Server) startJoin(opts Options, clients upstreamClients, clock poll.Clock) {}
+func (h *Server) startJoin(opts Options, clients upstreamClients, clock poll.Clock) {
+	if h.vault == nil || h.db == nil {
+		return
+	}
+	h.join = newJoinHub(opts, clients, func() time.Time { return poll.NowUTC(clock) })
+	if h.join == nil {
+		return
+	}
+	run := h.runContext()
+	h.workers.Go(func() {
+		// An Approve the last run of the hub did not finish goes on from where it stopped.
+		h.joinResume(run)
+		poll.Schedule(run, clock, joinLookEvery, nil, h.joinLook)
+	})
+}
 
 // serveReaders answers /readers, the routes under it, /api/readers, /join and /api/setup.
 func (h *Server) serveReaders(w http.ResponseWriter, r *http.Request, who reader) {
-	h.notFound(w, r, who)
+	path, get := r.URL.EscapedPath(), r.Method == http.MethodGet
+	if h.join == nil || h.db == nil {
+		h.notFound(w, r, who)
+		return
+	}
+	// What any signed-in person may ask: where they stand, and to join.
+	switch {
+	case path == "/api/setup" && get:
+		if crossSite(r) {
+			apiError(w, http.StatusForbidden, "cross_site")
+			return
+		}
+		state, err := h.joinState(r.Context(), who)
+		if err != nil {
+			poll.LogFailure("join: read a Reader's record", err)
+			apiError(w, http.StatusServiceUnavailable, "busy")
+			return
+		}
+		sendJSON(w, struct {
+			State string `json:"state"`
+			CSRF  string `json:"csrf"`
+		}{state, h.csrfToken(who)})
+		return
+	case path == "/join" && !get:
+		h.serveJoinAsk(w, r, who)
+		return
+	case path == "/api/setup" || path == "/join":
+		h.notFound(w, r, who)
+		return
+	}
+	// Everything else is an Admin's. Anyone else is told there is nothing here.
+	if !who.Admin {
+		h.notFound(w, r, who)
+		return
+	}
+	switch {
+	case path == "/readers" && get:
+		var body bytes.Buffer
+		if err := joinPages.ExecuteTemplate(&body, "readers", struct{ CSRF string }{h.csrfToken(who)}); err != nil {
+			poll.LogFailure("render the Readers page", err)
+			http.Error(w, "could not render page", http.StatusInternalServerError)
+			return
+		}
+		send(w, http.StatusOK, "text/html; charset=utf-8", body.Bytes())
+	case path == "/api/readers" && get:
+		if crossSite(r) {
+			apiError(w, http.StatusForbidden, "cross_site")
+			return
+		}
+		h.serveReadersList(w, r, who)
+	case path == "/readers/approve" && !get:
+		h.serveApprove(w, r, who)
+	case path == "/readers/retry" && !get:
+		h.serveRetry(w, r, who)
+	case path == "/readers/decline" && !get:
+		h.serveDecline(w, r, who)
+	case path == "/readers/young" && !get:
+		h.serveYoung(w, r, who)
+	default:
+		h.notFound(w, r, who)
+	}
 }
 
-// serveGate answers a page path for a person whose library is not ready, and
-// reports whether it did. It is asked for every request, signed in or not.
-func (h *Server) serveGate(w http.ResponseWriter, r *http.Request, who reader, path string) bool {
+// joinSetupPage is what the setup page is drawn from.
+type joinSetupPage struct {
+	State, CSRF, Name string
+}
+
+// Refresh is how many seconds pass before the page asks again by itself,
+// or 0 for a page that waits for the person.
+func (p joinSetupPage) Refresh() int {
+	switch p.State {
+	case store.ReaderAsked:
+		return 30
+	case store.ReaderApproving:
+		return 5
+	}
+	return 0
+}
+
+// joinNone is where a signed-in person stands who has not asked to join.
+const joinNone = "none"
+
+// joinState says where a signed-in person stands: store.ReaderReady lets them in.
+// An Admin is always let in. So is a person with no record whom a Service
+// already knows: the Readers of the hub before it kept records.
+func (h *Server) joinState(ctx context.Context, who reader) (string, error) {
+	if who.Admin {
+		return store.ReaderReady, nil
+	}
+	record, err := h.db.ReaderRecord(ctx, readerName(who))
+	if err == nil {
+		return record.State, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return "", err
+	}
+	if h.knownToAService(who) {
+		return store.ReaderReady, nil
+	}
+	return joinNone, nil
+}
+
+// knownToAService reports whether Audiobookshelf or Grimmory lists an
+// account that is this person's, by the rule the bookcase matches them with.
+func (h *Server) knownToAService(who reader) bool {
+	var mappings map[string]map[string]string
+	if cfg, err := loadConfig(h.configPath); err == nil {
+		mappings = cfg.IdentityMappings
+	}
+	for _, id := range []string{absID, grimmoryID} {
+		if data, ok := h.snapshot(id, who); ok && matchReader(data.Data.Readers, who, mappings[id]) != nil {
+			return true
+		}
+	}
 	return false
+}
+
+// serveGate answers a request from a person whose library is not ready, and
+// reports whether it did. It is asked for every request, signed in or not.
+// A page path gets the setup page. Everything else such a person asks for is
+// refused, so the page is all they see of the household's Books.
+func (h *Server) serveGate(w http.ResponseWriter, r *http.Request, who reader, path string) bool {
+	if h.join == nil || h.db == nil || who.Username == "" || who.Admin {
+		return false
+	}
+	if path == "/healthz" || strings.HasPrefix(path, "/assets/") || path == "/join" || path == "/api/setup" {
+		return false
+	}
+	api := r.Method != http.MethodGet || path == "/api" || strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/covers/")
+	state, err := h.joinState(r.Context(), who)
+	if err != nil {
+		// Not knowing is not a reason to open the bookcase.
+		if r.Context().Err() == nil {
+			poll.LogFailure("join: read a Reader's record", err)
+		}
+		if api {
+			apiError(w, http.StatusServiceUnavailable, "busy")
+		} else {
+			h.renderPageError(w, who, http.StatusServiceUnavailable)
+		}
+		return true
+	}
+	if state == store.ReaderReady {
+		return false
+	}
+	if api {
+		apiError(w, http.StatusForbidden, "not_ready")
+		return true
+	}
+	var body bytes.Buffer
+	if err := joinPages.ExecuteTemplate(&body, "setup", joinSetupPage{State: state, CSRF: h.csrfToken(who), Name: who.Name}); err != nil {
+		poll.LogFailure("render the setup page", err)
+		http.Error(w, "could not render page", http.StatusInternalServerError)
+		return true
+	}
+	send(w, http.StatusOK, "text/html; charset=utf-8", body.Bytes())
+	return true
+}
+
+// joinName turns a sign-on username into the name the hub keeps a Reader
+// under, and reports whether it can be one. The name becomes a folder and
+// part of an address, so it is letters, digits and a few marks, and never
+// begins with a mark.
+func joinName(username string) (string, bool) {
+	name := strings.ToLower(strings.TrimSpace(username))
+	if name == "" || len(name) > 64 || strings.Contains(name, "..") {
+		return "", false
+	}
+	for i, c := range name {
+		letter := c >= 'a' && c <= 'z' || c >= '0' && c <= '9'
+		if !letter && (i == 0 || !strings.ContainsRune("._-@", c)) {
+			return "", false
+		}
+	}
+	return name, true
+}
+
+// joinFlag reads a form value that is 0 or 1. An absent one is the fallback.
+func joinFlag(r *http.Request, name string, fallback bool) (value, ok bool) {
+	switch text := r.PostForm.Get(name); {
+	case text == "1":
+		return true, true
+	case text == "0":
+		return false, true
+	case text == "" && !r.PostForm.Has(name):
+		return fallback, true
+	}
+	return false, false
 }

@@ -4,12 +4,32 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>Book Hoard</title>
+{{if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}}">
+{{end}}<title>Book Hoard</title>
+<link rel="icon" href="{{asset "dragon-32.webp"}}" type="image/webp" sizes="32x32">
+<meta name="theme-color" content="#5d3a5a" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1d1220" media="(prefers-color-scheme: dark)">
+<link rel="preload" href="/assets/font-instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{asset "case.css"}}">
 <link rel="stylesheet" href="{{asset "setup.css"}}">
 </head>
 <body>
-<main id="setup"></main>
+<main id="setup" data-state="{{.State}}">
+{{if eq .State "asked"}}<h1>An Admin has been told</h1>
+<p>You asked to join Book Hoard. An Admin will Approve or decline your Join request.</p>
+<p class="aside">This page changes by itself when they have.</p>
+{{else if eq .State "approving"}}<h1>Your library is being set up</h1>
+<p>An Admin Approved your Join request. Setting up takes a minute or two.</p>
+<p class="aside">The bookcase opens here by itself when it is done.</p>
+{{else if eq .State "declined"}}<h1>An Admin declined this request</h1>
+<p>Speak to an Admin if you think this is a mistake.</p>
+{{else}}<h1>Ask to join</h1>
+<p>You are signed in as {{.Name}}, but you are not a Reader of this Book Hoard yet. An Admin has to Approve you first.</p>
+<form method="post" action="/join">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<button class="btn" type="submit">Ask to join</button>
+</form>
+{{end}}</main>
 </body>
 </html>
 {{end}}

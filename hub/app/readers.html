@@ -5,12 +5,35 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>Readers</title>
+<link rel="icon" href="{{asset "dragon-32.webp"}}" type="image/webp" sizes="32x32">
+<meta name="theme-color" content="#5d3a5a" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1d1220" media="(prefers-color-scheme: dark)">
+<link rel="preload" href="/assets/font-instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{asset "case.css"}}">
 <link rel="stylesheet" href="{{asset "readers.css"}}">
 <script src="{{asset "readers.js"}}" defer></script>
 </head>
 <body>
-<main id="readers"></main>
+<main id="readers" data-csrf="{{.CSRF}}">
+<header>
+<a class="back" href="/">Bookcase</a>
+<h1>Readers</h1>
+</header>
+<p id="notice" role="status" hidden></p>
+<section aria-labelledby="h-requests">
+<h2 id="h-requests">Join requests</h2>
+<div id="requests" class="rows"></div>
+</section>
+<section id="setting" aria-labelledby="h-setting" hidden>
+<h2 id="h-setting">Being set up</h2>
+<div id="approving" class="rows"></div>
+</section>
+<section aria-labelledby="h-ready">
+<h2 id="h-ready">Readers</h2>
+<div id="ready" class="rows"></div>
+</section>
+<noscript><p class="none">This page needs scripts switched on.</p></noscript>
+</main>
 </body>
 </html>
 {{end}}
