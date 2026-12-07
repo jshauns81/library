@@ -168,6 +168,14 @@ const check = (where, ok, what) => { if (!ok) { failed++; console.log(`FAIL ${wh
       await page.locator('#pull .btn[data-act="get"]').click();
       await page.waitForTimeout(300);
       check(where, (await log()).some(l => l.route === '/case/ask'), 'asking did not reach /case/ask');
+      // a Reader at a limit is told so in the hub's words, and the Book is offered again
+      await set('limit=1'); await open(); await pull('h3');
+      await page.locator('#pull .btn[data-act="get"]').click();
+      await page.waitForSelector('#word.on', { timeout: 3000 }).catch(() => {});
+      check(where, await page.locator('#word').textContent().catch(() => '') === 'You can ask for 20 Books a day. Ask again tomorrow, or ask an Admin.',
+        `a Reader at a limit is told "${await page.locator('#word').textContent().catch(() => '')}"`);
+      check(where, (await log()).some(l => l.route === '/case/ask' && l.limited), 'the ask at a limit did not reach /case/ask');
+      await set('limit=0');
       await set('who=plain'); await open(); await pull('h3');
       check(where, await page.locator('#pull .btn[data-act="get"]').count() === 0, 'a Reader who may not ask is offered to');
 
