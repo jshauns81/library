@@ -15,7 +15,7 @@ Compose project `bookhoard-e2e`, with its own networks and named volumes, so it 
 |---|---|
 | 18101 | Book Hoard as `admin-reader`, an Admin |
 | 18102 | Book Hoard as `reader-one`, the existing Reader with accounts and progress in both Services |
-| 18103 | Book Hoard as `reader-two`, signed in but with no Service accounts yet |
+| 18103 | Book Hoard as `reader-two`, signed in but with no Service accounts until the pictures are taken |
 | 18104 | Book Hoard as `young-reader`, signed in but with no Service accounts yet |
 | 18105 | Book Hoard as `new-reader`, who has asked to join and waits to be Approved |
 | 18110 | The stand-in for the sign-on's admin API |
@@ -187,8 +187,9 @@ curl -s -H "Origin: $hub" -d csrf=<csrf> -d position=30 -d duration=180 -d at=$(
   $hub/api/listen/<item>/progress               # moves reader-one's place in Audiobookshelf
 ```
 
-`reader-two` (port 18103) has no Audiobookshelf key the hub can use and gets `409 no_account`. A Household Book asked for as
-`reader-one` answers 404, as Audiobookshelf does not let that Reader open it.
+`reader-two` (port 18103) gets `409 no_account` while they have no Audiobookshelf account, and `403 not_ready` once
+the pictures have left them part-way through set-up. A Household Book asked for as `reader-one` answers 404, as
+Audiobookshelf does not let that Reader open it.
 
 ## Screenshots
 
