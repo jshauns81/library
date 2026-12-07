@@ -12,8 +12,8 @@
 // Usage, in the pinned Playwright image as e2e/shots.sh runs it:
 //   PLAYWRIGHT=/tmp/node_modules/playwright-core node scripts/sharing-click-test.js
 //
-// PORT picks the loopback port (default 19450). SHOTS names a directory for
-// screenshots.
+// PORT picks the loopback port (default 19450). BROWSERS is "chromium" (the
+// default) or "webkit". SHOTS names a directory for screenshots.
 const playwright = require(process.env.PLAYWRIGHT || 'playwright-core');
 const path = require('path');
 const { start } = require('./sharing-stand-in.js');
@@ -27,7 +27,10 @@ const check = (where, ok, what) => { if (!ok) { failed++; console.log(`FAIL ${wh
 (async () => {
   const { server, origin, log } = await start(port);
   const set = q => fetch(`${origin}/stand-in/set?${q}`).then(r => r.json());
-  const browser = await playwright.chromium.launch({ executablePath: process.env.CHROMIUM || undefined, args: ['--no-sandbox'] });
+  // BROWSERS is "chromium" (the default) or "webkit": one browser a run.
+  const engine = (process.env.BROWSERS || 'chromium').trim();
+  if (engine !== 'chromium' && engine !== 'webkit') throw new Error(`unknown browser ${engine}`);
+  const browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.CHROMIUM || undefined, args: ['--no-sandbox'] } : {});
   try {
     for (const [name, viewport] of Object.entries(sizes)) for (const scheme of ['light', 'dark']) {
       const where = `${name}/${scheme}`;
