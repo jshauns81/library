@@ -127,7 +127,7 @@ function bookcase(origin) {
     book('b3', 'Notes on a Paper Engine', { num: '3', of: 3, series: 's1', e: 'have', pages: 120, read: there('book-8'), open: '8' }),
     // a Book the hub names no record for: Read stays the link
     book('b4', 'Winter Ledger', { author: 'Ines Sample', e: 'have', pages: 298, read: there('book-4') }),
-    book('b5', 'North of Nowhere', { author: 'Tomas Placeholder', e: 'have', pages: 260, read: there('book-9'), open: '9' })
+    book('b5', 'North of the Weir', { author: 'Tomas Placeholder', e: 'have', pages: 260, read: there('book-9'), open: '9' })
   ];
   return {
     books: Object.fromEntries(books.map(b => [b.id, b])),

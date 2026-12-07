@@ -330,8 +330,8 @@ func writeJSON(w http.ResponseWriter, value any) {
 // its folder, and 14 and 15 (Books 901 and 902) in one folder together.
 // Library 2 is reader-one's Personal library and holds 21.
 const (
-	fileWizard = "/books/Baum/Oz/Wizard/wizard.epub"
-	fileThird  = "/books/Baum/Oz/Third/third.epub"
+	fileWizard = "/books/Quill/Oz/Wizard/wizard.epub"
+	fileThird  = "/books/Quill/Oz/Third/third.epub"
 	fileLone   = "/books/Other/Lone/lone.epub"
 )
 
@@ -342,7 +342,7 @@ func shareFixture(t *testing.T) (*Server, *store.Store, *fakeServices) {
 	fake := &fakeServices{t: t, scans: true, nextID: 100, fail: make(map[string]int), now: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC),
 		absLibraries: []string{"lib-house", "lib-one"},
 		absItems: []*fakeABSItem{
-			{id: "oz-audio", library: "lib-house", folder: "Baum/Oz/Wizard", tags: []string{"Favourite"}},
+			{id: "oz-audio", library: "lib-house", folder: "Quill/Oz/Wizard", tags: []string{"Favourite"}},
 			{id: "lone-audio", library: "lib-house", folder: "Other/Lone"},
 			{id: "one-audio", library: "lib-one", folder: "Mine"},
 		},
