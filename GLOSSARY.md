@@ -16,17 +16,16 @@ _Avoid_: Owner, superuser
 **Join request**:
 A person's request to become a Reader, made on the sign-on's public page and waiting for an Admin.
 _Avoid_: Sign-up (as a noun for the record), registration, invite
-_Planned_: not built yet ([ADR 0019](docs/adr/0019-readers-ask-to-join.md)).
 
 **Approve**:
 An Admin accepting a Join request. It makes the person a Reader and sets them up in every Service.
 _Avoid_: Activate, provision (in page text)
-_Planned_: not built yet ([ADR 0019](docs/adr/0019-readers-ask-to-join.md)).
 
 **Decline**:
 An Admin refusing a Join request. Their sign-on user is removed, so they can ask again. It can also follow an Approve
-that stopped: the hub then takes away the sign-in, the users and the keys it made for the person, and leaves an
-account an Admin linked as it was.
+that stopped: the hub then takes away the sign-in, the users and the keys it made for the person. An account an Admin
+linked is not removed. It loses the key the hub made for it, and it keeps access to the Personal library the Approve
+made, which is not deleted.
 _Avoid_: Reject, deny, ban
 
 **Young Reader**:
@@ -39,7 +38,6 @@ _Avoid_: Child account, kid mode, restricted user
 A Reader's own library: one folder and one library in Grimmory and in Audiobookshelf that hold their own Books. It
 starts empty unless the Reader already had one.
 _Avoid_: Slice, quota, user library
-_Planned_: not built yet ([ADR 0019](docs/adr/0019-readers-ask-to-join.md)).
 
 **Household library**:
 A library in Grimmory or Audiobookshelf that an Admin marked as the household's on the Sharing page. Books are Shared
@@ -50,14 +48,12 @@ _Avoid_: Main library, shared library, default library
 A Book, Series or whole library an Admin lets a Reader open. A Book a Reader asked for is Shared with them when it
 arrives.
 _Avoid_: Granted, visible to
-_Planned_: not built yet ([ADR 0020](docs/adr/0020-the-hub-acts-as-the-reader.md)).
 
 **Share library**:
 A Grimmory library whose only folder is one Book's or one Series' folder inside the household library. Assigning it
 to a Reader is how that Book or Series is Shared in Grimmory. It holds second records of the same files, never
 copies.
 _Avoid_: Shared library (that is a whole library that is Shared), link library, mirror
-_Planned_: not built yet ([ADR 0023](docs/adr/0023-a-shared-ebook-is-a-share-library.md)).
 
 ## Services
 
@@ -153,8 +149,8 @@ A Format of a Book that is in the household library.
 _Avoid_: Have, in library, available
 
 **Here**:
-How the bookcase shows a Book that is Owned: a spine on its shelf. Once Personal libraries are built, a Book is here
-for a Reader when it is Owned in their Personal library or Shared with them.
+How the bookcase shows a Book that is Owned: a spine on its shelf. For a Reader the hub has set up, a Book is here
+when it is Owned in their Personal library or Shared with them.
 _Avoid_: Available, in stock
 
 **Saved**:
@@ -257,8 +253,8 @@ _Avoid_: History, archive
 
 **Notice**:
 A short message from Book Hoard to one Reader, or to the Admins together: a Book they asked for is here, something
-was Shared with them, their library is ready, or a person asks to join. Notices are listed on the bookcase, and are
-sent to a phone that asked to be told. One seen more than 90 days ago is forgotten.
+was Shared with them, their library is ready, a person asks to join, or a Reader asked for a Book the household
+already holds. Notices are listed on the bookcase, and are sent to a phone that asked to be told. One seen more than 90 days ago is forgotten.
 _Avoid_: Notification, alert, message, toast
 
 **Find**:
@@ -351,7 +347,8 @@ _Avoid_: Dismiss (in page text), cancel, delete
 
 **Ask for it**:
 A Reader who is not an Admin asking for a Book or a Series from the bookcase. LazyLibrarian looks for it as it does
-for Want this, and the Book is Shared with that Reader when it arrives.
+for Want this, and the Book is Shared with that Reader when it arrives. A Book the household already holds is not
+Shared by asking: the ask waits on the Sharing page for an Admin. A young Reader cannot ask.
 _Avoid_: Request, order, Want this (that is an Admin's)
 
 **Share** (the action):
@@ -367,8 +364,9 @@ _Avoid_: Subscribe, watch, track
 A Reader playing a Book's audiobook in the app's own player, from Audiobookshelf or from a Saved copy.
 
 **Read** (the button):
-A Reader opening a Book's ebook. It opens Grimmory today.
-_Planned_: in the app's own reader ([ADR 0021](docs/adr/0021-an-installable-web-app-with-its-own-player-and-reader.md)).
+A Reader opening a Book's ebook. For a Reader the hub has set up it opens an EPUB in the app's own reader, from
+Grimmory or from a Saved copy ([ADR 0025](docs/adr/0025-read-is-the-hubs-own-reader.md)). Any other Book, and any
+other Reader, opens Grimmory.
 
 **Save for offline**:
 A Reader keeping a Format of a Book on their device. **Remove** frees the space.
@@ -377,8 +375,3 @@ _Avoid_: Download, sync, cache
 **Joined audiobook**:
 An audiobook held as several MP3 files that the hub joins into one file so Listen can play it.
 _Avoid_: Merged, combined
-
-**Notices**:
-Messages an installed app shows a Reader: a Book they asked for is here, and for Admins a new Join request.
-_Avoid_: Notifications, alerts
-_Planned_: not built yet ([ADR 0019](docs/adr/0019-readers-ask-to-join.md)).
