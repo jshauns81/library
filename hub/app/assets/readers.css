@@ -13,7 +13,8 @@
 #readers h4{font:600 13px/1.3 var(--ui);color:var(--quiet);margin:0 0 2px}
 #readers p{margin:0;font:400 15px/1.45 var(--ui)}
 #readers .none{color:var(--quiet);padding:10px 0 2px}
-#readers article{padding:16px 0;border-top:1px solid var(--ghost-2);display:grid;gap:6px}
+/* one column no wider than the sheet: a long library name wraps its row and does not push the sheet's edge out */
+#readers article{padding:16px 0;border-top:1px solid var(--ghost-2);display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
 #readers .rows>article:last-child{padding-bottom:0}
 #readers .rows>article:first-child{border-top:0}
 #readers .who p{color:var(--quiet);overflow-wrap:anywhere}
