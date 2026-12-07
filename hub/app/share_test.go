@@ -33,6 +33,8 @@ type fakeABSItem struct {
 	tags                []string
 	// title is "Audiobook <id>" when it is empty.
 	title string
+	// explicit is Audiobookshelf's own mark on the Book.
+	explicit bool
 }
 
 type fakeABSUser struct {
@@ -136,7 +138,7 @@ func (f *fakeServices) abs(w http.ResponseWriter, r *http.Request) {
 		for _, item := range f.absItems {
 			if item.library == library {
 				results = append(results, map[string]any{"id": item.id, "libraryId": item.library, "relPath": item.folder,
-					"media": map[string]any{"tags": item.tags, "metadata": map[string]string{"title": cmp.Or(item.title, "Audiobook "+item.id), "authorName": "A Synthetic Author"}}})
+					"media": map[string]any{"tags": item.tags, "metadata": map[string]any{"title": cmp.Or(item.title, "Audiobook "+item.id), "authorName": "A Synthetic Author", "explicit": item.explicit}}})
 			}
 		}
 		writeJSON(w, map[string]any{"total": len(results), "results": results})

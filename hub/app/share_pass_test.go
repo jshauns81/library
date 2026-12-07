@@ -505,3 +505,79 @@ func TestABookTheHubHasNotMatchedIsSharedByItsCopy(t *testing.T) {
 		t.Errorf("shelves after the take = %q", got)
 	}
 }
+
+func TestAnExplicitAudiobookIsNeverHereForAYoungReader(t *testing.T) {
+	h, db, fake := shareFixture(t)
+	saveReader(t, db, store.ReaderRecord{Reader: "reader-two", State: store.ReaderReady, Young: true, ABSAccount: "reader-two", GrimmoryAccount: "reader-two"})
+	fake.absItems = append(fake.absItems, &fakeABSItem{id: "loud-audio", library: "lib-house", folder: "Other/Loud", explicit: true})
+	settle(t, h, fake)
+	s := h.sharing
+	house, two := s.libraryTag("lib-house"), s.readerTag("reader-two")
+	says := func(id int64) (string, string) {
+		t.Helper()
+		var view sharePageView
+		response := caseRequest(t, h, http.MethodGet, "/api/share?reader=reader-two", "test-admin", true, nil)
+		if err := json.Unmarshal(response.Body.Bytes(), &view); err != nil || response.Code != http.StatusOK {
+			t.Fatalf("the Reader's shares = %d %s", response.Code, response.Body)
+		}
+		for _, share := range view.Shares {
+			if share.ID == id {
+				return share.State, share.Say
+			}
+		}
+		t.Fatalf("share %d is not listed: %s", id, response.Body)
+		return "", ""
+	}
+	here := func() bool {
+		t.Helper()
+		copies, err := db.ReaderCopies(t.Context(), "reader-two", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return copies[[2]string{absID, "loud-audio"}]
+	}
+
+	// Shared by itself: Audiobookshelf would hide it, so it gets no tag, and nothing says it is here.
+	id := give(t, h, map[string]string{"reader": "reader-two", "kind": "book", "format": "audiobook", "book": "cabs:loud-audio"})
+	if wrote := pass(t, h, fake); len(wrote) != 0 {
+		t.Errorf("sharing an explicit Book with a young Reader wrote %v", wrote)
+	}
+	if item := itemsOf(t, db, id)["abs loud-audio"]; item.State != store.ShareItemFailed || item.Detail != shareWhyExplicit || item.ReaderItem != "" {
+		t.Errorf("item = %+v", item)
+	}
+	if state, say := says(id); state != store.ShareItemFailed || !strings.Contains(say, "young Reader") {
+		t.Errorf("the share says %q %q", state, say)
+	}
+	if here() || noticed(t, db, "reader-two", "shared", "share:"+strconv.FormatInt(id, 10)) {
+		t.Error("an explicit Book is here for a young Reader, or they were told it is")
+	}
+
+	// In a library Shared whole it stays hidden, and the rest is theirs and they are told.
+	take(t, h, id)
+	pass(t, h, fake)
+	whole := give(t, h, map[string]string{"reader": "reader-two", "kind": "library", "source": "abs", "library": "lib-house"})
+	equalCalls(t, "give the library", pass(t, h, fake), []string{userCall("user-two", false, []string{"lib-house"}, []string{house, two})})
+	items := itemsOf(t, db, whole)
+	if items["abs loud-audio"].Detail != shareWhyExplicit || items["abs oz-audio"].State != store.ShareItemApplied {
+		t.Errorf("the library's copies: %+v", items)
+	}
+	if state, say := says(whole); state != store.ShareItemApplied || say != "" {
+		t.Errorf("the library's share says %q %q", state, say)
+	}
+	if here() || !noticed(t, db, "reader-two", "shared", "share:"+strconv.FormatInt(whole, 10)) {
+		t.Error("the explicit Book is here, or the Reader was not told of the library")
+	}
+	take(t, h, whole)
+	pass(t, h, fake)
+
+	// No longer young: the same share opens the Book.
+	saveReader(t, db, store.ReaderRecord{Reader: "reader-two", State: store.ReaderReady, ABSAccount: "reader-two", GrimmoryAccount: "reader-two"})
+	id = give(t, h, map[string]string{"reader": "reader-two", "kind": "book", "format": "audiobook", "book": "cabs:loud-audio"})
+	equalCalls(t, "give when no longer young", pass(t, h, fake), []string{
+		tagsCall(tagsOf("loud-audio", house, two)),
+		userCall("user-two", true, []string{"lib-house"}, []string{two}),
+	})
+	if item := itemsOf(t, db, id)["abs loud-audio"]; item.State != store.ShareItemApplied || !here() {
+		t.Errorf("item = %+v, here = %v", item, here())
+	}
+}

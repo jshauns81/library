@@ -491,11 +491,15 @@ func (h *Server) shareEntry(ctx context.Context, world *shareWorld, share store.
 	default:
 		entry.Title, entry.Format = "Everything", ""
 	}
-	var failed, pending, applied int
+	var failed, pending, applied, hidden int
 	why := ""
 	for _, item := range world.items[share.ID] {
 		switch item.State {
 		case store.ShareItemFailed:
+			if item.Detail == shareWhyExplicit {
+				hidden++
+				continue
+			}
 			failed++
 			why = cmp.Or(why, item.Detail)
 		case store.ShareItemPending:
@@ -529,6 +533,8 @@ func (h *Server) shareEntry(ctx context.Context, world *shareWorld, share store.
 		entry.State, entry.Say = store.ShareItemPending, "Being Shared"
 	case applied > 0:
 		entry.State = store.ShareItemApplied // done: there is nothing to say
+	case hidden > 0:
+		entry.State, entry.Say = store.ShareItemFailed, "Not Shared: Audiobookshelf hides explicit Books from a young Reader"
 	case share.Kind == store.ShareBook:
 		entry.State, entry.Say = store.ShareItemPending, "Being Shared"
 	default:

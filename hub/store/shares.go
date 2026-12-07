@@ -31,6 +31,9 @@ type LibraryCopy struct {
 	Tags                                  []string
 	// Title and Author are what the Service calls the copy.
 	Title, Author string
+	// Explicit is Audiobookshelf's mark on an audiobook. Such a copy is
+	// never here for a young Reader.
+	Explicit bool
 }
 
 // ReplaceLibraryCopies keeps what one Service lists now, in place of what
@@ -54,9 +57,9 @@ func (s *Store) ReplaceLibraryCopies(ctx context.Context, source string, copies 
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO library_copies (source, item_id, library, folder, file, tags, seen_at, title, author) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO library_copies (source, item_id, library, folder, file, tags, seen_at, title, author, explicit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(source, item_id) DO NOTHING
-		`, source, copy.ItemID, copy.Library, copy.Folder, copy.File, string(packed), timeUnix(at), copy.Title, copy.Author); err != nil {
+		`, source, copy.ItemID, copy.Library, copy.Folder, copy.File, string(packed), timeUnix(at), copy.Title, copy.Author, copy.Explicit); err != nil {
 			return err
 		}
 	}
@@ -65,7 +68,7 @@ func (s *Store) ReplaceLibraryCopies(ctx context.Context, source string, copies 
 
 // LibraryCopies returns every copy the Services listed at the last sharing pass.
 func (s *Store) LibraryCopies(ctx context.Context) ([]LibraryCopy, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT source, item_id, library, folder, file, tags, title, author FROM library_copies ORDER BY source, item_id")
+	rows, err := s.db.QueryContext(ctx, "SELECT source, item_id, library, folder, file, tags, title, author, explicit FROM library_copies ORDER BY source, item_id")
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +77,7 @@ func (s *Store) LibraryCopies(ctx context.Context) ([]LibraryCopy, error) {
 	for rows.Next() {
 		var copy LibraryCopy
 		var tags string
-		if err := rows.Scan(&copy.Source, &copy.ItemID, &copy.Library, &copy.Folder, &copy.File, &tags, &copy.Title, &copy.Author); err != nil {
+		if err := rows.Scan(&copy.Source, &copy.ItemID, &copy.Library, &copy.Folder, &copy.File, &tags, &copy.Title, &copy.Author, &copy.Explicit); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(tags), &copy.Tags); err != nil {
