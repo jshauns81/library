@@ -119,7 +119,8 @@ function hello() {
         // another Reader on this device: the last one's places are not theirs, nor the Book that was open
         const other = who !== '';
         who = now; mem.set('hoard.listen.reader', who); recall(); drawSets();
-        if (other && S.item) quit();
+        // put down without a word: its place was the last Reader's, and must not be kept or sent as this one's
+        if (other && S.item) quit(true);
       }
       // the worker and the Saved Books go by what the hub says, not by what this device remembers
       if (now && window.hoardShell) window.hoardShell.reader(now);
@@ -297,8 +298,10 @@ function leave() {
   clearTimeout(pollTimer);
   if (S.state === 'ready') { remember(); push(S.item, ''); }
 }
-function quit() {
-  leave(); shut();
+/* silent: the Book is put down and its place neither kept nor sent */
+function quit(silent) {
+  if (silent) clearTimeout(pollTimer); else leave();
+  shut();
   turn++;
   S = blank(); M = null;
   hush();

@@ -311,6 +311,25 @@ async function once({ browser, browserName, server, origin, get, log, asked }) {
     await t.done();
   }
 
+  { // ── the sign-on changes Readers while a Book is open: its place is not kept or sent as the new Reader’s
+    const t = await phone('other'), { page, where, tab } = t;
+    await tab.click();
+    check(where, await t.state('ready') && await t.playing(240.2), 'the Book did not play');
+    await page.waitForTimeout(2500); // far enough that pausing has a place to send
+    await get('/stand-in/set?reader=reader-two&rotate=1');
+    const from = (await log()).length;
+    await t.tap('.l-bar [data-l="toggle"]');
+    check(where, await page.waitForFunction(() => true, null, { timeout: 100 }).then(async () => { for (let i = 0; i < 40; i++) { if ((await log()).slice(from).some(e => e.route === 'progress' && e.status === 403)) return true; await page.waitForTimeout(100); } return false; }), 'pausing sent no place with the old token, so nothing was tested');
+    const down = await page.waitForFunction(() => !document.body.classList.contains('listening'), null, { timeout: 8000 }).then(() => true, () => false);
+    check(where, down, 'the last Reader’s Book stayed open for the next Reader');
+    await page.waitForTimeout(800);
+    const taken = (await log()).slice(from).filter(e => e.route === 'progress' && e.status === 200);
+    check(where, taken.length === 0, `the last Reader’s place was sent as the next Reader’s: ${JSON.stringify(taken)}`);
+    const theirs = await page.evaluate(() => localStorage.getItem('hoard.listen.at:reader-two') || '{}');
+    check(where, !theirs.includes('item-ready'), `the last Reader’s place was kept as the next Reader’s: ${theirs}`);
+    await t.done();
+  }
+
   { // ── what the device keeps is one Reader’s: the worker answers for no other, and another Reader starts clean
     const t = await phone('readers'), { page, where, tab } = t;
     if (t.canSave) {
