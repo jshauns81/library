@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jshauns81/library/hub/adapters"
+	"github.com/jshauns81/library/hub/poll"
 	"github.com/jshauns81/library/hub/store"
 )
 
@@ -252,5 +254,38 @@ func TestAReadersCaseHoldsNoBookOutsideTheirLibrariesAndShares(t *testing.T) {
 		if strings.Contains(response.Body.String(), secret) {
 			t.Errorf("the case carries %q", secret)
 		}
+	}
+}
+
+func TestAPartReadBookLeavesTheCaseWhenItIsUnShared(t *testing.T) {
+	h, _, fake, _ := accessFixture(t)
+	id := give(t, h, map[string]string{"reader": "reader-two", "kind": "book", "format": "audiobook", "book": "h101"})
+	pass(t, h, fake)
+	// Audiobookshelf lists reader-two's place in the Book, and goes on
+	// listing it after the Book is un-shared.
+	now, fraction := time.Now(), 0.4
+	h.poller.Seed(absID, poll.Snapshot{UpdatedAt: now, Data: adapters.Data{Readers: []adapters.Reader{
+		{Username: "reader-two", Items: []adapters.Item{{ID: "oz-audio", Title: "The Wonderful Wizard of Oz", Kind: "Audiobook", Time: now, Progress: &fraction}}},
+	}}})
+	book := caseModel(t, h, "reader-two", false).Books["h101"]
+	if book == nil || book.Reading == 0 || book.Audio != caseHave || book.Listen == "" {
+		t.Fatalf("the Shared Book being read: %+v", book)
+	}
+	take(t, h, id)
+	view := caseModel(t, h, "reader-two", false)
+	for id, book := range view.Books {
+		if book.Reading != 0 || book.Audio != caseNone || book.Listen != "" || book.Play != "" {
+			t.Errorf("%s still stands as being read after the take: %+v", id, book)
+		}
+	}
+	if view.Current != "" {
+		t.Errorf("the Reader is still in %s", view.Current)
+	}
+	// An Admin and a Reader the hub never set up keep every place they have.
+	h.poller.Seed(absID, poll.Snapshot{UpdatedAt: now, Data: adapters.Data{Readers: []adapters.Reader{
+		{Username: "reader-nine", Items: []adapters.Item{{ID: "oz-audio", Title: "The Wonderful Wizard of Oz", Kind: "Audiobook", Time: now, Progress: &fraction}}},
+	}}})
+	if book := caseModel(t, h, "reader-nine", false).Books["h101"]; book == nil || book.Reading == 0 {
+		t.Errorf("a Reader the hub never set up lost their place: %+v", book)
 	}
 }
