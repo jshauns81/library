@@ -23,6 +23,17 @@ An Admin accepting a Join request. It makes the person a Reader and sets them up
 _Avoid_: Activate, provision (in page text)
 _Planned_: not built yet ([ADR 0019](docs/adr/0019-readers-ask-to-join.md)).
 
+**Decline**:
+An Admin refusing a Join request. Nothing was made for the person in any Service, and their sign-on user is removed,
+so they can ask again.
+_Avoid_: Reject, deny, ban
+
+**Young Reader**:
+A Reader an Admin has marked as young. Audiobookshelf hides Books marked explicit from them, they get no Personal
+library unless the Admin gives one, and they cannot ask for Books. Grimmory has no such mark, so there the limit is
+only what is Shared.
+_Avoid_: Child account, kid mode, restricted user
+
 **Personal library**:
 A Reader's own library: one folder and one library in Grimmory and in Audiobookshelf that hold their own Books. It
 starts empty unless the Reader already had one.
@@ -238,6 +249,12 @@ _Avoid_: Dashboard, feed
 The stack of a Reader's Read Books on the bookcase, under the dragon.
 _Avoid_: History, archive
 
+**Notice**:
+A short message from Book Hoard to one Reader, or to the Admins together: a Book they asked for is here, something
+was Shared with them, their library is ready, or a person asks to join. Notices are listed on the bookcase, and are
+sent to a phone that asked to be told. One seen more than 90 days ago is forgotten.
+_Avoid_: Notification, alert, message, toast
+
 **Find**:
 The search on the bookcase's empty shelf. It looks for a Series to visit, or in Book mode for single Books, such as
 one outside any Series.
@@ -325,6 +342,16 @@ _Avoid_: Retry (in page text), refresh
 An Admin telling LazyLibrarian from the Bookcase to stop looking for the Wanted Formats of a Book. It ends their
 Journeys, and the Keeper never wants them again by itself.
 _Avoid_: Dismiss (in page text), cancel, delete
+
+**Ask for it**:
+A Reader who is not an Admin asking for a Book or a Series from the bookcase. LazyLibrarian looks for it as it does
+for Want this, and the Book is Shared with that Reader when it arrives.
+_Avoid_: Request, order, Want this (that is an Admin's)
+
+**Share** (the action):
+An Admin making a Book, a Series, a whole library or everything Shared with a Reader. **Stop sharing** ends it: the
+Book leaves the Reader's bookcase and their place in it is kept.
+_Avoid_: Grant, give access, unshare (in page text), revoke
 
 **Follow**:
 Adding a Series to the Followed series: by an Admin, or automatically when a Reader starts one of its Books.
