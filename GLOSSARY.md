@@ -25,8 +25,8 @@ _Planned_: not built yet ([ADR 0019](docs/adr/0019-readers-ask-to-join.md)).
 
 **Decline**:
 An Admin refusing a Join request. Their sign-on user is removed, so they can ask again. It can also follow an Approve
-that stopped: the hub then takes away the users, libraries and keys it made for the person, and leaves an account an
-Admin linked as it was.
+that stopped: the hub then takes away the sign-in, the users and the keys it made for the person, and leaves an
+account an Admin linked as it was.
 _Avoid_: Reject, deny, ban
 
 **Young Reader**:
