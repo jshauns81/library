@@ -6,6 +6,7 @@ importScripts('/assets/sw-saved.js');
      /assets/font-*  kept, and fetched again behind the answer
      /covers/*       kept, and fetched again behind the answer
      /               from the network; the kept copy only when the network fails
+                     or a proxy answers 502, 503 or 504 for a hub it cannot reach
    A redirect to the sign-on goes back to the browser untouched. /api/*, POSTs
    and every other page are never handled here. The line above adds the part
    that answers for Saved Books.
@@ -141,13 +142,22 @@ async function keptThenFresh(event, name, isKind, most) {
 }
 
 async function home(event) {
+  const keptCopy = async () => {
+    const kept = await (await caches.open(SHELL)).match(HOME), whose = await self.hoardReader();
+    return kept && whose && kept.headers.get(WHOSE) === whose ? kept : null;
+  };
   let response;
   try {
     response = await fetch(event.request);
   } catch (error) {
-    const kept = await (await caches.open(SHELL)).match(HOME), whose = await self.hoardReader();
-    if (kept && whose && kept.headers.get(WHOSE) === whose) return kept;
+    const kept = await keptCopy();
+    if (kept) return kept;
     throw error;
+  }
+  // A proxy in front of a hub that is stopped answers for it. That is no connection too.
+  if (response.status === 502 || response.status === 503 || response.status === 504) {
+    const kept = await keptCopy();
+    if (kept) return kept;
   }
   // Whose bookcase this is, the page it becomes will say. Until then it is set aside,
   // and the kept one stays as it was.

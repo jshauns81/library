@@ -33,9 +33,11 @@ const front = `http://127.0.0.1:${frontPort}`;
 const SIGN_ON = '/sign-on-stand-in';
 
 // ───────── the sign-on stand-in ─────────
-const door = { reader: 'reader-one', lapsed: false, page: false, dark: false };
+const door = { reader: 'reader-one', lapsed: false, page: false, dark: false, gone: false };
 const proxy = http.createServer((req, res) => {
   if (door.dark) { req.socket.destroy(); return; }
+  // a proxy whose hub is stopped still answers, with its own page
+  if (door.gone && !req.url.startsWith('/assets/')) { res.writeHead(502, { 'Content-Type': 'text/html' }); res.end('<h1>502 Bad Gateway</h1>'); return; }
   if (req.url === SIGN_ON) { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<!doctype html><title>Sign-on stand-in</title><h1 id="sign-on">Sign in</h1>'); return; }
   // like the sign-on proxy: static files need no session, everything else does
   if (door.lapsed && !req.url.startsWith('/assets/')) { res.writeHead(302, { Location: SIGN_ON }); res.end(); return; }
@@ -88,6 +90,13 @@ async function shell(browser) {
   await other.close();
   door.dark = false;
 
+  // the hub stopped behind its proxy: the proxy's 502 is no bookcase either
+  door.gone = true;
+  await page.reload();
+  check(await page.evaluate(() => { const c = document.getElementById('case'); return !!c && c.dataset.case; }) === live, 'with the hub stopped behind its proxy the kept bookcase opens');
+  check(await kept(page), 'the proxy\'s 502 page did not replace the kept bookcase');
+  door.gone = false;
+
   // lapsed: the redirect to the sign-on goes through, and the kept copy stays
   door.lapsed = true;
   await page.goto(front + '/');
@@ -115,7 +124,7 @@ async function shell(browser) {
   await page.reload();
   await until(page, async () => { const r = await (await caches.open('shell-v1')).match('/'); return !!r && r.headers.get('X-Hoard-Reader') === 'reader-two'; }, null, 'the device notices the other Reader');
   await until(page, async () => !(await caches.has('saved-audio-v1')), null, "the other Reader does not inherit the last Reader's Saved Books");
-  check(await page.evaluate(async () => !(await indexedDB.databases()).some((d) => d.name === 'hoard.saved')), 'the list of Saved Books is gone too');
+  await until(page, async () => !(await indexedDB.databases()).some((d) => d.name === 'hoard.saved'), null, 'the list of Saved Books is gone too');
   check(await kept(page) && await whose(page) === 'reader-two', "the other Reader's bookcase is kept in its place");
   door.reader = 'reader-one';
 
