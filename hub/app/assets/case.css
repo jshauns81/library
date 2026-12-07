@@ -14,6 +14,8 @@
   --ink:#1c1a22; --quiet:#5d6468; --ghost:rgba(28,26,34,.42); --ghost-2:rgba(28,26,34,.2);
   --paper:#fbfaf6; --gold:#e2a91f; --gold-ink:#2a1d00; --ember:#f0491c;
   --shade:rgba(24,14,28,.34); --veil:rgba(40,22,40,.5); --dim:1; --edge:transparent; --lift:0%;
+  /* one light, above and a little left: --hi is where it lands, --lo and --fall where it does not */
+  --hi:rgba(255,255,255,.55); --lo:rgba(24,14,28,.09); --fall:rgba(24,14,28,.13); --glow:26%;
   --row:168px; --board:11px;
   /* every cover is one portrait shape, whatever the image behind it (ADR 0022) */
   --cover:2/3;
@@ -26,6 +28,7 @@
     --ink:#eeeae2; --quiet:#a2a4aa; --ghost:rgba(238,234,226,.42); --ghost-2:rgba(238,234,226,.18);
     --paper:#26272d; --gold:#eab33a; --gold-ink:#231800; --ember:#ff5a2a;
     --shade:rgba(0,0,0,.6); --veil:rgba(8,4,10,.62); --dim:.9; --edge:rgba(255,255,255,.13); --lift:16%;
+    --hi:rgba(255,255,255,.1); --lo:rgba(0,0,0,.34); --fall:rgba(0,0,0,.42); --glow:20%;
   }
 }
 :root[data-theme="dark"]{
@@ -34,10 +37,12 @@
   --ink:#eeeae2; --quiet:#a2a4aa; --ghost:rgba(238,234,226,.42); --ghost-2:rgba(238,234,226,.18);
   --paper:#26272d; --gold:#eab33a; --gold-ink:#231800; --ember:#ff5a2a;
   --shade:rgba(0,0,0,.6); --veil:rgba(8,4,10,.62); --dim:.9; --edge:rgba(255,255,255,.13); --lift:16%;
+    --hi:rgba(255,255,255,.1); --lo:rgba(0,0,0,.34); --fall:rgba(0,0,0,.42); --glow:20%;
 }
+::selection{background:var(--gold);color:var(--gold-ink)}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--wall);color:var(--ink);font-family:var(--ui);overflow-x:hidden;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:radial-gradient(130% 70% at 50% 0,color-mix(in srgb,var(--wall),#fff 9%),var(--wall) 60%,var(--wall-2)) fixed;color:var(--ink);font-family:var(--ui);overflow-x:hidden;-webkit-tap-highlight-color:transparent}
 a{color:inherit;text-decoration:none}
 button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
 :focus-visible{outline:2.5px solid var(--gold);outline-offset:2px}
@@ -45,15 +50,19 @@ svg{display:block}
 
 /* ───────── the case ───────── */
 #case{position:relative;display:flex;flex-direction:column;border:solid var(--case);border-width:0 8px 14px}
-.bay{position:relative;height:var(--row);background:var(--back);border-bottom:var(--board) solid var(--case);box-shadow:inset 0 -2px 0 var(--case-edge),inset 0 7px 0 var(--back-2)}
+.bay{position:relative;height:var(--row);background:linear-gradient(var(--fall) 7px,transparent 58px),linear-gradient(90deg,var(--lo),transparent 34px calc(100% - 34px),var(--lo)),var(--back);border-bottom:var(--board) solid var(--case);box-shadow:inset 0 -2px 0 var(--case-edge),inset 0 7px 0 var(--back-2)}
+.bay::after{content:"";position:absolute;left:0;right:0;bottom:calc(0px - var(--board));height:var(--board);background:linear-gradient(var(--hi),transparent 28%,transparent 55%,var(--lo));pointer-events:none}
+#find::after{display:none}
 .run{position:absolute;inset:0 0 calc(0px - var(--board)) 0;display:flex;align-items:flex-end;overflow-x:auto;overflow-y:hidden;padding:0 12px var(--board) 0;scrollbar-width:none;gap:1px}
 .run::-webkit-scrollbar,.vrow::-webkit-scrollbar{display:none}
-.end{position:sticky;left:0;z-index:4;flex:none;align-self:flex-end;width:22px;height:62%;margin-right:6px;background:var(--case);border-radius:0 3px 0 0;box-shadow:inset -2px 0 0 var(--case-edge);display:flex;align-items:center;justify-content:center}
+.end{position:sticky;left:0;z-index:4;flex:none;align-self:flex-end;width:22px;height:62%;margin-right:6px;background:linear-gradient(90deg,var(--hi),transparent 30%,var(--lo)),var(--case);border-radius:0 3px 0 0;box-shadow:inset -2px 0 0 var(--case-edge);display:flex;align-items:center;justify-content:center}
 .end span{writing-mode:vertical-rl;transform:rotate(180deg);font:500 10.5px/1 var(--ui);letter-spacing:.04em;color:var(--quiet);white-space:nowrap}
 .end:empty{width:8px;height:30%}
 
 /* ───────── spines ───────── */
-.sp{position:relative;flex:none;width:var(--w);height:var(--h);background:var(--c);color:var(--f);border-radius:2px 2px 0 0;display:flex;flex-direction:column;align-items:center;padding:7px 0 6px;filter:brightness(var(--dim));transition:transform .18s ease;box-shadow:inset 0 0 0 1px var(--edge)}
+.sp{position:relative;flex:none;width:var(--w);height:var(--h);background:var(--c);color:var(--f);border-radius:2px 2px 0 0;display:flex;flex-direction:column;align-items:center;padding:7px 0 6px;filter:brightness(var(--dim));transition:transform .18s ease;box-shadow:inset 0 0 0 1px var(--edge),inset 0 1px 0 rgba(255,255,255,.22),3px 0 5px -2px var(--shade);--round:linear-gradient(90deg,rgba(0,0,0,.24),rgba(255,255,255,.16) 13%,rgba(255,255,255,0) 40%,rgba(0,0,0,0) 68%,rgba(0,0,0,.22));background-image:var(--round)}
+/* a band of colour bends with the back it is printed on */
+.f1::before,.f2::after,.f3::before,.f5::after,.fx.d0::before,.fx.d2::before{background-image:var(--round)}
 .sp .t{flex:1;min-height:0;width:100%;writing-mode:vertical-rl;display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.02;white-space:nowrap;overflow:hidden;font-size:12px}
 .sp.wide .t{white-space:normal;text-wrap:balance}
 .sp .n{font-style:normal;font-size:10px;line-height:1;margin-bottom:5px;flex:none}
@@ -169,13 +178,14 @@ svg{display:block}
 
 /* ───────── a book he is in ───────── */
 .face{position:relative;flex:none;height:90%;aspect-ratio:var(--cover);min-width:0;min-height:0;margin:0 52px 0 7px;z-index:3}
-.face .cv{position:absolute;inset:0;display:block;width:100%;height:100%;border-radius:2px 3px 3px 2px;overflow:hidden;box-shadow:0 9px 14px -5px var(--shade),0 1px 2px var(--shade);background:var(--c)}
+.face .cv{position:absolute;inset:0;display:block;width:100%;height:100%;border-radius:2px 3px 3px 2px;overflow:hidden;box-shadow:0 1px 1px var(--shade),0 9px 14px -5px var(--shade),0 20px 26px -16px var(--shade);background:var(--c)}
+.face .cv::after,.p-cv::after{content:"";position:absolute;inset:0;z-index:3;pointer-events:none;border-radius:inherit;background:linear-gradient(90deg,rgba(0,0,0,.3),rgba(0,0,0,.05) 2.4%,rgba(255,255,255,.24) 4.4%,rgba(255,255,255,0) 8.5%,rgba(0,0,0,0) 62%,rgba(0,0,0,.12));box-shadow:inset 0 0 0 1px rgba(255,255,255,.09)}
 .art{position:absolute;inset:0;z-index:2;width:100%;height:100%;object-fit:cover;object-position:50% 50%;display:block;opacity:0;transition:opacity .28s ease;filter:brightness(var(--dim))}
 .art.ok{opacity:1}
 .art.had{transition:none}
 /* the Reader's place: a three-quarter ring around the number. The dark disc is the same in both themes so the gold
    arc and the number hold their contrast over any cover */
-.gauge{position:absolute;z-index:4;right:7px;bottom:7px;width:44px;height:44px;border-radius:50%;background:rgba(22,20,27,.88);box-shadow:0 2px 6px -1px var(--shade);display:grid;place-items:center;pointer-events:none;color:#fff}
+.gauge{position:absolute;z-index:4;right:7px;bottom:7px;width:44px;height:44px;border-radius:50%;background:radial-gradient(circle at 34% 26%,rgba(52,48,60,.94),rgba(18,16,23,.94) 70%);box-shadow:0 1px 1px rgba(0,0,0,.4),0 5px 9px -3px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.14);display:grid;place-items:center;pointer-events:none;color:#fff}
 .gauge svg{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke-width:3.4;stroke-linecap:round}
 .gauge .g-tr{stroke:rgba(255,255,255,.24)}
 .gauge .g-ar{stroke:var(--gold)}
@@ -188,7 +198,7 @@ svg{display:block}
 .sp .gauge{font-size:10px}.sp .gauge b i{display:none}
 .face .tabs{position:absolute;left:100%;bottom:14px;display:flex;flex-direction:column;gap:5px}
 .tab{width:46px;height:46px;border-radius:0 8px 8px 0;background:var(--case);color:var(--quiet);display:flex;align-items:center;justify-content:center;gap:9px;box-shadow:0 2px 4px -1px var(--shade)}
-.tab.on{background:var(--gold);color:var(--gold-ink)}
+.tab.on,.btn.gold{background:linear-gradient(rgba(255,255,255,.3),rgba(255,255,255,0) 46%,rgba(0,0,0,.1)),var(--gold);color:var(--gold-ink);box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 5px 9px -4px var(--shade)}
 .tab svg{width:20px;height:20px}
 .tab.go{animation:pop .5s ease}
 .tab.not{background:none;box-shadow:none;border:1.5px dashed var(--ghost);border-left:0;color:var(--ghost);position:relative;overflow:hidden}
@@ -210,7 +220,7 @@ svg{display:block}
 .tall .run{padding-right:2px}
 .tall .rest.pre:empty{display:none}
 .face.big{height:auto;width:min(calc(352px*var(--cover)),62vw);margin:0 0 0 3px;transform:translateY(7px)}
-.face.big .cv{box-shadow:0 16px 22px -8px var(--shade),0 2px 3px var(--shade)}
+.face.big .cv{box-shadow:0 2px 3px var(--shade),0 16px 22px -8px var(--shade),0 34px 40px -26px var(--shade)}
 .face.big .gauge{width:58px;height:58px;right:10px;bottom:12px}
 .tall .side{flex:none;align-self:stretch;display:flex;flex-direction:column;justify-content:space-between;min-width:84px}
 .now{padding-top:56px}
@@ -223,8 +233,8 @@ svg{display:block}
 
 /* fallback cover */
 .fcw{container-type:inline-size;width:100%;height:100%;display:block}
-.fc{width:100%;height:100%;background:var(--c);color:var(--f);display:flex;flex-direction:column;padding:11cqw 10cqw 9cqw;position:relative;text-align:left}
-.fc::before{content:"";position:absolute;left:0;right:0;bottom:22cqw;height:2.5cqw;background:var(--k)}
+.fc{width:100%;height:100%;background:repeating-linear-gradient(0deg,rgba(255,255,255,.028) 0 1px,transparent 1px 3px),repeating-linear-gradient(90deg,rgba(0,0,0,.03) 0 1px,transparent 1px 3px),radial-gradient(120% 85% at 28% 14%,rgba(255,255,255,.2),transparent 62%),linear-gradient(165deg,transparent 52%,rgba(0,0,0,.2)),var(--c);color:var(--f);display:flex;flex-direction:column;padding:13cqw 11cqw 11cqw 13cqw;position:relative;text-align:left;outline:.7cqw solid color-mix(in srgb,var(--k) 62%,transparent);outline-offset:-5.2cqw}
+.fc::before{content:"";position:absolute;left:5.2cqw;right:5.2cqw;bottom:22cqw;height:2.5cqw;background:var(--k)}
 .fc::after{content:"";position:absolute;right:-22cqw;top:38%;width:78cqw;height:78cqw;border-radius:50%;border:2.5cqw solid var(--k);opacity:.28}
 .fc b{flex:none;font:700 15cqw/1 "Cormorant Garamond",serif;color:var(--k);height:17cqw}
 .fc .ft{position:relative;z-index:1;font-size:max(11px,calc(19cqw*var(--z,1)));line-height:1;text-wrap:balance;font-family:"Cormorant Garamond",serif;font-weight:700;overflow-wrap:break-word;hyphens:none}
@@ -249,7 +259,7 @@ svg{display:block}
 #lair{position:relative;background:var(--wall);margin:0 -8px;padding-top:14px;border-bottom:12px solid var(--case);box-shadow:inset 0 -2px 0 var(--case-edge);display:flex;flex-direction:column;align-items:center;justify-content:flex-end}
 #dragon{width:auto;height:118px;display:block;filter:drop-shadow(0 5px 5px rgba(0,0,0,.28)) brightness(var(--dim));user-select:none;-webkit-user-drag:none;transition:height .3s ease}
 #pile{display:flex;flex-direction:column;align-items:center;padding-bottom:7px}
-.flat{flex:none;height:23px;width:var(--w);background:color-mix(in srgb,var(--c),#fff var(--lift));color:var(--f);border-radius:2px;display:flex;align-items:center;padding:0 12px;position:relative;margin-left:var(--x);filter:brightness(var(--dim));box-shadow:inset 9px 0 0 -4px var(--k),inset 0 0 0 1px var(--edge)}
+.flat{flex:none;height:23px;width:var(--w);background:color-mix(in srgb,var(--c),#fff var(--lift));color:var(--f);border-radius:2px;display:flex;align-items:center;padding:0 12px;position:relative;margin-left:var(--x);filter:brightness(var(--dim));background-image:linear-gradient(rgba(255,255,255,.2),rgba(255,255,255,0) 42%,rgba(0,0,0,.22));box-shadow:inset 9px 0 0 -4px var(--k),inset 0 0 0 1px var(--edge),0 3px 4px -2px var(--shade)}
 .flat .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11.5px;text-align:center;line-height:1}
 .flat.f0 .t{font-family:"Cormorant Garamond",serif;font-weight:700;font-size:14px}
 .flat.f1 .t{font-family:"Vollkorn SC",serif;font-weight:600}
@@ -265,6 +275,8 @@ svg{display:block}
 #older.shut{width:44px;height:26px;justify-content:center;color:#efe6ee;opacity:.8}
 #older.shut svg{width:16px;height:16px}
 #perch{position:relative;z-index:2;margin-bottom:-5px}
+/* the hoard gives off its own light */
+#perch::before{content:"";position:absolute;inset:-16% -34% -8%;z-index:-1;background:radial-gradient(closest-side,color-mix(in srgb,var(--gold) var(--glow),transparent),transparent);pointer-events:none}
 #ember{position:absolute;right:-30px;top:17%;width:44px;height:44px;display:grid;place-items:center;color:var(--ember);z-index:3}
 #ember svg{width:24px;height:24px;filter:drop-shadow(0 0 7px var(--ember));animation:glow 2.4s ease-in-out infinite}
 #ember[hidden]{display:none}
@@ -322,7 +334,6 @@ svg{display:block}
 .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;align-items:center}
 .btn{height:46px;padding:0 18px;border-radius:23px;display:inline-flex;align-items:center;gap:9px;font:600 15.5px/1 var(--ui);background:var(--ink);color:var(--paper);transition:transform .12s ease}
 .btn:active{transform:scale(.96)}
-.btn.gold{background:var(--gold);color:var(--gold-ink)}
 .btn.line{background:none;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--ghost)}
 .btn svg{width:20px;height:20px}
 .mk{height:46px;min-width:46px;padding:0 13px;border-radius:23px;display:inline-flex;align-items:center;gap:8px;color:var(--ghost);border:1.5px dashed var(--ghost);font:600 14px var(--ui);position:relative;overflow:hidden}
@@ -349,7 +360,7 @@ svg{display:block}
 .bay.lit{border-bottom-color:var(--gold)}
 .bay.lit .end{background:var(--gold);box-shadow:none}
 .bay.lit .end span{color:var(--gold-ink);font-weight:600}
-.getall{flex:none;align-self:center;position:sticky;right:0;width:46px;height:46px;margin-left:12px;border-radius:50%;background:var(--gold);color:var(--gold-ink);display:grid;place-items:center;box-shadow:0 3px 8px -2px var(--shade);transition:transform .12s ease}
+.getall{flex:none;align-self:center;position:sticky;right:0;width:46px;height:46px;margin-left:12px;border-radius:50%;background:linear-gradient(rgba(255,255,255,.3),rgba(255,255,255,0) 46%,rgba(0,0,0,.1)),var(--gold);color:var(--gold-ink);display:grid;place-items:center;box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 5px 9px -4px var(--shade);transition:transform .12s ease}
 .getall svg{width:20px;height:20px}
 .getall:active{transform:scale(.92)}
 .vrow .slot{flex:none;align-self:flex-end;width:30px;height:74%;margin-right:5px;border:1.5px dashed var(--ghost-2);border-bottom:0;border-radius:2px 2px 0 0}
@@ -370,8 +381,8 @@ svg{display:block}
 /* ───────── desktop: the whole wall ───────── */
 @media (min-width:900px){
   :root{--board:12px}
-  body{height:100vh;min-height:640px;display:grid;place-items:center;overflow:hidden;background:linear-gradient(var(--wall) 0 calc(100% - 26px),var(--wall-2) 0)}
-  #case{width:min(1396px,calc(100vw - 44px));height:min(calc(100vh - 44px),900px);display:grid;grid-template-columns:repeat(48,1fr);grid-template-rows:repeat(3,minmax(0,1fr)) var(--find);border-width:12px 12px 16px;gap:0;box-shadow:0 14px 0 -4px rgba(0,0,0,.16);transition:grid-template-rows .32s cubic-bezier(.3,.8,.3,1)}
+  body{height:100vh;min-height:640px;display:grid;place-items:center;overflow:hidden;background:radial-gradient(70% 60% at 50% 34%,color-mix(in srgb,var(--wall),#fff 10%),transparent 72%),linear-gradient(var(--wall) 0 calc(100% - 26px),var(--wall-2) 0)}
+  #case{width:min(1396px,calc(100vw - 44px));height:min(calc(100vh - 44px),900px);display:grid;grid-template-columns:repeat(48,1fr);grid-template-rows:repeat(3,minmax(0,1fr)) var(--find);border-width:12px 12px 16px;gap:0;box-shadow:0 2px 3px rgba(0,0,0,.2),0 30px 34px -20px rgba(0,0,0,.5);transition:grid-template-rows .32s cubic-bezier(.3,.8,.3,1)}
   #case{--find:66px}
   #case.squeeze{--find:232px}
   #case.nt{transition:none}
@@ -415,7 +426,7 @@ svg{display:block}
   .now .tab:not(.on){width:56px;border-radius:8px}
   .now .tab.on ~ .tab.on{border-radius:8px}
   /* the lair is a bay of the case */
-  #lair{margin:0;padding:0 0 2px;background:var(--back);border-bottom:12px solid var(--case);border-left:12px solid var(--case);box-shadow:inset 0 -2px 0 var(--case-edge),inset 0 7px 0 var(--back-2);overflow:hidden}
+  #lair{margin:0;padding:0 0 2px;background:linear-gradient(var(--fall) 7px,transparent 58px),linear-gradient(90deg,var(--lo),transparent 34px calc(100% - 34px),var(--lo)),var(--back);border-bottom:12px solid var(--case);border-left:12px solid var(--case);box-shadow:inset 0 -2px 0 var(--case-edge),inset 0 7px 0 var(--back-2);overflow:hidden}
   #dragon{height:min(268px,30vh)}
   @media (min-resolution:1.5dppx){#dragon{height:min(189px,30vh)}}
   #lair.open #pile{max-height:none}
