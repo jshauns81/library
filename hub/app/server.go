@@ -69,7 +69,7 @@ func assetURL(name string) (string, error) {
 	return path + "?v=" + version, nil
 }
 
-const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; media-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; media-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 var page = template.Must(template.Must(template.Must(template.New("hub").Funcs(template.FuncMap{
 	"asset":      assetURL,
@@ -104,12 +104,19 @@ type Server struct {
 	shelf         caseMemory
 	covers        *coverShelf
 	listen        *listenHub
-	csrfKey       [32]byte
-	stop          context.CancelFunc
-	run           context.Context
-	closing       sync.Mutex
-	closed        bool
-	workers       sync.WaitGroup
+	// vault seals what the hub keeps to act as a Reader; nil without HUB_SECRET_KEY.
+	vault *vault
+	// Each of these is nil while its part is off.
+	join    *joinHub
+	sharing *shareHub
+	notices *noticeHub
+	read    *readHub
+	csrfKey [32]byte
+	stop    context.CancelFunc
+	run     context.Context
+	closing sync.Mutex
+	closed  bool
+	workers sync.WaitGroup
 }
 
 func (h *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -139,6 +146,9 @@ func (h *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost && !publicPath && !h.validPost(w, r, who) {
 		return
 	}
+	if h.serveGate(w, r, who, path) {
+		return
+	}
 	if strings.HasPrefix(path, "/matches/") {
 		h.serveMatchAction(w, r, who)
 		return
@@ -165,6 +175,23 @@ func (h *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if path == "/trial" || path == "/api/trial" {
 		h.serveTrial(w, r, who)
+		return
+	}
+	switch {
+	case path == "/readers" || strings.HasPrefix(path, "/readers/") || path == "/api/readers" || path == "/join" || path == "/api/setup":
+		h.serveReaders(w, r, who)
+		return
+	case path == "/api/share" || strings.HasPrefix(path, "/share/"):
+		h.serveShare(w, r, who)
+		return
+	case path == "/case/ask" || path == "/case/ask-series":
+		h.serveAsk(w, r, who)
+		return
+	case path == "/api/notices" || strings.HasPrefix(path, "/notices/"):
+		h.serveNotices(w, r, who)
+		return
+	case path == "/api/read" || strings.HasPrefix(path, "/api/read/"):
+		h.serveRead(w, r, who)
 		return
 	}
 	if strings.HasPrefix(path, "/case/") {

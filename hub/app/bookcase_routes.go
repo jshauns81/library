@@ -53,8 +53,9 @@ func (h *Server) renderCase(w http.ResponseWriter, r *http.Request, cfg config, 
 	slices.SortFunc(reading, func(a, b caseReading) int { return strings.Compare(a.Title, b.Title) })
 	renderTemplate(w, http.StatusOK, "case", struct {
 		Version, CSRF, JSON string
+		Admin               bool
 		Reading             []caseReading
-	}{h.version, h.csrfToken(who), string(data), reading})
+	}{h.version, h.csrfToken(who), string(data), view.Admin, reading})
 }
 
 // ───────── covers ─────────
@@ -1128,7 +1129,7 @@ func repeatedTitles(books []adapters.SeriesBook) map[string]bool {
 
 func (h *Server) serveFind(w http.ResponseWriter, r *http.Request, cfg config, who reader, services []service) {
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
-	if !who.Admin || h.series == nil || h.series.source == nil || len(query) < 3 || len(query) > 150 {
+	if !(who.Admin || h.canAsk(who)) || h.series == nil || h.series.source == nil || len(query) < 3 || len(query) > 150 {
 		send(w, http.StatusNotFound, "text/plain", []byte("not found"))
 		return
 	}
@@ -1182,13 +1183,15 @@ func (h *Server) serveFind(w http.ResponseWriter, r *http.Request, cfg config, w
 			}
 		}
 	}
-	b := caseBuilder{h: h, ctx: ctx, now: h.pageNow(), services: services, admin: true, reading: make(map[int]continueCard),
-		view: caseView{Books: result.Books}}
+	// A Reader who may ask for Books finds as an Admin does, and is shown
+	// only what is here for them and nothing of the search for a Book.
+	b := caseBuilder{h: h, ctx: ctx, now: h.pageNow(), services: services, admin: who.Admin, reading: make(map[int]continueCard),
+		access: h.accessFor(ctx, cfg, who), view: caseView{Books: result.Books}}
 	if b.reader, err = h.newSeriesReader(ctx, cfg, who); err != nil {
 		send(w, http.StatusServiceUnavailable, "text/plain", []byte("busy"))
 		return
 	}
-	if h.series.journeySource != "" {
+	if b.admin && h.series.journeySource != "" {
 		journeys, canonical, err := h.series.bookJourneys(ctx, followed)
 		if err == nil {
 			b.reader.journeys = make(map[int][]store.Journey)

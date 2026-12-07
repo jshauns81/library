@@ -108,6 +108,10 @@ func loadOptions() (app.Options, error) {
 	if err != nil {
 		return app.Options{}, err
 	}
+	pushSubject := strings.TrimSpace(os.Getenv("HUB_PUSH_SUBJECT"))
+	if pushSubject != "" && !strings.HasPrefix(pushSubject, "https://") && !strings.HasPrefix(pushSubject, "mailto:") {
+		return app.Options{}, errors.New("HUB_PUSH_SUBJECT must be an https:// or mailto: address")
+	}
 	trusted, err := parseTrustedProxies(os.Getenv("HUB_TRUSTED_PROXIES"))
 	if err != nil {
 		return app.Options{}, err
@@ -127,6 +131,9 @@ func loadOptions() (app.Options, error) {
 		WantedLimit:    wantedLimit, DownloadingLimit: downloadingLimit, BookdropLimit: bookdropLimit,
 		Keeper:    app.KeeperOptions{Mode: keeperMode, RefileAfter: refileAfter, GiveUpAfter: giveUpAfter},
 		SecretKey: secretKey, ListenJoinBytes: joinBytes, ListenJoinKeep: joinKeep,
+		ReaderGroup: strings.TrimSpace(os.Getenv("HUB_READER_GROUP")), JoinPath: strings.Trim(strings.TrimSpace(os.Getenv("HUB_JOIN_PATH")), "/"),
+		PersonalEbookRoot: personalRoot("HUB_PERSONAL_EBOOK_ROOT"), PersonalAudioRoot: personalRoot("HUB_PERSONAL_AUDIO_ROOT"),
+		PushSubject: pushSubject,
 		Upstreams: app.Upstreams{
 			ABSURL: os.Getenv("ABS_URL"), ABSToken: os.Getenv("ABS_TOKEN"),
 			GrimmoryURL: os.Getenv("GRIMMORY_URL"), GrimmoryUsername: os.Getenv("GRIMMORY_USERNAME"),
@@ -144,6 +151,11 @@ func loadOptions() (app.Options, error) {
 			OllamaEmbedModel:           os.Getenv("OLLAMA_EMBED_MODEL"),
 			BLCatalogURL:               os.Getenv("BL_CATALOG_URL"),
 			LazyHardcoverIDs:           strings.TrimSpace(os.Getenv("LAZYLIBRARIAN_BOOK_IDS")) == "hardcover",
+			AuthentikURL:               strings.TrimSpace(os.Getenv("AUTHENTIK_URL")),
+			AuthentikToken:             strings.TrimSpace(os.Getenv("AUTHENTIK_TOKEN")),
+			GrimmoryAdminUsername:      os.Getenv("GRIMMORY_ADMIN_USERNAME"),
+			GrimmoryAdminPassword:      os.Getenv("GRIMMORY_ADMIN_PASSWORD"),
+			BookBridgeAdminToken:       strings.TrimSpace(os.Getenv("BOOKBRIDGE_ADMIN_TOKEN")),
 			LibraryInterval:            libraryInterval, DownloadInterval: downloadInterval, Timeout: timeout,
 		},
 	}, nil
@@ -170,12 +182,41 @@ func logStartup(logger *log.Logger, port string, opts app.Options, sources []str
 	}
 }
 
+// partNeeds says, for each part the hub may leave off, what switches it on.
+var partNeeds = map[string]string{
+	"Join requests": "HUB_SECRET_KEY, AUTHENTIK_URL and AUTHENTIK_TOKEN, and for each Service a Reader is set up in: ABS_TOKEN, the GRIMMORY_ADMIN login, BOOKBRIDGE_ADMIN_TOKEN",
+	"Sharing":       "HUB_SECRET_KEY, ABS_TOKEN and the GRIMMORY_ADMIN login",
+	"Notices":       "HUB_SECRET_KEY, and HUB_PUSH_SUBJECT to reach a phone",
+	"Read":          "HUB_SECRET_KEY and GRIMMORY_URL",
+}
+
+// logParts writes one line for each part that is off. It names settings and
+// never a value.
+func logParts(logger *log.Logger, parts []app.Part) {
+	for _, part := range parts {
+		if !part.On {
+			logger.Printf("%s: off. Needs %s.", part.Name, partNeeds[part.Name])
+		}
+	}
+}
+
+// personalRoot reads the folder that holds every Reader's Personal library,
+// as the Service sees it, without a slash at its end.
+func personalRoot(name string) string {
+	root := strings.TrimSpace(os.Getenv(name))
+	if trimmed := strings.TrimRight(root, "/"); trimmed != "" {
+		return trimmed
+	}
+	return root
+}
+
 func serve(ctx context.Context, port string, opts app.Options) error {
 	handler, err := app.Open(ctx, opts)
 	if err != nil {
 		return err
 	}
 	logStartup(log.Default(), port, opts, handler.EnabledSources())
+	logParts(log.Default(), handler.Parts())
 	defer handler.Close()
 	srv := &http.Server{
 		Addr:              net.JoinHostPort("0.0.0.0", port),
