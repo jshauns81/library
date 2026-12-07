@@ -18,6 +18,9 @@
 //   set?readers=0|1     whether any Reader is set up
 //   set?refuse=<code>   answer the next give 409 with this code
 //   set?down=1|0        answer /api/share as a hub that cannot read its shares
+//   set?asked=<reader>:<format>[,...]   these Readers asked for The Salt
+//                       Lantern, which the household held already, so each
+//                       ask waits for an Admin
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -34,7 +37,7 @@ const READERS = [{ reader: 'reader-one', name: 'Reader One' }, { reader: 'reader
 const BOOKS = {
   h1: { title: 'The Salt Lantern', can: { ebook: 'book', audiobook: 'book', why: '' } },
   h2: { title: 'Ember Tide', can: { ebook: 'series_only', audiobook: 'book', why: 'The ebook shares its folder with another Book, so it can be Shared only with its Series.' } },
-  h3: { title: 'Glass Orchard', can: { ebook: 'none', audiobook: 'none', why: 'This Book is not in the household library yet.' } },
+  h3: { title: 'Glass Orchard', can: { ebook: 'none', audiobook: 'none', why: 'This Book is not in a library marked as the household’s.' } },
   h4: { title: 'The Cartographer’s Niece and the Long Road North', can: { ebook: 'book', audiobook: 'none', why: '' } }
 };
 const SERIES = { 45: 'The Lantern Road' };
@@ -68,7 +71,7 @@ function casePage(view, csrf) {
 
 function start(port = 19450, host = '127.0.0.1') {
   let st;
-  const reset = () => { st = { csrf: crypto.randomBytes(12).toString('hex'), who: 'admin', readers: true, refuse: '', down: false, shares: [], next: 1, log: [] }; };
+  const reset = () => { st = { csrf: crypto.randomBytes(12).toString('hex'), who: 'admin', readers: true, refuse: '', down: false, shares: [], asked: [], next: 1, log: [] }; };
   reset();
   const origin = `http://${host}:${port}`;
   const head = (res, code, type, more) => res.writeHead(code, Object.assign({
@@ -90,6 +93,9 @@ function start(port = 19450, host = '127.0.0.1') {
     if (q.has('book')) {
       const b = BOOKS[q.get('book')]; if (!b) return null;
       view.title = b.title; view.can = b.can;
+      // an ask that waits for an Admin, until the Book is Shared with the Reader
+      if (q.get('book') === 'h1') view.asks = st.asked.filter(a => !st.shares.some(s => s.reader === a.reader && s.kind === 'book' && s.book === 'h1' && s.format === a.format))
+        .map(a => ({ reader: a.reader, name: (READERS.find(r => r.reader === a.reader) || {}).name || a.reader, book: 'h1', title: b.title, format: a.format }));
       view.shares = st.shares.filter(s => s.kind === 'all' || s.kind === 'book' && s.book === q.get('book') || s.kind === 'series' && q.get('book') !== 'h4').map(entry);
     } else if (q.has('series')) {
       if (!SERIES[q.get('series')]) return null;
@@ -133,6 +139,7 @@ function start(port = 19450, host = '127.0.0.1') {
       if (q.has('readers')) st.readers = q.get('readers') !== '0';
       if (q.has('refuse')) st.refuse = q.get('refuse');
       if (q.has('down')) st.down = q.get('down') === '1';
+      if (q.has('asked')) st.asked = q.get('asked').split(',').filter(Boolean).map(one => { const [reader, format] = one.split(':'); return { reader, format }; });
       // given: shares that stand already, as reader:kind:format[:failed], comma separated
       if (q.has('given')) for (const one of q.get('given').split(',')) {
         const [reader, kind, format, fails] = one.split(':');
