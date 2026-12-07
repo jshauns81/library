@@ -138,7 +138,12 @@ const progressURL = item => '/api/listen/' + encodeURIComponent(item) + '/progre
 function push(item, how) {
   const rec = POS[item];
   if (!rec || !rec.u || hub === 'off' || !ITEM.test(item)) return;
-  if (how === 'beacon') { try { navigator.sendBeacon(progressURL(item), form(rec)); } catch (e) { /* it stays unsent and goes next time */ } return; }
+  if (how === 'beacon') {
+    // a fetch that outlives the page, not sendBeacon: from a page that sends no referrer, WebKit's
+    // beacon names its origin as "null", and the hub refuses a POST that does not come from itself
+    try { fetch(progressURL(item), { method: 'POST', body: form(rec), redirect: 'manual', keepalive: true }).catch(() => { /* it stays unsent and goes next time */ }); } catch (e) { /* as above */ }
+    return;
+  }
   queue = queue.then(() => send(item, how === 'keep')).catch(() => {});
 }
 async function send(item, keepalive) {
