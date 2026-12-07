@@ -12,8 +12,10 @@ which up.sh fills with random values.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
+import secrets
 import subprocess
 import sys
 import time
@@ -308,7 +310,7 @@ def seed_bookbridge(base: str, creds: dict) -> None:
 
 # --- the hub's settings -----------------------------------------------------
 
-def write_hub_settings(ports: dict, creds: dict, abs_token: str) -> None:
+def write_hub_settings(ports: dict, creds: dict, abs_token: str, secret_key: str) -> None:
     env = {
         "TZ": "Etc/UTC",
         "HUB_TITLE": "Book Hoard e2e",
@@ -319,6 +321,8 @@ def write_hub_settings(ports: dict, creds: dict, abs_token: str) -> None:
         "HUB_DOWNLOAD_INTERVAL": "30s",
         "ABS_URL": "http://audiobookshelf:80",
         "ABS_TOKEN": abs_token,
+        # Seals the key the hub keeps for each Reader, so Listen plays in the app.
+        "HUB_SECRET_KEY": secret_key,
         "GRIMMORY_URL": "http://grimmory:6060",
         "GRIMMORY_USERNAME": "hub-reader",
         "GRIMMORY_PASSWORD": creds["E2E_GRIMMORY_HUB_PASSWORD"],
@@ -363,11 +367,15 @@ def main() -> None:
              "bridge": os.environ.get("E2E_BRIDGE_PORT", "18081")}
     log("making synthetic Books (ffmpeg); the first run takes about half a minute")
     built = content.build(GEN / "media")
-    old_token = load_env(GEN / "hub.env").get("ABS_TOKEN", "")
+    old = load_env(GEN / "hub.env")
+    old_token = old.get("ABS_TOKEN", "")
+    # The Readers' keys in the hub's database open only under the secret that
+    # sealed them, so keep the one in hub.env.
+    secret_key = old.get("HUB_SECRET_KEY") or base64.b64encode(secrets.token_bytes(32)).decode()
     abs_token = seed_audiobookshelf(f"http://127.0.0.1:{ports['abs']}", creds, built, old_token)
     seed_grimmory(f"http://127.0.0.1:{ports['grimmory']}", creds, built)
     seed_bookbridge(f"http://127.0.0.1:{ports['bridge']}", creds)
-    write_hub_settings(ports, creds, abs_token)
+    write_hub_settings(ports, creds, abs_token, secret_key)
     log(f"done. Readers: {ADMIN} (Admin), {READER_ONE} (existing), {', '.join(JOIN_LATER)} (no Service accounts)")
 
 

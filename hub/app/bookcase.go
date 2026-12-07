@@ -74,6 +74,9 @@ type caseBook struct {
 	Lead string `json:"lead,omitempty"`
 	// Jacket is the spine a Book outside a Series wears, read from its cover.
 	Jacket *jacket `json:"jacket,omitempty"`
+	// Play is the Audiobookshelf item the app's own player opens for the
+	// Book's Owned audiobook. It is empty when Listen stays a link.
+	Play string `json:"play,omitempty"`
 }
 
 type caseAsk struct {
@@ -360,6 +363,30 @@ type caseBuilder struct {
 	reading  map[int]continueCard
 	held     map[[2]string]store.BookMatch
 	heldRead bool
+	// play is set when this Reader can Listen in the app's own player.
+	play bool
+}
+
+// playItem names the Audiobookshelf item the player opens: the first Owned
+// audiobook among a Book's copies, the one the Listen link also points at.
+func (b *caseBuilder) playItem(copies []store.BookMatch) string {
+	if !b.play {
+		return ""
+	}
+	for _, item := range copies {
+		if item.Source == absID && item.Audiobook == "owned" && listenItem(item.ItemID) {
+			return item.ItemID
+		}
+	}
+	return ""
+}
+
+// playCopy names the item for a copy the Reader is part-way through.
+func (b *caseBuilder) playCopy(copy *readingCopy) string {
+	if !b.play || copy.Kind != "Audiobook" || copy.Key.source != absID || !listenItem(copy.Key.id) {
+		return ""
+	}
+	return copy.Key.id
 }
 
 // keeperHeld lists the library copies the Keeper stopped a search for, by
@@ -464,6 +491,7 @@ func (b *caseBuilder) fill(book *caseBook, id int) {
 	book.Audio = caseFormat(journeyAvailability(matches, journeys, "audiobook"))
 	book.Stage = caseStage(journeys)
 	book.Listen, book.Read = formatLinks(matches, b.services)
+	book.Play = b.playItem(matches)
 	book.Cover = "/covers/" + book.ID
 	position := b.reader.position(id)
 	book.Finished, book.Last = position.Finished, position.At
@@ -475,7 +503,7 @@ func (b *caseBuilder) fill(book *caseBook, id int) {
 			book.Lead = "a"
 		}
 		if card.Main.Kind == "Audiobook" && book.Listen == "" {
-			book.Listen = card.Main.URL
+			book.Listen, book.Play = card.Main.URL, b.playCopy(card.Main)
 		} else if card.Main.Kind != "Audiobook" && book.Read == "" {
 			book.Read = card.Main.URL
 		}
@@ -529,6 +557,7 @@ func caseSeriesLength(series store.CachedSeries) int {
 func (h *Server) bookcase(r *http.Request, cfg config, who reader, services []service) (caseView, error) {
 	ctx := r.Context()
 	b := caseBuilder{h: h, ctx: ctx, now: h.pageNow(), services: services, reading: make(map[int]continueCard),
+		play: h.canListen(cfg, who),
 		view: caseView{Books: make(map[string]*caseBook), Shelves: []caseShelf{}, Pile: []caseFinished{}}}
 	copies := h.personalCopies(cfg, who, services)
 	if h.series == nil {
@@ -677,7 +706,7 @@ func (b *caseBuilder) loose(cards []continueCard, journeys []store.Journey, cano
 				continue
 			}
 			if copy.Kind == "Audiobook" {
-				book.Listen, book.Audio = copy.URL, caseHave
+				book.Listen, book.Audio, book.Play = copy.URL, caseHave, b.playCopy(copy)
 			} else {
 				book.Read, book.Ebook = copy.URL, caseHave
 			}
@@ -770,6 +799,7 @@ func (b *caseBuilder) loose(cards []continueCard, journeys []store.Journey, cano
 				links, _ = b.h.series.db.JourneyLinksByBook(b.ctx, b.h.series.journeySource)
 			}
 			book.Listen, book.Read = formatLinks(append(held, links[bookKey]...), b.services)
+			book.Play = b.playItem(append(held, links[bookKey]...))
 		}
 		if b.admin && !b.h.shelf.wasRetried(key, b.now) {
 			book.Fail = b.h.caseFailure(title, group, book.Ebook, book.Audio, b.now)

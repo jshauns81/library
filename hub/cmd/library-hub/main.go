@@ -93,6 +93,21 @@ func loadOptions() (app.Options, error) {
 			return app.Options{}, errors.New("GRIMMORY_BOOKDROP must be true or false")
 		}
 	}
+	secretKey := os.Getenv("HUB_SECRET_KEY")
+	if err := app.CheckSecretKey(secretKey); err != nil {
+		return app.Options{}, err
+	}
+	joinBytes := int64(app.DefaultListenJoinBytes)
+	if raw := strings.TrimSpace(os.Getenv("HUB_LISTEN_JOIN_BYTES")); raw != "" {
+		joinBytes, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || joinBytes <= 0 {
+			return app.Options{}, errors.New("HUB_LISTEN_JOIN_BYTES must be a whole number of bytes above zero")
+		}
+	}
+	joinKeep, err := durationEnv("HUB_LISTEN_JOIN_KEEP", app.DefaultListenJoinKeep)
+	if err != nil {
+		return app.Options{}, err
+	}
 	trusted, err := parseTrustedProxies(os.Getenv("HUB_TRUSTED_PROXIES"))
 	if err != nil {
 		return app.Options{}, err
@@ -110,7 +125,8 @@ func loadOptions() (app.Options, error) {
 		TrustedProxies: trusted,
 		AllowAnyPeer:   allowAnyPeer == "true",
 		WantedLimit:    wantedLimit, DownloadingLimit: downloadingLimit, BookdropLimit: bookdropLimit,
-		Keeper: app.KeeperOptions{Mode: keeperMode, RefileAfter: refileAfter, GiveUpAfter: giveUpAfter},
+		Keeper:    app.KeeperOptions{Mode: keeperMode, RefileAfter: refileAfter, GiveUpAfter: giveUpAfter},
+		SecretKey: secretKey, ListenJoinBytes: joinBytes, ListenJoinKeep: joinKeep,
 		Upstreams: app.Upstreams{
 			ABSURL: os.Getenv("ABS_URL"), ABSToken: os.Getenv("ABS_TOKEN"),
 			GrimmoryURL: os.Getenv("GRIMMORY_URL"), GrimmoryUsername: os.Getenv("GRIMMORY_USERNAME"),
@@ -149,6 +165,9 @@ func logStartup(logger *log.Logger, port string, opts app.Options, sources []str
 	}
 	logger.Printf("library-hub started version=%q port=%s db_path=%q sources=%q trusted_proxies=%s keeper=%s",
 		opts.Version, port, dbPath, strings.Join(sources, ", "), mode, keeper)
+	if strings.TrimSpace(opts.SecretKey) == "" {
+		logger.Print("Listen is off: HUB_SECRET_KEY is not set, so audiobooks open in Audiobookshelf.")
+	}
 }
 
 func serve(ctx context.Context, port string, opts app.Options) error {

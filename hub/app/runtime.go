@@ -24,11 +24,23 @@ type Options struct {
 	// X-authentik-* identity headers). Empty allows only 127.0.0.1 and ::1.
 	TrustedProxies []netip.Prefix
 	AllowAnyPeer   bool
+	// SecretKey is HUB_SECRET_KEY: 32 bytes in base64 that seal what the hub
+	// keeps to act as each Reader. Empty leaves Listen off.
+	SecretKey string
+	// ListenJoinBytes and ListenJoinKeep limit the joined audiobooks kept
+	// beside the database: the most space they may take, and how long one
+	// stays after it was last played.
+	ListenJoinBytes int64
+	ListenJoinKeep  time.Duration
 }
 
 func Open(ctx context.Context, opts Options) (*Server, error) {
 	if opts.Version == "" {
 		opts.Version = "dev"
+	}
+	secret, err := newVault(opts.SecretKey)
+	if err != nil {
+		return nil, err
 	}
 	startup, done := context.WithTimeout(ctx, store.Timeout)
 	defer done()
@@ -52,7 +64,14 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 		return nil, err
 	}
 	h.series.keeper = opts.Keeper.withDefaults()
-	rand.Read(h.csrfKey[:])
+	if secret != nil {
+		// Tokens made from the secret outlive a restart, so a page kept on a
+		// device can still post when it comes back.
+		h.csrfKey = secret.csrf
+	} else {
+		rand.Read(h.csrfKey[:])
+	}
+	h.startListen(opts, secret, clients.abs, clock)
 	h.covers = newCoverShelf(opts.DBPath, clients)
 	jobs := clients.jobs
 	for _, job := range jobs {
@@ -93,6 +112,9 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 	h.workers.Go(func() { h.series.run(runCtx, clock, opts.Upstreams.LibraryInterval) })
 	h.workers.Go(func() { h.keepCoversWarm(runCtx, clock) })
 	h.workers.Go(func() { h.reportHealth(runCtx, healthEvery) })
+	if h.listen != nil && h.listen.joins != nil {
+		h.workers.Go(func() { h.listen.joins.sweep(runCtx, clock) })
+	}
 	if h.series.model != nil {
 		h.workers.Go(func() { h.series.runModel(runCtx) })
 	}
@@ -160,6 +182,9 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 	}
 	return h, nil
 }
+
+// ListenEnabled reports whether the hub plays audiobooks in its own player.
+func (h *Server) ListenEnabled() bool { return h.listen != nil }
 
 func (h *Server) EnabledSources() []string {
 	var names []string

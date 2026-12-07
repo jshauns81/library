@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"log"
 	"net"
 	"net/http"
@@ -71,13 +72,15 @@ func TestDurationEnv(t *testing.T) {
 func TestLoadOptions(t *testing.T) {
 	for _, name := range []string{"HUB_LIBRARY_INTERVAL", "HUB_DOWNLOAD_INTERVAL", "HUB_ADAPTER_TIMEOUT",
 		"HUB_WANTED_LIMIT", "HUB_DOWNLOADING_LIMIT", "HUB_BOOKDROP_LIMIT", "GRIMMORY_BOOKDROP", "HUB_TRUSTED_PROXIES", "HUB_ALLOW_ANY_PEER",
-		"HUB_KEEPER_MODE", "HUB_KEEPER_REFILE_AFTER", "HUB_KEEPER_GIVE_UP_AFTER"} {
+		"HUB_KEEPER_MODE", "HUB_KEEPER_REFILE_AFTER", "HUB_KEEPER_GIVE_UP_AFTER",
+		"HUB_SECRET_KEY", "HUB_LISTEN_JOIN_BYTES", "HUB_LISTEN_JOIN_KEEP"} {
 		t.Setenv(name, "")
 	}
 	opts, err := loadOptions()
 	if err != nil || opts.Version != version || opts.Upstreams.GrimmoryBookdrop || opts.AllowAnyPeer || len(opts.TrustedProxies) != 0 ||
 		opts.Upstreams.LibraryInterval != app.DefaultLibraryInterval || opts.Upstreams.Timeout != app.DefaultAdapterTimeout ||
-		opts.BookdropLimit != app.DefaultBookdropLimit ||
+		opts.BookdropLimit != app.DefaultBookdropLimit || opts.SecretKey != "" ||
+		opts.ListenJoinBytes != 4<<30 || opts.ListenJoinKeep != 7*24*time.Hour ||
 		opts.Keeper != (app.KeeperOptions{Mode: app.KeeperOff, RefileAfter: 6 * time.Hour, GiveUpAfter: 72 * time.Hour}) {
 		t.Fatalf("default options were not loaded, error: %v", err)
 	}
@@ -93,8 +96,13 @@ func TestLoadOptions(t *testing.T) {
 		t.Setenv("HUB_KEEPER_MODE", "observe")
 		t.Setenv("HUB_KEEPER_REFILE_AFTER", "2h")
 		t.Setenv("HUB_KEEPER_GIVE_UP_AFTER", "48h")
+		secret := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+		t.Setenv("HUB_SECRET_KEY", secret)
+		t.Setenv("HUB_LISTEN_JOIN_BYTES", "1048576")
+		t.Setenv("HUB_LISTEN_JOIN_KEEP", "36h")
 		opts, err := loadOptions()
-		if err != nil || !opts.Upstreams.GrimmoryBookdrop || len(opts.TrustedProxies) != 1 ||
+		if err != nil || opts.SecretKey != secret || opts.ListenJoinBytes != 1<<20 || opts.ListenJoinKeep != 36*time.Hour ||
+			!opts.Upstreams.GrimmoryBookdrop || len(opts.TrustedProxies) != 1 ||
 			opts.Keeper != (app.KeeperOptions{Mode: app.KeeperObserve, RefileAfter: 2 * time.Hour, GiveUpAfter: 48 * time.Hour}) ||
 			opts.Upstreams.LibraryInterval != 90*time.Second || opts.Upstreams.DownloadInterval != 15*time.Second ||
 			opts.Upstreams.Timeout != 8*time.Second || opts.WantedLimit != 48*time.Hour ||
@@ -112,7 +120,8 @@ func TestLoadOptions(t *testing.T) {
 	})
 	for _, name := range []string{"HUB_LIBRARY_INTERVAL", "HUB_DOWNLOAD_INTERVAL", "HUB_ADAPTER_TIMEOUT",
 		"HUB_WANTED_LIMIT", "HUB_DOWNLOADING_LIMIT", "HUB_BOOKDROP_LIMIT", "GRIMMORY_BOOKDROP", "HUB_TRUSTED_PROXIES", "HUB_ALLOW_ANY_PEER",
-		"HUB_KEEPER_MODE", "HUB_KEEPER_REFILE_AFTER", "HUB_KEEPER_GIVE_UP_AFTER"} {
+		"HUB_KEEPER_MODE", "HUB_KEEPER_REFILE_AFTER", "HUB_KEEPER_GIVE_UP_AFTER",
+		"HUB_SECRET_KEY", "HUB_LISTEN_JOIN_BYTES", "HUB_LISTEN_JOIN_KEEP"} {
 		t.Run(name, func(t *testing.T) {
 			const value = "fixture-invalid-value"
 			t.Setenv(name, value)
@@ -151,7 +160,7 @@ func TestStartupLog(t *testing.T) {
 	logger := log.New(&output, "", 0)
 	opts := app.Options{Version: "0.9.0", DBPath: "/data/hub.db", AllowAnyPeer: true}
 	logStartup(logger, "8080", opts, []string{"grimmory", "Bookdrop"})
-	for _, part := range []string{"WARNING: HUB_ALLOW_ANY_PEER=true", `version="0.9.0"`,
+	for _, part := range []string{"WARNING: HUB_ALLOW_ANY_PEER=true", `version="0.9.0"`, "Listen is off: HUB_SECRET_KEY is not set",
 		"port=8080", `db_path="/data/hub.db"`, `sources="grimmory, Bookdrop"`, "trusted_proxies=trust-all", "keeper=off"} {
 		if !strings.Contains(output.String(), part) {
 			t.Errorf("startup log missing %q", part)
@@ -161,8 +170,9 @@ func TestStartupLog(t *testing.T) {
 	opts.AllowAnyPeer = false
 	opts.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")}
 	opts.DBPath = "https://fixture.example.org/?token=fixture-credential"
+	opts.SecretKey = "fixture-secret-key"
 	logStartup(logger, "8080", opts, nil)
-	if got := output.String(); !strings.Contains(got, "trusted_proxies=restricted") ||
+	if got := output.String(); !strings.Contains(got, "trusted_proxies=restricted") || strings.Contains(got, "Listen is off") ||
 		strings.Contains(got, "WARNING") || strings.Contains(got, "fixture") || strings.Contains(got, "192.0.2.1") {
 		t.Error("restricted startup exposed configuration details or warned incorrectly")
 	}
