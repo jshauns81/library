@@ -238,6 +238,15 @@ var migrations = []string{`
 `, `
 	-- Who asked for the Journey's current acquisition: 'want_this', 'keeper', or empty for LazyLibrarian itself.
 	ALTER TABLE book_journeys ADD COLUMN origin TEXT NOT NULL DEFAULT '';
+`, `
+	-- The spine colours read from a kept cover, by the cover's id. Both are empty for a cover that gave none.
+	-- rule names the version of the rule that read them.
+	CREATE TABLE cover_jackets (
+		id TEXT PRIMARY KEY,
+		ground TEXT NOT NULL,
+		lettering TEXT NOT NULL,
+		rule INTEGER NOT NULL
+	);
 `}
 
 const LazyLibrarianID = "lazylibrarian"

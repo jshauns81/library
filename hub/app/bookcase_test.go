@@ -357,6 +357,9 @@ func TestCoversAreFetchedOnceAndOnlyForKnownBooks(t *testing.T) {
 	if config, _, err := image.DecodeConfig(bytes.NewReader(first.Body.Bytes())); err != nil || config.Height != coverHeight || config.Width != coverHeight/2 {
 		t.Fatalf("cover size = %+v, %v", config, err)
 	}
+	if kept, err := db.Jackets(t.Context(), jacketRule); err != nil || kept["h101"].Ground == "" || kept["h101"].Lettering == "" {
+		t.Errorf("jacket kept with the fetched cover = %+v, %v", kept["h101"], err)
+	}
 	upstream.Close()
 	if again := get("/covers/h101", "test-reader"); again.Code != http.StatusOK || !bytes.Equal(again.Body.Bytes(), first.Body.Bytes()) || fetched != 1 {
 		t.Fatalf("cached cover = %d after %d fetches", again.Code, fetched)

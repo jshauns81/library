@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jshauns81/library/hub/adapters"
@@ -94,6 +95,8 @@ type coverShelf struct {
 	tally map[string]int
 	// health is the result of the last pass over the household's covers.
 	health coverHealth
+	// catchingUp is set while covers kept before jackets were read are read.
+	catchingUp atomic.Bool
 }
 
 func newCoverShelf(dbPath string, clients upstreamClients) *coverShelf {
@@ -465,6 +468,7 @@ func (h *Server) obtainCover(ctx context.Context, id string) ([]byte, string) {
 			continue
 		}
 		h.covers.save(id, data)
+		h.keepJacket(ctx, id, data)
 		h.covers.count(coverKept)
 		return data, coverKept
 	}

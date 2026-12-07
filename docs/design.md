@@ -210,6 +210,12 @@ before they reach Audiobookshelf.
   shade the panel below, and a cover has a hinge and a deeper shadow. A ring replaces the bookmark bar. It shows
   the percentage while a Reader is in a Book, a tick once it is finished and NEW on the card of a held Book they
   have not opened.
+- **Next release** gives a Book outside a Series the jacket of its own cover. When a cover is kept the hub reads
+  two colours from it and keeps them with the Book: the cover's ground, made dark or pale but never between so
+  white or black lettering holds at 6.5 to 1, and its strongest other colour as the lettering, moved until it
+  holds at 5.5 to 1. The page draws the spine in them once they are read and in its own colours until then. A Book
+  in a Series keeps the Series design whatever its cover, so a shelf still reads as one Series. Cover art itself is
+  not put on a spine: at spine width it is noise behind the title.
 
 ## What's next
 

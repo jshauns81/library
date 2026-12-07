@@ -48,12 +48,16 @@ const LOOSE = { c: ['#274b6b', '#6a4c7d', '#2d6a5d', '#8c7a3a', '#3f4a5a', '#7b3
 const lum = h => { const n = parseInt(h.slice(1), 16); return (.299 * (n >> 16) + .587 * (n >> 8 & 255) + .114 * (n & 255)) / 255; };
 const styleOf = b => { if (b.style !== undefined) return b.style; const s = SH[b.series]; return s && s.style >= 0 ? s.style : -1; };
 const fam = b => { const s = styleOf(b); return s >= 0 ? 'f' + s % FAM.length : 'fx'; };
+const HEX = /^#[0-9a-f]{6}$/;
+const jacket = b => b.jacket && HEX.test(b.jacket.c) && HEX.test(b.jacket.f) && b.jacket;
 function look(b) {
   if (b._l) return b._l;
   const s = styleOf(b), F = s >= 0 ? FAM[s % FAM.length] : LOOSE, n = parseFloat(b.num);
-  const idx = s >= 0 && n > 0 ? Math.round(n) : b.v, c = F.c[idx % F.c.length];
-  let f = F.f, k = F.k && F.k[idx % F.k.length];
-  if (!f) { const light = lum(c) > .6; f = light ? '#1f2227' : '#f1ead8'; k = light ? '#3f4a5a' : ['#e0c57a', '#d8dfe0', '#e9b8c4'][b.v % 3]; }
+  const idx = s >= 0 && n > 0 ? Math.round(n) : b.v, j = s < 0 && jacket(b);
+  let c = F.c[idx % F.c.length], f = F.f, k = F.k && F.k[idx % F.k.length];
+  // a Book outside a Series wears its own cover's colours once the hub has read them
+  if (j) { c = j.c; f = k = j.f; }
+  else if (!f) { const light = lum(c) > .6; f = light ? '#1f2227' : '#f1ead8'; k = light ? '#3f4a5a' : ['#e0c57a', '#d8dfe0', '#e9b8c4'][b.v % 3]; }
   const pg = b.pages, w = pg ? Math.max(22, Math.min(47, 15 + pg / 33)) : 26 + b.v % 5 * 3.2;
   const h = F.u[0] - F.u[1] / 2 + (b.v * 7 % 10) / 10 * F.u[1] - (b.small || (pg && pg < 120) ? 12 : 0);
   return b._l = { c, f, k, w: Math.round(w), h: Math.round(h), d: b.v % 3 };

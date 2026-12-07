@@ -72,6 +72,8 @@ type caseBook struct {
 	Last     time.Time `json:"last,omitzero"`
 	// Lead is the Format the Reader last used: "a" or "e".
 	Lead string `json:"lead,omitempty"`
+	// Jacket is the spine a Book outside a Series wears, read from its cover.
+	Jacket *jacket `json:"jacket,omitempty"`
 }
 
 type caseAsk struct {
@@ -805,6 +807,7 @@ func (b *caseBuilder) loose(cards []continueCard, journeys []store.Journey, cano
 // finished pile.
 func (b *caseBuilder) finish(followed []store.CachedSeries) caseView {
 	view := &b.view
+	b.wear()
 	var newest time.Time
 	for _, book := range view.Books {
 		if book.Reading > 0 && (view.Current == "" || book.Last.After(newest)) {
