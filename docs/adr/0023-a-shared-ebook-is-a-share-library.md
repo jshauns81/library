@@ -1,5 +1,7 @@
 # A Shared ebook is a Share library in Grimmory
 
+**Status:** Proposed, not built.
+
 Grimmory opens Books by library and by nothing smaller: its tag restrictions leave every title in the library
 listed. To share one Book or one Series the hub makes a Share library, a Grimmory library whose only folder is that
 Book's or that Series' folder inside the household library, and assigns it to the Reader. Grimmory scans it into

@@ -1,5 +1,8 @@
 # Reader Match answers and Admin Undo write to the hub
 
+**Status:** Accepted. The write actions are widened by [ADR 0016](0016-the-bookcase-is-home.md) and [ADR
+0020](0020-the-hub-acts-as-the-reader.md).
+
 This supersedes [ADR 0008](0008-two-write-actions.md). Book Hoard confirms four kinds of action. Readers can mark a
 Book as read or unread for themselves and answer a Match question for a copy in their own Continue. Admins can also
 answer on a Reader's behalf, Undo a Confirmed Match or Rejected pairing, and use Want this for one Format of one Book.

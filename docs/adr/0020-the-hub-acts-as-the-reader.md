@@ -1,5 +1,8 @@
 # The page talks only to the hub, and the hub acts as the Reader
 
+**Status:** Partly built: Listen acts as the Reader. Read, Sharing and the Grimmory and BookBridge parts are not built.
+Narrowed by [ADR 0024](0024-the-first-build-of-listen-narrows-earlier-decisions.md).
+
 Listening, reading, saving a Book for offline use and saving progress all go through the hub. For each Reader the hub
 keeps an Audiobookshelf key bound to their user, a Grimmory password nobody types and their BookBridge sync login,
 encrypted in its database with a key from the stack environment. It uses them to call each Service as that Reader, so

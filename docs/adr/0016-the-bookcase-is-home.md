@@ -1,5 +1,8 @@
 # The bookcase is Home
 
+**Status:** Accepted. Write actions widened by [ADR 0020](0020-the-hub-acts-as-the-reader.md); its Content Security
+Policy narrowed by [ADR 0024](0024-the-first-build-of-listen-narrows-earlier-decisions.md).
+
 Home is one bookcase. It replaces the sectioned Home of [ADR 0005](0005-series-first.md) and widens the write actions
 of [ADR 0015](0015-match-answers-write-to-the-hub.md). Series first still holds: the case never lists the whole
 library.

@@ -1,5 +1,8 @@
 # Readers ask to join and an Admin approves
 
+**Status:** Proposed, not built. [ADR 0024](0024-the-first-build-of-listen-narrows-earlier-decisions.md) makes Reader
+keys ahead of Approve until it is.
+
 Anyone can ask to join from a public page of the single sign-on, with any email address, a password and an optional
 passkey. The request creates an inactive sign-on user in no group, and only after the address is confirmed by a
 mailed link. An Admin approves or declines on a signed-in page of the hub; a link in the notice email never approves
