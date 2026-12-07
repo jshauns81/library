@@ -5,6 +5,37 @@ import (
 	"time"
 )
 
+// MoveReader changes a Reader's state from one state to another in a single
+// statement, and reports whether it did. A Reader who is in any other state
+// by then is left as they are, so of two requests that would each move the
+// same Reader only one does.
+func (s *Store) MoveReader(ctx context.Context, reader, from, to string) (bool, error) {
+	result, err := s.db.ExecContext(ctx, "UPDATE readers SET state = ? WHERE reader = ? AND state = ?", to, reader, from)
+	if err != nil {
+		return false, err
+	}
+	moved, err := result.RowsAffected()
+	return moved == 1, err
+}
+
+// DecideReader is MoveReader for an Admin's answer: it also keeps when the
+// answer was given and by whom. A zero time and no name take an answer back.
+func (s *Store) DecideReader(ctx context.Context, reader, from, to string, at time.Time, by string) (bool, error) {
+	result, err := s.db.ExecContext(ctx, "UPDATE readers SET state = ?, decided_at = ?, decided_by = ? WHERE reader = ? AND state = ?",
+		to, timeUnix(at), by, reader, from)
+	if err != nil {
+		return false, err
+	}
+	moved, err := result.RowsAffected()
+	return moved == 1, err
+}
+
+// DeleteReaderStep forgets one step, or one mark kept beside the steps.
+func (s *Store) DeleteReaderStep(ctx context.Context, reader, step string) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM reader_steps WHERE reader = ? AND step = ?", reader, step)
+	return err
+}
+
 // ReaderStep is how far one step of Approve has come for one Reader. Detail
 // is a code the hub chose, never text a Service sent.
 type ReaderStep struct {
