@@ -65,6 +65,16 @@ Defaults below are for the hub process. The supplied Compose stack defaults `HUB
 | `HUB_SECRET_KEY` | Required for Listen | Empty | 32 random bytes in base64 (`openssl rand -base64 32`). Seals the Audiobookshelf key the hub keeps for each Reader. Empty leaves Listen as a link to Audiobookshelf. See [Listen](docs/operations.md#listen-and-the-installable-app). |
 | `HUB_LISTEN_JOIN_BYTES` | Optional | `4294967296` | Most space, in bytes, that joined audiobooks may take beside the database. |
 | `HUB_LISTEN_JOIN_KEEP` | Optional | `168h` | A joined audiobook nobody has played for this long is removed. |
+| `AUTHENTIK_URL` | Required for Join requests | Empty | Base URL of the sign-on's API, reachable from the hub. |
+| `AUTHENTIK_TOKEN` | Required for Join requests | Empty | A sign-on API token that may read, switch on and remove users and add them to the Reader group. |
+| `HUB_READER_GROUP` | Required for Join requests | Empty | The sign-on group Approve adds a Reader to. It must not be `HUB_ADMIN_GROUP`: while it is, Join requests stay off and the Readers page says so. |
+| `HUB_JOIN_PATH` | Required for Join requests | Empty | The sign-on user path the public page files a Join request under. |
+| `HUB_PERSONAL_EBOOK_ROOT` | Optional | Empty | Folder, as Grimmory sees it, that holds each Reader's Personal library at `<root>/<reader>`. Empty makes no Personal library for ebooks. |
+| `HUB_PERSONAL_AUDIO_ROOT` | Optional | Empty | The same folder as Audiobookshelf sees it, for audiobooks. |
+| `GRIMMORY_ADMIN_USERNAME` | Required for Sharing | Empty | A Grimmory admin, apart from the hub's read-only Service account. Approve and Sharing make users and libraries with it. |
+| `GRIMMORY_ADMIN_PASSWORD` | Required for Sharing | Empty | Password for that Grimmory admin. |
+| `BOOKBRIDGE_ADMIN_TOKEN` | Optional | Empty | Token for BookBridge's admin API (`openssl rand -hex 32`), given to BookBridge as `ADMIN_API_TOKEN`. With it Approve sets up a BookBridge reader. |
+| `HUB_PUSH_SUBJECT` | Optional | Empty | `https://<HUB_HOST>` or a `mailto:` address the hub names itself by to a phone's push service. Empty leaves Notices in the app only. |
 | `ABS_URL` | Required for Audiobookshelf | Empty | Audiobookshelf base URL reachable from the hub. |
 | `ABS_TOKEN` | Required for Audiobookshelf | Empty | Admin API token with access to the household libraries and Reader progress. Listen also uses it to make each Reader's key. |
 | `GRIMMORY_URL` | Required for Grimmory | Empty | Grimmory base URL reachable from the hub. |
