@@ -1051,6 +1051,49 @@ func TestReadOpensOnlyWhatTheHubPutsOnTheReadersBookcase(t *testing.T) {
 	}
 }
 
+// For a Reader the hub has set up, only the hub's own tables say a Book is
+// gone, the word on which the page drops a Saved copy. When the hub puts the
+// Book on their bookcase and Grimmory refuses it or does not find it, the two
+// are out of step for a moment, and the Reader is told to try again.
+func TestReadDoesNotCallABookGoneOnGrimmorysWordForAReaderTheHubSetUp(t *testing.T) {
+	h, fake, _ := newReadServer(t)
+	readerWithLibrary(t, h, "reader-one", "personal-one", "12")
+	v := readVersion(t, h, "reader-one", "12")
+	form := url.Values{"href": {"OEBPS/chapter-2.xhtml"}, "fraction": {"0.5"}, "percent": {"50"}, "age": {"0"}}
+	check := func(when string, admin bool, code int, word string) {
+		t.Helper()
+		for _, target := range []string{"/api/read/12", "/api/read/12/file/OEBPS/chapter-1.xhtml" + readVersionQuery + v} {
+			if response := hubRequest(h, http.MethodGet, target, "reader-one", admin, nil); response.Code != code || readError(t, response) != word {
+				t.Errorf("%s, GET %s: %d %s", when, target, response.Code, response.Body.String())
+			}
+		}
+		if response := hubRequest(h, http.MethodPost, "/api/read/12/progress", "reader-one", admin, form); response.Code != code || readError(t, response) != word {
+			t.Errorf("%s, a place: %d %s", when, response.Code, response.Body.String())
+		}
+	}
+	// Grimmory refuses the Book (403)
+	fake.mutex.Lock()
+	book := fake.books["12"]
+	book.readers = nil
+	fake.books["12"] = book
+	fake.mutex.Unlock()
+	check("refused by Grimmory", false, http.StatusBadGateway, "service")
+	// an Admin is answered as before, whatever record the hub keeps of them
+	check("refused by Grimmory, as an Admin", true, http.StatusNotFound, "gone")
+	// Grimmory does not find the Book (404)
+	fake.mutex.Lock()
+	delete(fake.books, "12")
+	fake.mutex.Unlock()
+	check("not found by Grimmory", false, http.StatusBadGateway, "service")
+	if len(fake.saved) != 0 {
+		t.Errorf("a place was written: %+v", fake.saved)
+	}
+	// the hub's own word is still "gone"
+	if response := readGet(h, "reader-one", "/api/read/15"); response.Code != http.StatusNotFound || readError(t, response) != "gone" {
+		t.Errorf("a Book the hub does not put on the bookcase: %d %s", response.Code, response.Body.String())
+	}
+}
+
 // A cover asked for by the id of a copy is a cover of that Reader's copy. A
 // Reader the hub has set up gets no cover of another Reader's Personal Book
 // by guessing its id; an Admin and a Reader the hub never set up get what

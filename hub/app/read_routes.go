@@ -49,14 +49,21 @@ func (h *Server) startRead(opts Options, clients upstreamClients, clock poll.Clo
 	h.read = &readHub{grimmory: clients.grimmory, now: func() time.Time { return poll.NowUTC(clock) }}
 }
 
-// readFailure turns what went wrong into the route's answer. A Book that
-// Grimmory refuses this Reader looks the same as one that is not there, and
-// both are answered "gone": the hub or Grimmory has said the Book is not this
-// Reader's to open. The page drops a Saved copy on that word alone, never on
-// a 404 that does not carry it.
-func readFailure(w http.ResponseWriter, r *http.Request, err error) {
+// readFailure turns what went wrong into the route's answer. The page drops
+// a Saved copy on the word "gone" alone, never on a 404 that does not carry
+// it, so who may say it matters.
+//
+// For a Reader the hub keeps a record of, only the hub's own tables say it
+// (errReadGone). When they put the Book on the Reader's bookcase and Grimmory
+// then refuses it or does not find it, the two are out of step, as they are
+// for a moment during a sharing pass, and the answer is the one for a Service
+// that cannot be used just now. For an Admin, and a Reader the hub has never
+// set up, Grimmory alone decides: a Book it refuses looks the same as one
+// that is not there, and both are answered "gone".
+func (h *Server) readFailure(w http.ResponseWriter, r *http.Request, who reader, err error) {
 	var failure adapters.Failure
 	var unsupported errUnsupported
+	refused := errors.As(err, &failure) && (failure.Status == http.StatusForbidden || failure.Status == http.StatusNotFound)
 	switch {
 	case errors.Is(err, errNoLogin), errors.As(err, &failure) && failure.Code == adapters.BadCredentials:
 		apiError(w, http.StatusConflict, "no_account")
@@ -64,7 +71,7 @@ func readFailure(w http.ResponseWriter, r *http.Request, err error) {
 		apiError(w, http.StatusConflict, "changed")
 	case errors.As(err, &unsupported):
 		send(w, http.StatusUnsupportedMediaType, "application/json", unsupported.answer())
-	case errors.Is(err, errReadGone), errors.As(err, &failure) && (failure.Status == http.StatusForbidden || failure.Status == http.StatusNotFound):
+	case errors.Is(err, errReadGone), refused && !h.accessFor(r.Context(), config{}, who).limited:
 		apiError(w, http.StatusNotFound, "gone")
 	default:
 		if r.Context().Err() == nil {
@@ -138,12 +145,12 @@ func (h *Server) serveReadManifest(w http.ResponseWriter, r *http.Request, who r
 	}
 	client, record, book, err := h.readOpen(r, who, id)
 	if err != nil {
-		readFailure(w, r, err)
+		h.readFailure(w, r, who, err)
 		return
 	}
 	held, err := client.Progress(r.Context(), record)
 	if err != nil {
-		readFailure(w, r, err)
+		h.readFailure(w, r, who, err)
 		return
 	}
 	manifest := book.manifest(id)
@@ -159,7 +166,7 @@ func (h *Server) serveReadManifest(w http.ResponseWriter, r *http.Request, who r
 func (h *Server) serveReadFile(w http.ResponseWriter, r *http.Request, who reader, id, escaped string) {
 	client, record, book, err := h.readOpen(r, who, id)
 	if err != nil {
-		readFailure(w, r, err)
+		h.readFailure(w, r, who, err)
 		return
 	}
 	href, err := url.PathUnescape(escaped)
@@ -171,7 +178,7 @@ func (h *Server) serveReadFile(w http.ResponseWriter, r *http.Request, who reade
 	}
 	asked := r.URL.Query().Get("v")
 	if asked != "" && asked != book.version {
-		readFailure(w, r, errReadChanged)
+		h.readFailure(w, r, who, errReadChanged)
 		return
 	}
 	body, err := client.File(r.Context(), record, href)
@@ -181,23 +188,23 @@ func (h *Server) serveReadFile(w http.ResponseWriter, r *http.Request, who reade
 			// taken away, or changed under the hub's last look
 			h.read.forget(readerName(who), record)
 		}
-		readFailure(w, r, err)
+		h.readFailure(w, r, who, err)
 		return
 	}
 	policy := filePolicy
 	switch kind.kind {
 	case readChapter:
 		if len(body) > readChapterLimit {
-			readFailure(w, r, errChapterShape)
+			h.readFailure(w, r, who, errChapterShape)
 			return
 		}
 		style, err := assetURL("read-page.css")
 		if err != nil {
-			readFailure(w, r, err)
+			h.readFailure(w, r, who, err)
 			return
 		}
 		if body, err = sanitiseChapter(body, book.addresses(id, href), style); err != nil {
-			readFailure(w, r, err)
+			h.readFailure(w, r, who, err)
 			return
 		}
 		policy = chapterPolicy
@@ -243,7 +250,7 @@ func (h *Server) serveReadProgress(w http.ResponseWriter, r *http.Request, who r
 	}
 	client, record, book, err := h.readOpen(r, who, id)
 	if err != nil {
-		readFailure(w, r, err)
+		h.readFailure(w, r, who, err)
 		return
 	}
 	chapter := slices.Index(book.spine, href)
@@ -256,12 +263,12 @@ func (h *Server) serveReadProgress(w http.ResponseWriter, r *http.Request, who r
 	// the Book first lets it refuse one outside the Reader's libraries.
 	if _, err := client.Book(ctx, record); err != nil {
 		l.forget(readerName(who), record)
-		readFailure(w, r, err)
+		h.readFailure(w, r, who, err)
 		return
 	}
 	held, err := client.Progress(ctx, record)
 	if err != nil {
-		readFailure(w, r, err)
+		h.readFailure(w, r, who, err)
 		return
 	}
 	now := l.now()
@@ -286,7 +293,7 @@ func (h *Server) serveReadProgress(w http.ResponseWriter, r *http.Request, who r
 		return
 	}
 	if err := client.SaveProgress(ctx, record, place, now); err != nil {
-		readFailure(w, r, err)
+		h.readFailure(w, r, who, err)
 		return
 	}
 	sendJSON(w, answer{true, readPlace{Href: href, Fraction: fraction, CFI: cfi, Percent: place.Percent, Finished: place.Finished, Updated: now.UnixMilli()}, now.UnixMilli()})
