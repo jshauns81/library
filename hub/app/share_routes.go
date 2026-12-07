@@ -61,6 +61,23 @@ type shareHub struct {
 	wide map[string]string
 	// reasked says when each Reader last asked again for a Book they had asked for.
 	reasked map[string]time.Time
+	// toldAsks names the asks this run of the hub has told the Admins of.
+	toldAsks map[int64]bool
+}
+
+// tellOnce reports whether an ask has not been told of since the hub
+// started, and notes that it now has.
+func (s *shareHub) tellOnce(ask int64) bool {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	if s.toldAsks[ask] {
+		return false
+	}
+	if s.toldAsks == nil {
+		s.toldAsks = make(map[int64]bool)
+	}
+	s.toldAsks[ask] = true
+	return true
 }
 
 // doubtEmpty reports whether a library that held copies and lists none now
@@ -329,6 +346,8 @@ func (h *Server) shareHousehold(ctx context.Context, w http.ResponseWriter, r *h
 // waitingAsk is one Format of a Book a Reader asked for that the household
 // held already. It is Shared when an Admin shares it, and not before.
 type waitingAsk struct {
+	// ID is the ask's own number in the hub's records.
+	ID     int64  `json:"-"`
 	Reader string `json:"reader"`
 	Name   string `json:"name"`
 	Book   string `json:"book"`
@@ -386,7 +405,7 @@ func (h *Server) waitingAsks(ctx context.Context, world *shareWorld) ([]waitingA
 			}) {
 				continue
 			}
-			waiting = append(waiting, waitingAsk{Reader: ask.Reader, Name: cmp.Or(strings.TrimSpace(record.Name), ask.Reader),
+			waiting = append(waiting, waitingAsk{ID: ask.ID, Reader: ask.Reader, Name: cmp.Or(strings.TrimSpace(record.Name), ask.Reader),
 				Book: "h" + strconv.Itoa(ask.BookID), Title: cmp.Or(h.bookTitle(ctx, ask.BookID), "A Book"), Format: format})
 		}
 	}
