@@ -107,7 +107,7 @@ function tabsHTML(b, big) {
   const order = b.lead === 'e' ? [['e', 'page', 'Read', b.read], ['a', 'ear', 'Listen', b.listen]] : [['a', 'ear', 'Listen', b.listen], ['e', 'page', 'Read', b.read]];
   let lead = true;
   return order.map(([k, ic, word, url]) => {
-    if (b[k] === 'have' && url) { const on = lead; lead = false; return `<a class="tab${on ? ' on' : ''}" href="${esc(url)}" rel="noreferrer"${k === 'a' && b.play ? ` data-listen="${esc(b.play)}"` : ''} aria-label="${word} ${esc(b.title)}">${ICON[ic]}${big ? `<span class="w">${word}</span>` : ''}</a>`; }
+    if (b[k] === 'have' && url) { const on = lead; lead = false; return `<a class="tab${on ? ' on' : ''}" href="${esc(url)}" rel="noreferrer"${k === 'a' && b.play ? ` data-listen="${esc(b.play)}"` : ''}${k === 'e' && b.open ? ` data-read="${esc(b.open)}"` : ''} aria-label="${word} ${esc(b.title)}">${ICON[ic]}${big ? `<span class="w">${word}</span>` : ''}</a>`; }
     return `<span class="tab not ${b[k]}" data-s="--p:${b.dl || 0}%">${ICON[ic]}</span>`;
   }).join('');
 }
