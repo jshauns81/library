@@ -110,8 +110,18 @@ function tabsHTML(b, big) {
 const absent = b => ['look', 'fail', 'offer', 'gap', 'soon', 'dl'].includes(state(b));
 /* The Reader's place: three quarters of a circle around the number. It starts lower left, arcs over the top and is
    full at lower right, so the gap at the bottom reads as the open end. pathLength makes the dash a percentage. */
-const ARC = 'M9.39 30.61A15 15 0 1 1 30.61 30.61';
-const gauge = b => { const p = Math.max(0, Math.min(100, Math.round(b.reading || 0))); return p ? `<span class="gauge${p > 99 ? ' full' : ''}" role="img" aria-label="${p}% through"><svg viewBox="0 0 40 40" aria-hidden="true"><path class="g-tr" d="${ARC}" pathLength="100"/><path class="g-ar" d="${ARC}" pathLength="100" stroke-dasharray="${p} 100"/></svg><b>${p}<i>%</i></b></span>` : ''; };
+const RING = 'cx="50" cy="50" r="40" pathLength="100" transform="rotate(135 50 50)"';
+/* What the ring says depends on where the Reader is: a number while they are in the Book, a tick once it is
+   finished and, where there is room to say so, NEW for a Book they hold and have not opened. */
+const gauge = (b, fresh) => {
+  const p = Math.max(0, Math.min(100, Math.round(b.reading || 0))), done = b.finished || p > 99;
+  if (!done && !p && !(fresh && !absent(b))) return '';
+  const ring = (cls, dash) => `<circle class="${cls}" ${RING} stroke-dasharray="${dash} 100"/>`;
+  const inner = done ? ring('g-ar', 75) + '<path class="g-ok" d="M35 51l10 10 20-21"/>'
+    : p ? ring('g-tr', 75) + ring('g-ar', (.75 * p).toFixed(2)) + `<text x="50" y="54">${p}<tspan dx="1">%</tspan></text>`
+      : ring('g-tr', 75) + '<text class="g-new" x="50" y="53">NEW</text>';
+  return `<span class="gauge${done ? ' done' : ''}" role="img" aria-label="${done ? 'Finished' : p ? p + '% through' : 'Not started'}"><svg viewBox="0 0 100 100" aria-hidden="true">${inner}</svg></span>`;
+};
 function face(b, big) {
   return `<div class="face bk${big ? ' big' : ''}" data-id="${esc(b.id)}" data-s="${vars(b)}--p:${b.reading || 0}%">
     <button class="cv${absent(b) ? ' ghosted' : ''}" data-open aria-label="${esc(b.title)}">${coverHTML(b)}</button>${gauge(b)}${big ? '' : `<span class="tabs">${tabsHTML(b)}</span>`}</div>`;
@@ -435,7 +445,7 @@ function panel(b) {
   if (s === 'offer') acts = `<button class="btn gold" data-act="get">Get it</button>`;
   const ghost = ['look', 'fail', 'offer', 'gap', 'soon', 'dl'].includes(s);
   const link = sh && sh.connected ? `<a class="quiet" href="${esc(sh.connected)}">${ICON.web}Connected series</a>` : '';
-  return `<div class="p-top"><div class="p-cv${ghost ? ' ghosted' : ''}${s === 'fail' ? ' failed' : ''}">${coverHTML(b)}${gauge(b)}</div>
+  return `<div class="p-top"><div class="p-cv${ghost ? ' ghosted' : ''}${s === 'fail' ? ' failed' : ''}">${coverHTML(b)}${gauge(b, true)}</div>
     <div class="p-id"><h2>${esc(b.title)}</h2><p>${esc(b.author || '')}</p>${where}</div></div>${ticks}${say}<div class="acts">${acts}</div>${link}`;
 }
 function pull(id, el) {

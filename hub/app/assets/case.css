@@ -185,17 +185,18 @@ svg{display:block}
 .art.had{transition:none}
 /* the Reader's place: a three-quarter ring around the number. The dark disc is the same in both themes so the gold
    arc and the number hold their contrast over any cover */
-.gauge{position:absolute;z-index:4;right:7px;bottom:7px;width:44px;height:44px;border-radius:50%;background:radial-gradient(circle at 34% 26%,rgba(52,48,60,.94),rgba(18,16,23,.94) 70%);box-shadow:0 1px 1px rgba(0,0,0,.4),0 5px 9px -3px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.14);display:grid;place-items:center;pointer-events:none;color:#fff}
-.gauge svg{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke-width:3.4;stroke-linecap:round}
-.gauge .g-tr{stroke:rgba(255,255,255,.24)}
-.gauge .g-ar{stroke:var(--gold)}
-.gauge{font-size:13px}.face.big .gauge,.p-cv .gauge{font-size:17px}
-.gauge b{position:relative;font:600 1em/1 var(--ui);letter-spacing:-.01em;font-variant-numeric:tabular-nums}
-.gauge b i{font-style:normal;font-size:.62em;margin-left:.5px;opacity:.82}
+.gauge{position:absolute;z-index:4;right:5%;bottom:4%;width:34%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle at 34% 26%,rgba(52,48,60,.94),rgba(18,16,23,.94) 70%);box-shadow:0 1px 1px rgba(0,0,0,.4),0 5px 9px -3px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.14);pointer-events:none}
+.gauge svg{width:100%;height:100%;fill:none;stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+.gauge .g-tr{stroke:rgba(255,255,255,.2)}
+.gauge .g-ar,.gauge .g-ok{stroke:var(--gold)}
+.gauge .g-ok{stroke-width:8}
+.gauge text{fill:#fff;stroke:none;font:600 26px var(--ui);text-anchor:middle;dominant-baseline:middle;font-variant-numeric:tabular-nums}
+.gauge tspan{font-size:15px}
+.gauge text.g-new{fill:#c9cfe4;font-size:17px;letter-spacing:1px}
 .sp.at{padding-bottom:calc(min(var(--w),36px) + 3px)}
-.gauge.full b{font-size:.86em;letter-spacing:-.03em}.gauge.full b i{display:none}
 .sp .gauge{left:50%;right:auto;bottom:4px;width:min(calc(var(--w) - 4px),34px);height:min(calc(var(--w) - 4px),34px);margin-left:calc(min(calc(var(--w) - 4px),34px)/-2)}
-.sp .gauge{font-size:10px}.sp .gauge b i{display:none}
+.sp .gauge{aspect-ratio:auto}.sp .gauge tspan{display:none}
+.face.big .gauge{width:26%}.sp .gauge text{font-size:34px}
 .face .tabs{position:absolute;left:100%;bottom:14px;display:flex;flex-direction:column;gap:5px}
 .tab{width:46px;height:46px;border-radius:0 8px 8px 0;background:var(--case);color:var(--quiet);display:flex;align-items:center;justify-content:center;gap:9px;box-shadow:0 2px 4px -1px var(--shade)}
 .tab.on,.btn.gold{background:linear-gradient(rgba(255,255,255,.3),rgba(255,255,255,0) 46%,rgba(0,0,0,.1)),var(--gold);color:var(--gold-ink);box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 5px 9px -4px var(--shade)}
@@ -221,7 +222,6 @@ svg{display:block}
 .tall .rest.pre:empty{display:none}
 .face.big{height:auto;width:min(calc(352px*var(--cover)),62vw);margin:0 0 0 3px;transform:translateY(7px)}
 .face.big .cv{box-shadow:0 2px 3px var(--shade),0 16px 22px -8px var(--shade),0 34px 40px -26px var(--shade)}
-.face.big .gauge{width:58px;height:58px;right:10px;bottom:12px}
 .tall .side{flex:none;align-self:stretch;display:flex;flex-direction:column;justify-content:space-between;min-width:84px}
 .now{padding-top:56px}
 .now h1,.now p{display:none}
@@ -317,7 +317,6 @@ svg{display:block}
 #pull.on{opacity:1;pointer-events:auto;transform:none}
 .p-top{display:flex;gap:16px;align-items:flex-end}
 .p-cv{flex:none;width:126px;aspect-ratio:var(--cover);margin-top:-40px;border-radius:2px 3px 3px 2px;overflow:hidden;box-shadow:0 10px 18px -6px rgba(0,0,0,.5);background:var(--c);position:relative}
-.p-cv .gauge{width:50px;height:50px;right:7px;bottom:7px}
 .p-id{min-width:0;padding-bottom:2px}
 .p-id h2{margin:0 0 6px;font:400 22px/1.08 var(--serif);text-wrap:balance;letter-spacing:-.005em}
 .p-id p{margin:0;font-size:14px;line-height:1.35;color:var(--quiet)}
@@ -409,7 +408,6 @@ svg{display:block}
      the shelf end, one bundle and the title beside it (337px in all) */
   .tall .run{--big:clamp(55cqh,calc((100cqw - 337px)/(var(--cover))),86cqh)}
   .face.big{height:var(--big);width:auto;margin-left:10px;transform:translateY(9px)}
-  .face.big .gauge{width:64px;height:64px;right:12px;bottom:14px}.face.big .gauge{font-size:19px}
   /* the Books beside it keep their size against the cover: 46% of the bay when the cover has 86% */
   .tall .rest{height:calc(var(--big)*46/86 - 12px)}
   .tall .rest.post{margin-left:14px}
