@@ -128,9 +128,9 @@
     if (s.state === 'choice') {
       // the account is named before it can be linked; one the hub cannot name is not offered
       const t = s.target;
-      if (t && t.linkable && links[s.step]) {
+      if (t && t.linkable && t.id && links[s.step]) {
         found = ` ${esc(t.service)} holds it as ${account(t)}.`;
-        act = `<button class="btn line" data-do="link" data-link="${links[s.step]}" data-service="${esc(t.service)}" data-account="${esc(t.username)}">Link ${esc(t.username)}</button>`;
+        act = `<button class="btn line" data-do="link" data-link="${links[s.step]}" data-service="${esc(t.service)}" data-account="${esc(t.username)}" data-id="${esc(t.id)}">Link ${esc(t.username)}</button>`;
       } else {
         found = ' The hub cannot read which account this is just now. Open this page again in a moment.';
       }
@@ -242,7 +242,8 @@
       case 'approve': failed = await post('/readers/approve', { reader, young: p.young ? '1' : '0', personal: p.personal ? '1' : '0' }); break;
       case 'decline': failed = await post('/readers/decline', { reader }); break;
       case 'retry': failed = await post('/readers/retry', { reader, step: button.dataset.step }); break;
-      case 'link': failed = await post('/readers/approve', { reader, [button.dataset.link]: '1' }); break;
+      // the choice is for the account this page named, by its id in the Service
+      case 'link': failed = await post('/readers/approve', { reader, [button.dataset.link]: '1', [button.dataset.link + '_account']: button.dataset.id }); break;
       case 'take': failed = await post('/share/take', { share: button.dataset.share }); delete shared[reader]; break;
       case 'give-all': failed = await post('/share/give', { reader, kind: 'all' }); delete shared[reader]; break;
       case 'give-library': {

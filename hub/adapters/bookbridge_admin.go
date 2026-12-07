@@ -23,6 +23,9 @@ func NewBookBridgeAdmin(base, token string, timeout time.Duration) (*BookBridgeA
 
 // BridgeUser is an account as BookBridge lists it.
 type BridgeUser struct {
+	// ID is BookBridge's own number for the account. A reader removed and
+	// made again under the same name gets another.
+	ID             int
 	Username, Role string
 	Active         bool
 }
@@ -33,6 +36,7 @@ func (b *BookBridgeAdmin) Users(ctx context.Context) ([]BridgeUser, error) {
 	defer cancel()
 	var listed struct {
 		Users []struct {
+			ID       int    `json:"id"`
 			Username string `json:"username"`
 			Role     string `json:"role"`
 			Active   bool   `json:"active"`
@@ -49,7 +53,7 @@ func (b *BookBridgeAdmin) Users(ctx context.Context) ([]BridgeUser, error) {
 		if user.Username == "" {
 			return nil, invalidResponse()
 		}
-		users = append(users, BridgeUser{Username: user.Username, Role: user.Role, Active: user.Active})
+		users = append(users, BridgeUser{ID: user.ID, Username: user.Username, Role: user.Role, Active: user.Active})
 	}
 	return users, nil
 }

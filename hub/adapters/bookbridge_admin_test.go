@@ -50,7 +50,7 @@ func TestBookBridgeAdminMakesAReader(t *testing.T) {
 	}
 	ctx := t.Context()
 	users, err := bridge.Users(ctx)
-	if err != nil || !reflect.DeepEqual(users, []BridgeUser{{"e2e-admin", "admin", true}, {"reader-one", "user", false}}) {
+	if err != nil || !reflect.DeepEqual(users, []BridgeUser{{1, "e2e-admin", "admin", true}, {2, "reader-one", "user", false}}) {
 		t.Fatalf("users = %+v, %v", users, err)
 	}
 	if err := bridge.PutUser(ctx, "new-reader", "fixture-password"); err != nil {

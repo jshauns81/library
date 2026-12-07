@@ -361,6 +361,20 @@ func (h *Server) serveApprove(w http.ResponseWriter, r *http.Request, who reader
 		apiError(w, http.StatusConflict, "not_asked")
 		return
 	}
+	// A choice to link names the account the page showed the Admin, by the
+	// Service's own id. A choice that names none is not kept.
+	links := map[string]string{}
+	for option, chosen := range map[string]bool{joinLinkABS: linkABS, joinLinkGrimmory: linkGrimmory, joinLinkBridge: linkBridge} {
+		if !chosen {
+			continue
+		}
+		account := r.PostForm.Get(strings.TrimPrefix(option, "option:") + "_account")
+		if account == "" || len(account) > 80 {
+			apiError(w, http.StatusBadRequest, "invalid")
+			return
+		}
+		links[option] = account
+	}
 	// A request that is still asked becomes an Approve here, once. One that
 	// is being set up already goes on, and any other was answered otherwise.
 	_, err := h.joinDecide(ctx, name, store.ReaderAsked, store.ReaderApproving, j.now(), readerName(who))
@@ -386,7 +400,6 @@ func (h *Server) serveApprove(w http.ResponseWriter, r *http.Request, who reader
 		apiError(w, http.StatusServiceUnavailable, "busy")
 		return
 	}
-	links := map[string]bool{joinLinkABS: linkABS, joinLinkGrimmory: linkGrimmory, joinLinkBridge: linkBridge}
 	if err := h.joinChoices(ctx, record.Reader, r.PostForm.Has("personal"), personal, links); err != nil {
 		poll.LogFailure("join: keep an Admin's choices", err)
 		apiError(w, http.StatusServiceUnavailable, "busy")
@@ -422,7 +435,7 @@ const (
 	joinMadeBridge   = "made:bridge"
 )
 
-func (h *Server) joinChoices(ctx context.Context, name string, hasPersonal, personal bool, links map[string]bool) error {
+func (h *Server) joinChoices(ctx context.Context, name string, hasPersonal, personal bool, links map[string]string) error {
 	j := h.join
 	kept, err := h.db.ReaderSteps(ctx, name)
 	if err != nil {
@@ -443,11 +456,9 @@ func (h *Server) joinChoices(ctx context.Context, name string, hasPersonal, pers
 			}
 		}
 	}
-	for option, chosen := range links {
-		if chosen {
-			if err := h.db.SaveReaderStep(ctx, store.ReaderStep{Reader: name, Step: option, State: store.StepDone, UpdatedAt: at}, false); err != nil {
-				return err
-			}
+	for option, account := range links {
+		if err := h.db.SaveReaderStep(ctx, store.ReaderStep{Reader: name, Step: option, State: store.StepDone, Detail: account, UpdatedAt: at}, false); err != nil {
+			return err
 		}
 	}
 	return nil
