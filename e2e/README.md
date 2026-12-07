@@ -204,8 +204,8 @@ curl -s -H "Origin: $hub" -d csrf=<csrf> -d position=30 -d duration=180 -d at=$(
   $hub/api/listen/<item>/progress               # moves reader-one's place in Audiobookshelf
 ```
 
-`reader-two` (port 18103) gets `403 not_ready` once the pictures have left them part-way through set-up. A Household Book asked for as `reader-one` answers 404, as
-Audiobookshelf does not let that Reader open it.
+`reader-two` (port 18103) gets `403 not_ready` once the pictures have left them part-way through set-up. A Household
+Book asked for as `reader-one` answers 404, as Audiobookshelf does not let that Reader open it.
 
 ## Screenshots
 
