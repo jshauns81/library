@@ -262,6 +262,7 @@ func (h *Server) startListen(opts Options, secret *vault, abs *adapters.Audioboo
 	}
 	now := func() time.Time { return poll.NowUTC(clock) }
 	h.listen = &listenHub{db: h.db, abs: abs, vault: secret, configPath: opts.ConfigPath, now: now,
+		streamsPerReader: listenStreamsPerReader, streamsOverall: listenStreamsOverall, stall: listenStall,
 		joins: newJoinShelf(opts.DBPath, opts.ListenJoinBytes, opts.ListenJoinKeep, now),
 		background: func(work func(context.Context)) {
 			h.background(func() { work(h.runContext()) })

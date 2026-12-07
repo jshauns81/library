@@ -44,9 +44,17 @@ type listenHub struct {
 	// background runs a join after the request that asked for it has been answered.
 	background func(func(context.Context))
 
+	// streamsPerReader and streamsOverall are how many streams may be open
+	// at once; stall is how long one may move no byte before it is ended.
+	streamsPerReader, streamsOverall int
+	stall                            time.Duration
+
 	mutex   sync.Mutex
 	locks   map[string]*sync.Mutex
 	matches map[string]accountMatch
+	// streams counts the open streams of each Reader; streaming is their sum.
+	streams   map[string]int
+	streaming int
 }
 
 // accountMatch is the account a Reader matched when the hub last looked.

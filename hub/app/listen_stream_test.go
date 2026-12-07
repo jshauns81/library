@@ -5,11 +5,13 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -147,6 +149,202 @@ func TestListenStreamOutlastsTheWriteLimit(t *testing.T) {
 	fake.mutex.Unlock()
 	if body, err := get("/api/listen/item-1"); err == nil && bytes.Contains(body, []byte(`"item"`)) {
 		t.Error("the write limit did not apply to a slow manifest, so this test proves nothing")
+	}
+}
+
+// eventually waits up to ten seconds for something to become true.
+func eventually(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if done() {
+			return
+		}
+	}
+	t.Fatalf("after ten seconds, still not true: %s", what)
+}
+
+func TestListenStreamsAreLimited(t *testing.T) {
+	fake := newFakeABS(t)
+	data := testAudio(1000)
+	fake.addBook("item-1", "account-1", "audio/mp4", "aac", data)
+	fake.addBook("item-3", "account-3", "audio/mp4", "aac", data)
+	h := newListenServer(t, fake, config{})
+	if h.listen.streamsPerReader != listenStreamsPerReader || h.listen.streamsOverall != listenStreamsOverall ||
+		listenStreamsPerReader < 4 || listenStreamsOverall < 4*listenStreamsPerReader {
+		t.Fatalf("limits = %d for a Reader, %d overall", h.listen.streamsPerReader, h.listen.streamsOverall)
+	}
+	h.listen.streamsPerReader, h.listen.streamsOverall = 2, 3
+
+	// Streams that stay open: Audiobookshelf has not answered yet.
+	fake.mutex.Lock()
+	fake.gate = make(chan struct{})
+	fake.mutex.Unlock()
+	var group sync.WaitGroup
+	codes := make([]int, 3)
+	open := func(i int, username, item string) {
+		group.Go(func() { codes[i] = listenGet(h, username, "/api/listen/"+item+"/stream").Code })
+	}
+	busy := func(username, item string) {
+		t.Helper()
+		got := listenGet(h, username, "/api/listen/"+item+"/stream")
+		if got.Code != http.StatusTooManyRequests || listenCode(t, got) != "busy" || got.Header().Get("Retry-After") != "5" {
+			t.Errorf("one stream too many for %s = %d %v %s", username, got.Code, got.Header(), got.Body)
+		}
+	}
+	open(0, "reader-one", "item-1")
+	open(1, "Reader-One", "item-1")
+	eventually(t, "two streams are open", func() bool { return fake.count("account-1 item-1/file/") == 2 })
+	busy("reader-one", "item-1")
+	// Another Reader still gets one, and that one fills the hub.
+	open(2, "reader-three", "item-3")
+	eventually(t, "a third stream is open", func() bool { return fake.count("account-3 item-3/file/") == 1 })
+	busy("reader-three", "item-3")
+	// A refused stream asked Audiobookshelf for nothing.
+	if fake.count("account-1 item-1/file/") != 2 || fake.count("account-3 item-3/file/") != 1 {
+		t.Errorf("a refused stream reached Audiobookshelf: %v", fake.requests())
+	}
+	// The manifest is not a stream and is still answered.
+	if got := listenGet(h, "reader-one", "/api/listen/item-1"); got.Code != http.StatusOK {
+		t.Errorf("manifest while the hub is full = %d", got.Code)
+	}
+
+	close(fake.gate)
+	group.Wait()
+	if fmt.Sprint(codes) != "[200 200 200]" || h.listen.openStreams() != 0 {
+		t.Errorf("streams answered %v, %d still counted", codes, h.listen.openStreams())
+	}
+	// A stream that has ended gives its place back.
+	for _, username := range []string{"reader-one", "reader-one", "reader-one", "reader-three"} {
+		if got := listenGet(h, username, "/api/listen/item-1/stream"); got.Code == http.StatusTooManyRequests {
+			t.Errorf("%s was refused after the streams ended", username)
+		}
+	}
+}
+
+func TestListenStreamEndsForAClientThatReadsNothing(t *testing.T) {
+	fake := newFakeABS(t)
+	// More than a connection's buffers hold, so the hub must wait on the client.
+	block := testAudio(1 << 20)
+	data := bytes.Repeat(block, 12)
+	fake.addBook("item-1", "account-1", "audio/mp4", "aac", data)
+	fake.addBook("item-2", "account-1", "audio/mpeg", "mp3", testMP3(10000, false), testMP3(10000, false))
+	h := newListenServer(t, fake, config{})
+	const stall = 300 * time.Millisecond
+	h.listen.stall = stall
+	// The hub's side of each connection, as its server sees it.
+	var closed atomic.Int64
+	server := httptest.NewUnstartedServer(h)
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateClosed {
+			closed.Add(1)
+		}
+	}
+	server.Start()
+	defer server.Close()
+
+	relayed := readManifest(t, h, "reader-one", "item-1").Stream
+	readManifest(t, h, "reader-one", "item-2")
+	joined := awaitStream(t, h, "item-2")
+	if relayed.State != streamReady || joined.State != streamReady || joined.Size < 7<<20 {
+		t.Fatalf("streams = %+v and %+v", relayed, joined)
+	}
+	for name, stream := range map[string]listenStream{"a relayed file": relayed, "a joined file": joined} {
+		before := closed.Load()
+		conn, err := net.Dial("tcp", server.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		_ = conn.(*net.TCPConn).SetReadBuffer(16 << 10)
+		fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: example.com\r\nX-authentik-username: reader-one\r\n\r\n", stream.URL)
+		eventually(t, name+": the stream is open", func() bool { return h.listen.openStreams() == 1 })
+		// The client reads nothing. The hub gives up on it, frees its place
+		// and closes the connection.
+		eventually(t, name+": the stream has ended", func() bool { return h.listen.openStreams() == 0 })
+		eventually(t, name+": the connection is closed", func() bool { return closed.Load() == before+1 })
+		conn.Close()
+	}
+
+	// A client that reads slowly, but reads, is sent all of it.
+	fake.addBook("item-3", "account-1", "audio/mp4", "aac", data[:6<<20])
+	slow := readManifest(t, h, "reader-one", "item-3").Stream
+	request, err := http.NewRequest(http.MethodGet, server.URL+slow.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("X-authentik-username", "reader-one")
+	response, err := server.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var total int64
+	for started := time.Now(); ; {
+		n, err := io.CopyN(io.Discard, response.Body, 1<<20)
+		total += n
+		if err != nil {
+			break
+		}
+		if time.Since(started) < 3*stall {
+			time.Sleep(stall / 3)
+		}
+	}
+	if total != slow.Size {
+		t.Errorf("a slow client was sent %d of %d bytes", total, slow.Size)
+	}
+}
+
+func TestListenGivesUpOnAQuietAudiobookshelf(t *testing.T) {
+	fake := newFakeABS(t)
+	data := testAudio(4000)
+	fake.addBook("item-1", "account-1", "audio/mp4", "aac", data)
+	fake.addBook("item-2", "account-1", "audio/mpeg", "mp3", testMP3(10, false), testMP3(10, false))
+	fake.addBook("item-3", "account-1", "audio/mpeg", "mp3", testMP3(10, false), testMP3(10, false))
+	h := newListenServer(t, fake, config{})
+	const stall = 150 * time.Millisecond
+	h.listen.stall, h.listen.joins.stall = stall, stall
+	var later atomic.Int64
+	h.listen.joins.now = func() time.Time { return time.Now().Add(time.Duration(later.Load())) }
+	stream := readManifest(t, h, "reader-one", "item-1").Stream
+
+	// Audiobookshelf stops half way through a file: the stream ends short.
+	fake.setQuiet("body")
+	got := listenGet(h, "reader-one", stream.URL)
+	if got.Code != http.StatusOK || got.Body.Len() == 0 || got.Body.Len() >= len(data) {
+		t.Errorf("a file that stopped half way = %d, %d of %d bytes", got.Code, got.Body.Len(), len(data))
+	}
+	// Audiobookshelf never answers: the page is told, not left waiting.
+	fake.setQuiet("headers")
+	if got := listenGet(h, "reader-one", stream.URL); got.Code != http.StatusBadGateway || listenCode(t, got) != "service" {
+		t.Errorf("a file that never came = %d %s", got.Code, got.Body)
+	}
+	eventually(t, "both connections to Audiobookshelf were closed", func() bool { return fake.givenUpOn() == 2 })
+
+	// A join waiting on a quiet file fails, and can be tried again later.
+	for _, quiet := range []string{"headers", "body"} {
+		fake.setQuiet(quiet)
+		later.Add(int64(joinRetryAfter + time.Second))
+		if got := readManifest(t, h, "reader-one", "item-2").Stream; got.State != streamJoining {
+			t.Fatalf("%s: stream = %+v", quiet, got)
+		}
+		if got := awaitStream(t, h, "item-2"); got != (listenStream{State: streamFailed, Reason: "join"}) {
+			t.Fatalf("%s: stream after a quiet join = %+v", quiet, got)
+		}
+	}
+	eventually(t, "the join's connections were closed too", func() bool { return fake.givenUpOn() == 4 })
+	// It did not keep the turn: another Book joins, and so does this one later.
+	fake.setQuiet("")
+	readManifest(t, h, "reader-one", "item-3")
+	if got := awaitStream(t, h, "item-3"); got.State != streamReady {
+		t.Errorf("the next Book = %+v", got)
+	}
+	later.Add(int64(joinRetryAfter + time.Second))
+	readManifest(t, h, "reader-one", "item-2")
+	if got := awaitStream(t, h, "item-2"); got.State != streamReady {
+		t.Errorf("the same Book later = %+v", got)
+	}
+	if entries, _ := os.ReadDir(h.listen.joins.dir); len(entries) != 2 {
+		t.Errorf("the folder holds %d files, want the two Books that joined", len(entries))
 	}
 }
 

@@ -336,8 +336,12 @@ listen: a Book was not joined state=unsupported reason=sample_rate
 ```
 
 Reasons are `sample_rate` (the files differ), `format` (a file holds no MP3 audio), `too_large` and `join` (a file
-could not be fetched; the hub tries again after two minutes). A Book held as several files of another format is
+could not be fetched, or Audiobookshelf sent nothing for 60 seconds; the hub tries again after two minutes). A Book held as several files of another format is
 never joined. In each case the page offers **Open in Audiobookshelf**.
+
+**Stream limits.** One Reader may have 6 streams open at once and the hub 32 in all. A player holds one or two and
+Save for offline one more, so a household does not reach either. One more answers 429 `busy` with `Retry-After: 5`.
+The numbers are `listenStreamsPerReader`, `listenStreamsOverall` and `listenStall` in `hub/app/listen_stream.go`.
 
 **The sign-on proxy and the tunnel.** Three things must hold between the phone and the hub.
 
@@ -352,7 +356,10 @@ never joined. In each case the page offers **Open in Audiobookshelf**.
    ```
 
 2. Long responses are not buffered or cut short. `GET /api/listen/<item>/stream` sends a whole audiobook or one byte
-   range of it and can stay open for as long as a Reader listens. The hub lifts its own write limit for that route.
+   range of it and can stay open for as long as a Reader listens. The hub's write limit for that route starts again
+   with every write, and a stream that moves no byte for 60 seconds is ended. A browser that has buffered enough
+   stops taking bytes, so a paused player loses its connection after a minute and asks for the rest by range when
+   it plays on. That is expected, and a hop that keeps reading from the hub while the phone does not only delays it.
    Every hop in front of it must pass `Range` and `If-Range` to the hub, pass `206`, `Content-Range` and
    `Accept-Ranges` back, send bytes on as they arrive and not cache the answer, which is sent `private, no-store`.
    At the time of writing this has been checked only on the test stack in `e2e/`, not through a real sign-on proxy

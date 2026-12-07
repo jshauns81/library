@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jshauns81/library/hub/adapters"
@@ -34,7 +35,132 @@ const (
 	// A join that failed is not tried again for this long.
 	joinRetryAfter = 2 * time.Minute
 	joinSweepEvery = time.Hour
+
+	// How many streams may be open at once, for one Reader and for the hub.
+	// A player holds one or two and Save for offline one more on each
+	// device, so a household does not reach either number.
+	listenStreamsPerReader = 6
+	listenStreamsOverall   = 32
+	// A stream is ended when the page takes no byte for this long, and a
+	// fetch from Audiobookshelf when it sends none for this long.
+	listenStall = 60 * time.Second
+	// A page refused a stream is told to ask again after this many seconds.
+	listenBusyRetry = "5"
 )
+
+var errStalled = errors.New("nothing came from Audiobookshelf for too long")
+
+// enterStream takes a place for one more stream, or reports that the Reader
+// or the hub has as many open as it may. leaveStream gives the place back.
+func (l *listenHub) enterStream(name string) bool {
+	l.mutex.Lock()
+	defer l.mutex.Unlock()
+	if l.streaming >= l.streamsOverall || l.streams[name] >= l.streamsPerReader {
+		return false
+	}
+	if l.streams == nil {
+		l.streams = make(map[string]int)
+	}
+	l.streams[name]++
+	l.streaming++
+	return true
+}
+
+func (l *listenHub) leaveStream(name string) {
+	l.mutex.Lock()
+	defer l.mutex.Unlock()
+	l.streaming--
+	if l.streams[name]--; l.streams[name] <= 0 {
+		delete(l.streams, name)
+	}
+}
+
+func (l *listenHub) openStreams() int {
+	l.mutex.Lock()
+	defer l.mutex.Unlock()
+	return l.streaming
+}
+
+// rollingWriter gives every write its own time limit. A Book plays for
+// hours, so the stream has no limit as a whole; a page that takes nothing
+// for the stall time is cut off, and cannot hold a connection open.
+type rollingWriter struct {
+	http.ResponseWriter
+	control *http.ResponseController
+	stall   time.Duration
+}
+
+func (w *rollingWriter) extend() {
+	_ = w.control.SetWriteDeadline(time.Now().Add(w.stall))
+}
+
+func (w *rollingWriter) Write(p []byte) (int, error) {
+	w.extend()
+	return w.ResponseWriter.Write(p)
+}
+
+// stallGuard ends one fetch from Audiobookshelf when it goes quiet: no
+// answer, or no byte of the file, for the stall time. It counts only while
+// the hub is waiting on Audiobookshelf, not while it writes what it was sent.
+type stallGuard struct {
+	after  time.Duration
+	timer  *time.Timer
+	cancel context.CancelFunc
+	fired  atomic.Bool
+}
+
+func guardStall(ctx context.Context, after time.Duration) (context.Context, *stallGuard) {
+	ctx, cancel := context.WithCancel(ctx)
+	guard := &stallGuard{after: after, cancel: cancel}
+	guard.timer = time.AfterFunc(after, func() {
+		guard.fired.Store(true)
+		cancel()
+	})
+	return ctx, guard
+}
+
+func (g *stallGuard) end() {
+	g.timer.Stop()
+	g.cancel()
+}
+
+// guardedBody is a file from Audiobookshelf read under a stallGuard.
+type guardedBody struct {
+	guard *stallGuard
+	body  io.ReadCloser
+}
+
+func (b guardedBody) Read(p []byte) (int, error) {
+	b.guard.timer.Reset(b.guard.after)
+	n, err := b.body.Read(p)
+	b.guard.timer.Stop()
+	if err != nil && err != io.EOF && b.guard.fired.Load() {
+		err = errStalled
+	}
+	return n, err
+}
+
+func (b guardedBody) Close() error {
+	b.guard.end()
+	return b.body.Close()
+}
+
+// fetchFile opens one audio file as the Reader and gives up when
+// Audiobookshelf goes quiet for the stall time, before or after it answers.
+func fetchFile(ctx context.Context, abs *adapters.ABSReader, stall time.Duration, item, ino, ranges string) (*http.Response, error) {
+	ctx, guard := guardStall(ctx, stall)
+	resp, err := abs.File(ctx, item, ino, ranges)
+	if err != nil {
+		guard.end()
+		if guard.fired.Load() {
+			return nil, errStalled
+		}
+		return nil, err
+	}
+	guard.timer.Stop()
+	resp.Body = guardedBody{guard, resp.Body}
+	return resp, nil
+}
 
 // Stream states as the page reads them.
 const (
@@ -125,6 +251,8 @@ type joinShelf struct {
 	limit int64
 	keep  time.Duration
 	now   func() time.Time
+	// stall is how long a file being fetched may send nothing.
+	stall time.Duration
 	// turn lets one join or sweep work on the folder at a time.
 	turn  sync.Mutex
 	mutex sync.Mutex
@@ -150,6 +278,7 @@ func newJoinShelf(dbPath string, limit int64, keep time.Duration, now func() tim
 		keep = DefaultListenJoinKeep
 	}
 	return &joinShelf{dir: filepath.Join(filepath.Dir(dbPath), joinedFolder), limit: limit, keep: keep, now: now,
+		stall: listenStall,
 		state: make(map[string]joinState)}
 }
 
@@ -277,7 +406,8 @@ func (s *joinShelf) build(ctx context.Context, name string, need int64, item str
 	parts := make([]io.Reader, len(files))
 	for i, file := range files {
 		part := &lazyFile{open: func() (io.ReadCloser, error) {
-			resp, err := abs.File(ctx, item, file.Ino, "")
+			// One quiet connection must not hold the turn for every other join.
+			resp, err := fetchFile(ctx, abs, s.stall, item, file.Ino, "")
 			if err != nil {
 				return nil, err
 			}
@@ -367,9 +497,19 @@ func (s *joinShelf) sweep(ctx context.Context, clock poll.Clock) {
 
 // serveListenStream sends a Book's audio, whole or one range of it.
 func (h *Server) serveListenStream(w http.ResponseWriter, r *http.Request, who reader, item string) {
-	// A Book plays for hours; the server's write limit is for pages.
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 	l, ctx := h.listen, r.Context()
+	name := readerName(who)
+	if !l.enterStream(name) {
+		w.Header().Set("Retry-After", listenBusyRetry)
+		listenError(w, http.StatusTooManyRequests, "busy")
+		return
+	}
+	defer l.leaveStream(name)
+	// A Book plays for hours; the server's write limit is for pages. The
+	// stream's own limit starts again with every write.
+	out := &rollingWriter{ResponseWriter: w, control: http.NewResponseController(w), stall: l.stall}
+	out.extend()
+	w = out
 	// Only one range is answered, and only for the files the page asked about.
 	ranges := r.Header.Get("Range")
 	if strings.Contains(ranges, ",") {
@@ -390,7 +530,7 @@ func (h *Server) serveListenStream(w http.ResponseWriter, r *http.Request, who r
 			ranges = ""
 		}
 		if stream.State == streamReady && len(book.Files) == 1 {
-			single, err = abs.File(ctx, item, book.Files[0].Ino, ranges)
+			single, err = fetchFile(ctx, abs, l.stall, item, book.Files[0].Ino, ranges)
 		}
 		return err
 	})
@@ -449,11 +589,6 @@ type keepStreamHeaders struct{ http.ResponseWriter }
 func (k keepStreamHeaders) WriteHeader(status int) {
 	k.Header().Set("Cache-Control", "private, no-store")
 	k.ResponseWriter.WriteHeader(status)
-}
-
-// ReadFrom keeps the server's own fast path for sending a file.
-func (k keepStreamHeaders) ReadFrom(from io.Reader) (int64, error) {
-	return io.Copy(k.ResponseWriter, from)
 }
 
 // relayFile passes Audiobookshelf's answer for one file on to the page.

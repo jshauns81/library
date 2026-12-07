@@ -47,6 +47,11 @@ type fakeABS struct {
 	// slow is how long a file's second half waits; slowBook delays a Book.
 	slow, slowBook time.Duration
 	now            int64
+	// quiet makes a file request go silent, as a hung connection does:
+	// "headers" answers nothing, "body" stops half way through the file.
+	// dropped counts the silent requests the hub has given up on.
+	quiet   string
+	dropped int
 }
 
 type fakeAccount struct{ id, username, email string }
@@ -140,7 +145,7 @@ func (f *fakeABS) serve(w http.ResponseWriter, r *http.Request) {
 	case len(parts) >= 3 && parts[1] == "items" && r.Method == http.MethodGet:
 		book, known := f.books[parts[2]]
 		f.asked = append(f.asked, who+" "+strings.Join(parts[2:], "/"))
-		gate, slow, slowBook := f.gate, f.slow, f.slowBook
+		gate, slow, slowBook, quiet := f.gate, f.slow, f.slowBook, f.quiet
 		f.mutex.Unlock()
 		switch {
 		case !known:
@@ -157,6 +162,18 @@ func (f *fakeABS) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			if !found || book.broken {
 				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			if quiet != "" {
+				if quiet == "body" {
+					w.Header().Set("Content-Length", fmt.Sprint(len(data)))
+					w.Write(data[:len(data)/2])
+					w.(http.Flusher).Flush()
+				}
+				<-r.Context().Done()
+				f.mutex.Lock()
+				f.dropped++
+				f.mutex.Unlock()
 				return
 			}
 			if slow > 0 && r.Header.Get("Range") == "" {
@@ -216,6 +233,18 @@ func (f *fakeABS) addBook(item, owner, mime, codec string, files ...[]byte) {
 		"chapters":[{"id":0,"start":0,"end":60,"title":"One"},{"id":1,"start":60,"end":%d,"title":"Two"}],
 		"audioFiles":[%s]}}`, item, 60*len(files), 60*len(files), strings.Join(listed, ","))
 	f.books[item] = book
+}
+
+func (f *fakeABS) setQuiet(quiet string) {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	f.quiet = quiet
+}
+
+func (f *fakeABS) givenUpOn() int {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	return f.dropped
 }
 
 func (f *fakeABS) count(prefix string) int {

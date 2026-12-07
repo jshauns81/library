@@ -113,7 +113,11 @@ A Book that Audiobookshelf refuses the Reader answers 404, the same as one that 
 `/api/listen` can make a key or start a join, so one whose `Sec-Fetch-Site` header says `cross-site` answers 403
 `cross_site`; a request with no such header is let in. The stream carries a
 version made from each file's ID, size and modification time. A request for an older version answers 409, and the
-page starts again from the current files. The server's 10-second write limit is lifted for the stream alone.
+page starts again from the current files. The server's 10-second write limit does not apply to the stream. Its limit starts again with every write, so a
+stream lasts as long as the Book but ends when the page takes no byte for 60 seconds. A fetch from Audiobookshelf
+ends the same way when Audiobookshelf sends nothing for 60 seconds, in a relayed stream and in a join, where a quiet
+connection would otherwise hold every later join. One Reader may have 6 streams open and the hub 32; one more
+answers 429 `busy` with `Retry-After`.
 
 **Which place wins.** The page sends each place with its age: the milliseconds between recording it and sending it,
 counted on the device. The hub takes the age from its own clock, so a device whose clock is wrong changes nothing.
