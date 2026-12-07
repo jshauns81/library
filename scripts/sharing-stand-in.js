@@ -18,6 +18,8 @@
 //   set?readers=0|1     whether any Reader is set up
 //   set?refuse=<code>   answer the next give 409 with this code
 //   set?down=1|0        answer /api/share as a hub that cannot read its shares
+//   set?limit=1|0       answer /case/ask and /case/ask-series 429 with the words
+//                       the hub gives a Reader at a limit on asking
 //   set?asked=<reader>:<format>[,...]   these Readers asked for The Salt
 //                       Lantern, which the household held already, so each
 //                       ask waits for an Admin
@@ -41,6 +43,8 @@ const BOOKS = {
   h4: { title: 'The Cartographer’s Niece and the Long Road North', can: { ebook: 'book', audiobook: 'none', why: '' } }
 };
 const SERIES = { 45: 'The Lantern Road' };
+// what the hub tells a Reader who has asked for as many Books as a day allows
+const LIMIT = 'You can ask for 20 Books a day. Ask again tomorrow, or ask an Admin.';
 
 function bookcase(who) {
   const book = (id, title, more) => Object.assign({ id, title, st: title, author: 'Mara Example', e: 'no', a: 'no', v: id.length + title.length }, more);
@@ -139,6 +143,7 @@ function start(port = 19450, host = '127.0.0.1') {
       if (q.has('readers')) st.readers = q.get('readers') !== '0';
       if (q.has('refuse')) st.refuse = q.get('refuse');
       if (q.has('down')) st.down = q.get('down') === '1';
+      if (q.has('limit')) st.limit = q.get('limit') === '1';
       if (q.has('asked')) st.asked = q.get('asked').split(',').filter(Boolean).map(one => { const [reader, format] = one.split(':'); return { reader, format }; });
       // given: shares that stand already, as reader:kind:format[:failed], comma separated
       if (q.has('given')) for (const one of q.get('given').split(',')) {
@@ -163,7 +168,11 @@ function start(port = 19450, host = '127.0.0.1') {
       return view ? json(res, 200, view) : fail(res, 404, 'not_found');
     }
     if ((p === '/share/give' || p === '/share/take' || p === '/case/ask' || p === '/case/ask-series') && req.method === 'POST') {
-      if (p.startsWith('/case/')) { st.log.push({ route: p }); res.writeHead(204, { 'Cache-Control': 'no-store' }); return res.end(); }
+      if (p.startsWith('/case/')) {
+        st.log.push({ route: p, limited: !!st.limit });
+        if (st.limit) return json(res, 429, { error: 'too_many_today', message: LIMIT });
+        res.writeHead(204, { 'Cache-Control': 'no-store' }); return res.end();
+      }
       return change(req, res, p);
     }
     text(res, 404, 'not found');

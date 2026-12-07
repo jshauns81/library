@@ -497,7 +497,13 @@ function putBack() {
 /* ───────── the few things he can ask of it ───────── */
 async function post(path, fields) {
   const body = new URLSearchParams(Object.assign({ csrf: CSRF }, fields));
-  try { const r = await fetch(path, { method: 'POST', body, headers: { Accept: 'application/json' }, redirect: 'manual' }); return r.ok || r.type === 'opaqueredirect'; } catch (e) { return false; }
+  post.said = '';
+  try {
+    const r = await fetch(path, { method: 'POST', body, headers: { Accept: 'application/json' }, redirect: 'manual' });
+    // a Reader at a limit on asking is told so in the hub's own words
+    if (r.status === 429) { try { const m = (await r.json()).message; if (typeof m === 'string') post.said = m; } catch (e) { /* no words came with it */ } }
+    return r.ok || r.type === 'opaqueredirect';
+  } catch (e) { return false; }
 }
 function say(text) {
   let t = $('#word'); if (!t) { t = document.createElement('p'); t.id = 'word'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
@@ -511,7 +517,7 @@ async function act(kind, id) {
     if (b.e === 'no') b.e = 'look'; if (b.a === 'no') b.a = 'look';
     putBack(); render();
     ok = await post(D.admin ? '/case/get' : '/case/ask', { book: id, series: b.series || '' });
-    if (!ok) { undo(); say('Couldn’t ask for ' + b.title + '.'); }
+    if (!ok) { undo(); say(post.said || 'Couldn’t ask for ' + b.title + '.'); }
   } else if (kind === 'retry') {
     delete b.fail; putBack(); render();
     ok = await post('/case/retry', { book: id });
@@ -533,7 +539,7 @@ async function getAll(seriesId) {
   const ids = sh.books.filter(i => B[i] && state(B[i]) === 'offer');
   ids.forEach(i => { B[i].e = B[i].a = 'look'; });
   results();
-  if (!await post(D.admin ? '/case/get-series' : '/case/ask-series', { series: seriesId })) { ids.forEach(i => { B[i].e = B[i].a = 'no'; }); results(); say('Couldn’t ask for ' + sh.name + '.'); return; }
+  if (!await post(D.admin ? '/case/get-series' : '/case/ask-series', { series: seriesId })) { ids.forEach(i => { B[i].e = B[i].a = 'no'; }); results(); say(post.said || 'Couldn’t ask for ' + sh.name + '.'); return; }
   setTimeout(refresh, 2500);
 }
 function toggleFold(key) {
