@@ -1,1 +1,113 @@
-/* Placeholder: the player. */
+/* Book Hoard: the player and Save for offline. Hand-written, no build step.
+   Colours and fonts are the bookcase's own, from case.css: paper for the
+   surface, ink for words and for how far along, gold for the one thing to
+   press. The bar and the sheet lie over the page and never move the case. */
+#player[hidden]{display:none}
+/* no box of its own: the bar and the sheet are fixed to the screen, so the case's layout never counts the player */
+#player{display:contents;--l-bar:64px;--l-safe:env(safe-area-inset-bottom,0px)}
+
+/* ───────── the bar ───────── */
+.l-bar{position:fixed;z-index:15;left:0;right:0;bottom:0;display:flex;align-items:center;gap:2px;min-height:calc(var(--l-bar) + var(--l-safe));padding:0 8px var(--l-safe) 0;background:var(--paper);color:var(--ink);box-shadow:0 -1px 0 var(--ghost-2),0 -12px 24px -16px var(--shade)}
+#player.open .l-bar{visibility:hidden}
+.l-line{position:absolute;left:0;right:0;top:0;height:3px;background:var(--ghost-2);pointer-events:none}
+.l-line b,.l-meter b{display:block;height:100%;background:var(--ink);transform-origin:0 50%;transform:scaleX(var(--p,0))}
+.l-open{flex:1;min-width:0;display:flex;align-items:center;gap:12px;height:var(--l-bar);padding:0 6px 0 12px;text-align:left}
+.l-cv{flex:none;position:relative;display:grid;place-items:center;width:32px;aspect-ratio:var(--cover);border-radius:2px;overflow:hidden;background:var(--wall);color:var(--gold)}
+.l-cv svg{width:56%;height:auto}
+.l-cv img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:brightness(var(--dim))}
+.l-what{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.l-bar .l-t{font:600 15px/1.15 var(--ui)}
+.l-bar .l-t:empty{display:none}
+.l-open .l-t,.l-sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.l-sub{font:400 13px/1.15 var(--ui);color:var(--quiet);font-variant-numeric:tabular-nums}
+.l-ib{flex:none;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--ink)}
+.l-ib svg{width:26px;height:26px}
+.l-ib text{fill:currentColor;stroke:none;font:600 7.500px/1 var(--ui);text-anchor:middle}
+.l-ib .tip{fill:currentColor;stroke-width:1.2}
+.l-ib:active,.l-bn:active{transform:scale(.94)}
+.l-play,.l-bn.gold{background:linear-gradient(rgba(255,255,255,.3),rgba(255,255,255,0) 46%,rgba(0,0,0,.1)),var(--gold);color:var(--gold-ink);box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 5px 9px -4px var(--shade)}
+.l-play svg{width:22px;height:22px}
+.l-bn{flex:none;height:44px;padding:0 16px;border-radius:22px;display:inline-flex;align-items:center;font:600 14.500px/1 var(--ui);color:var(--ink);white-space:nowrap;box-shadow:inset 0 0 0 1.500px var(--ghost)}
+/* something to say instead of something to play */
+.l-note,.k-quit{display:none}
+.l-note{flex:1;min-width:0;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 4px 10px 14px}
+.l-note .l-what{flex:1 1 190px}
+.l-say{font:400 14.500px/1.3 var(--ui);text-wrap:pretty}
+.l-do:empty{display:none}
+#player:not([data-state="ready"]) :is(.l-open,.l-line,.k-back,.k-fwd),#player:not([data-state="ready"]) .l-bar .l-play{display:none}
+#player:not([data-state="ready"]) .l-note{display:flex}
+#player:not([data-state="ready"]) .k-quit{display:grid;align-self:flex-start;margin-top:10px}
+
+/* ───────── the sheet ───────── */
+.l-veil{position:fixed;inset:0;z-index:24;background:var(--veil);opacity:0;pointer-events:none;transition:opacity .22s ease}
+#player.open .l-veil{opacity:1;pointer-events:auto}
+.l-sheet{position:fixed;z-index:25;left:0;right:0;bottom:0;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:6px 16px calc(22px + var(--l-safe));background:var(--paper);color:var(--ink);border-radius:14px 14px 0 0;box-shadow:0 -24px 50px -12px rgba(0,0,0,.55);transform:translateY(100%);visibility:hidden;transition:transform .3s cubic-bezier(.2,.9,.25,1),visibility 0s .3s}
+#player.open .l-sheet{transform:none;visibility:visible;transition:transform .3s cubic-bezier(.2,.9,.25,1)}
+.l-head{display:flex;align-items:center;justify-content:space-between;margin:0 -6px 10px -10px}
+.l-id{display:flex;gap:16px;align-items:flex-end}
+.l-id .l-cv{width:104px;border-radius:2px 3px 3px 2px;box-shadow:0 10px 18px -6px rgba(0,0,0,.5)}
+.l-id>div{min-width:0;padding-bottom:2px}
+.l-id h2{margin:0 0 6px;font:400 22px/1.08 var(--serif);letter-spacing:-.005em;text-wrap:balance}
+.l-id p{margin:0;font-size:14px;line-height:1.35;color:var(--quiet)}
+.l-id .l-ch{margin-top:10px;color:var(--ink);font-weight:500}
+.l-id p:empty{display:none}
+.l-scrub{display:grid;grid-template-columns:1fr 1fr;margin-top:12px}
+.l-range{grid-column:1/-1;-webkit-appearance:none;appearance:none;width:100%;height:44px;margin:0;padding:0;background:none;border-radius:4px;cursor:pointer}
+.l-range::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--ink) var(--p,0%),var(--ghost-2) 0)}
+.l-range::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:-7px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 3px var(--paper)}
+.l-range::-moz-range-track{height:6px;border-radius:3px;background:var(--ghost-2)}
+.l-range::-moz-range-progress{height:6px;border-radius:3px;background:var(--ink)}
+.l-range::-moz-range-thumb{width:20px;height:20px;border:0;border-radius:50%;background:var(--ink);box-shadow:0 0 0 3px var(--paper)}
+.l-now,.l-left{margin-top:-6px;font:500 13px/1 var(--ui);color:var(--quiet);font-variant-numeric:tabular-nums}
+.l-left{text-align:right}
+.l-keys{display:flex;align-items:center;justify-content:center;gap:26px;margin-top:10px}
+.l-keys .l-ib{width:56px;height:56px}
+.l-keys .l-ib svg{width:32px;height:32px}
+.l-keys .l-play{width:68px;height:68px}
+.l-keys .l-play svg{width:30px;height:30px}
+.l-set{margin-top:16px}
+.l-lab,.l-chap h3{display:block;margin:0 0 7px 2px;font:600 12.500px/1 var(--ui);letter-spacing:.02em;color:var(--quiet);font-variant-numeric:tabular-nums}
+.l-seg{display:flex;gap:2px;padding:2px;border:1.500px solid var(--ghost-2);border-radius:25px}
+.l-seg button{flex:1 1 auto;min-width:44px;height:44px;padding:0 6px;border-radius:22px;font:600 13.500px/1 var(--ui);color:var(--quiet);white-space:nowrap;font-variant-numeric:tabular-nums}
+.l-seg button[aria-pressed="true"]{background:var(--gold);color:var(--gold-ink)}
+/* Save for offline: what is kept on this device, and the way to free it */
+.l-save{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:62px;margin-top:18px;padding:8px 0;border:solid var(--ghost-2);border-width:1px 0}
+.l-save[hidden],.l-chap[hidden]{display:none}
+.l-save p{flex:1 1 150px;margin:0 4px 0 2px;font:400 14.500px/1.3 var(--ui);font-variant-numeric:tabular-nums;text-wrap:pretty}
+.l-save p b{font-weight:600}
+.l-meter{flex:1 0 100%;height:4px;border-radius:2px;overflow:hidden;background:var(--ghost-2)}
+.l-live{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.l-chap h3{margin-top:20px}
+.l-chs{list-style:none;margin:0;padding:0}
+.l-chs button{display:flex;align-items:center;gap:12px;width:100%;min-height:46px;padding:6px 4px 6px 12px;border-top:1px solid var(--ghost-2);text-align:left;font:400 15px/1.25 var(--ui)}
+.l-chs .n,.l-chs .s{flex:none;color:var(--quiet);font-variant-numeric:tabular-nums}
+.l-chs .n{min-width:2ch}
+.l-chs .t{flex:1;min-width:0}
+/* the chapter being read: a gold edge and heavier words, so it does not rest on colour alone */
+.l-chs button[aria-current="true"]{box-shadow:inset 4px 0 0 var(--gold);font-weight:600}
+
+/* ───────── room for the bar ───────── */
+/* the end of the page can be scrolled clear of the bar; nothing above it moves */
+@media (max-width:899px){body.listening{padding-bottom:calc(64px + env(safe-area-inset-bottom,0px))}}
+body.listening #word{bottom:calc(84px + env(safe-area-inset-bottom,0px))}
+
+@media (prefers-reduced-motion:reduce){.l-veil,.l-sheet,#player.open .l-sheet,.l-ib,.l-bn{transition:none}}
+
+/* ───────── desktop: a tab on the case's lower rail ───────── */
+@media (min-width:900px){
+  #player{--l-bar:48px}
+  .l-bar{left:50%;right:auto;width:min(720px,calc(100vw - 220px));transform:translateX(-50%);padding:0 6px 0 0;border-radius:10px 10px 0 0;box-shadow:0 0 0 1px var(--ghost-2),0 -10px 28px -12px rgba(0,0,0,.5)}
+  .l-line{left:12px;right:12px;border-radius:0 0 2px 2px}
+  .l-bar .l-cv{width:26px}
+  .l-bar .l-t{font-size:14px}
+  .l-sub{font-size:12.500px}
+  .l-what{gap:3px}
+  .k-quit{display:grid}
+  .l-note{padding:2px 4px 2px 16px;flex-wrap:nowrap}
+  #player:not([data-state="ready"]) .k-quit{align-self:center;margin-top:0}
+  .l-sheet{left:50%;right:auto;width:430px;margin-left:-215px;max-height:min(calc(100vh - 44px),860px);padding:8px 24px 24px;border-radius:10px 10px 0 0}
+  .l-id .l-cv{width:120px}
+  .l-id h2{font-size:26px}
+  body.listening #word{bottom:66px}
+  body.listening.grow{padding-bottom:88px}
+}

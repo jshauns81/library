@@ -107,7 +107,7 @@ function tabsHTML(b, big) {
   const order = b.lead === 'e' ? [['e', 'page', 'Read', b.read], ['a', 'ear', 'Listen', b.listen]] : [['a', 'ear', 'Listen', b.listen], ['e', 'page', 'Read', b.read]];
   let lead = true;
   return order.map(([k, ic, word, url]) => {
-    if (b[k] === 'have' && url) { const on = lead; lead = false; return `<a class="tab${on ? ' on' : ''}" href="${esc(url)}" rel="noreferrer" aria-label="${word} ${esc(b.title)}">${ICON[ic]}${big ? `<span class="w">${word}</span>` : ''}</a>`; }
+    if (b[k] === 'have' && url) { const on = lead; lead = false; return `<a class="tab${on ? ' on' : ''}" href="${esc(url)}" rel="noreferrer"${k === 'a' && b.play ? ` data-listen="${esc(b.play)}"` : ''} aria-label="${word} ${esc(b.title)}">${ICON[ic]}${big ? `<span class="w">${word}</span>` : ''}</a>`; }
     return `<span class="tab not ${b[k]}" data-s="--p:${b.dl || 0}%">${ICON[ic]}</span>`;
   }).join('');
 }
@@ -432,7 +432,7 @@ document.addEventListener('keydown', e => {
 let openId = null, openEl = null;
 function mark(b, kind) {
   const st = b[kind], ic = ICON[kind === 'a' ? 'ear' : 'page'], word = kind === 'a' ? 'Listen' : 'Read', url = kind === 'a' ? b.listen : b.read;
-  if (st === 'have' && url) { const lead = b.lead ? b.lead === kind : (kind === 'a' || b.a !== 'have'); return `<a class="btn ${lead ? (b.reading ? 'gold' : '') : 'line'}" href="${esc(url)}" rel="noreferrer">${ic}${word}</a>`; }
+  if (st === 'have' && url) { const lead = b.lead ? b.lead === kind : (kind === 'a' || b.a !== 'have'); return `<a class="btn ${lead ? (b.reading ? 'gold' : '') : 'line'}" href="${esc(url)}" rel="noreferrer"${kind === 'a' && b.play ? ` data-listen="${esc(b.play)}"` : ''}>${ic}${word}</a>`; }
   if (st === 'have') return `<span class="mk here" aria-label="${word}: here">${ic}</span>`;
   if (st === 'dl') return `<span class="mk dl" data-s="--p:${b.dl || 30}%" aria-label="${word}: on its way">${ic}</span>`;
   if (st === 'look') return `<span class="mk" aria-label="${word}: being looked for">${ic}</span>`;
