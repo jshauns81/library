@@ -145,7 +145,10 @@ again every two seconds. The result lives in `joined/` beside the database, as c
 total size. A file sent in the last five minutes is being played and is never cleared to make room; while a file is
 sent it is marked as used once a minute. Joins run one at a time, and at most four run or wait: one more, or one
 that finds no room it may take, answers `failed` with the reason `busy` and is tried when the page next asks.
-Nothing about a join is stored in SQLite.
+Nothing about a join is stored in SQLite. A joined file is built with the key of the Reader who first asked and
+sent to any Reader Audiobookshelf lets open the Book; on Audiobookshelf 2.38.0 a user with the download permission
+off is still served `GET /api/items/{id}/file/{ino}` (only the `/download` routes refuse them), so the hub has no
+per-Reader refusal on that route to repeat before it sends a joined file.
 
 **The service worker.** `/assets/sw.js` is served without a session and is allowed to control the whole site. It
 keeps, in the browser's Cache Storage on that device:

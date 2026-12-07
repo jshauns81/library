@@ -307,6 +307,9 @@ reload.
 logs `listen: made an Audiobookshelf key for a Reader`. Audiobookshelf lists it under Settings, API Keys as
 `book-hoard:<sign-on username in lower case>`, with no expiry. The hub matches a Reader to an Audiobookshelf user by
 the alias in `identity_mappings`, then the username, then the email, and only among active, unlocked users. The
+sign-on must not let a person change their own email without verifying it: a Reader matched by email is given a key
+that never expires for whichever Audiobookshelf user holds that address, so an unverified change would hand them
+another Reader's Books and progress. The
 sealed key is a row in the `reader_credentials` table of `HUB_DB`, with the Reader, the Audiobookshelf user ID and
 the key's ID.
 
