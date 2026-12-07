@@ -609,6 +609,32 @@ func TestListenActsAsTheReader(t *testing.T) {
 	}
 }
 
+func TestListenRefusesAGetFromAnotherSite(t *testing.T) {
+	fake := newFakeABS(t)
+	fake.addBook("item-1", "account-1", "audio/mp4", "aac", bytes.Repeat([]byte("audio"), 200))
+	h := newListenServer(t, fake, config{})
+	paths := []string{"/api/listen", "/api/listen/item-1", "/api/listen/item-1/stream"}
+	// A page on another site can send a Reader's browser here; it must not
+	// make a key or start a join by doing so.
+	for _, path := range paths {
+		got := listenGet(h, "reader-one", path, "Sec-Fetch-Site", "cross-site")
+		if got.Code != http.StatusForbidden || listenCode(t, got) != "cross_site" {
+			t.Errorf("%s from another site = %d %s", path, got.Code, got.Body)
+		}
+	}
+	if fake.made() != 0 || len(fake.requests()) != 0 {
+		t.Errorf("a refused request reached Audiobookshelf: %d keys, %v", fake.made(), fake.requests())
+	}
+	// The page itself, a sibling address, a typed address and a browser that sends no such header are let in.
+	for _, site := range []string{"same-origin", "same-site", "none", ""} {
+		for _, path := range paths {
+			if got := listenGet(h, "reader-one", path, "Sec-Fetch-Site", site); got.Code != http.StatusOK {
+				t.Errorf("%s with Sec-Fetch-Site %q = %d", path, site, got.Code)
+			}
+		}
+	}
+}
+
 func TestListenManifest(t *testing.T) {
 	fake := newFakeABS(t)
 	single := bytes.Repeat([]byte("audio"), 200)

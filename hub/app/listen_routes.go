@@ -73,6 +73,13 @@ func listenItem(text string) bool {
 func (h *Server) serveListen(w http.ResponseWriter, r *http.Request, who reader) {
 	rest := strings.TrimPrefix(r.URL.EscapedPath(), "/api/listen")
 	get := r.Method == http.MethodGet
+	// A GET here makes a Reader's key and can start a join, so one sent from
+	// a page on another site is refused. A browser too old to say where a
+	// request comes from is let in, as before.
+	if get && strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+		listenError(w, http.StatusForbidden, "cross_site")
+		return
+	}
 	if rest == "" && get {
 		// The page asks this on load, and again for a fresh token after a 403.
 		sendJSON(w, struct {

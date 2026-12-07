@@ -109,7 +109,9 @@ Read still opens Grimmory at `READER_HOST`.
 | `GET /api/listen/{item}/stream` | Sends the audio, whole or one byte range. One file is relayed from Audiobookshelf with the range passed through. Several MP3 files are served from the joined file. |
 | `POST /api/listen/{item}/progress` | Saves the Reader's place to Audiobookshelf, unless Audiobookshelf holds a newer one, which is sent back instead. |
 
-A Book that Audiobookshelf refuses the Reader answers 404, the same as one that does not exist. The stream carries a
+A Book that Audiobookshelf refuses the Reader answers 404, the same as one that does not exist. A GET under
+`/api/listen` can make a key or start a join, so one whose `Sec-Fetch-Site` header says `cross-site` answers 403
+`cross_site`; a request with no such header is let in. The stream carries a
 version made from each file's ID, size and modification time. A request for an older version answers 409, and the
 page starts again from the current files. The server's 10-second write limit is lifted for the stream alone.
 

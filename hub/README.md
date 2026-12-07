@@ -252,7 +252,7 @@ A Format the Keeper unqueued as `already_held` shows on the case as here while t
 | `GET /api/case` | The bookcase read model: live shelves, their Books and the finished pile |
 | `GET /api/find?q=` | Admin search of Hardcover for a Series or Book to bring to the case. With `&book=1` it skips Series and returns up to eight English Books, most read first |
 | `GET /covers/{book}` | A cover for a Book the hub knows, fetched once and kept beside the database |
-| `GET /api/listen` | Whether Listen is on, the signed-in Reader and a Reader token. The page asks again after a 403 |
+| `GET /api/listen` | Whether Listen is on, the signed-in Reader and a Reader token. The page asks again after a 403. This and every other GET under `/api/listen` answers 403 `cross_site` when `Sec-Fetch-Site` is `cross-site` |
 | `GET /api/listen/{item}` | What the player needs for one audiobook: chapters, length, the Reader's place and the stream's state (`ready`, `joining`, `unsupported` or `failed`) |
 | `GET /api/listen/{item}/stream?v=` | The audio as one file, whole or one byte range. 409 `changed` when the files behind `v` have changed, 503 `joining` with `Retry-After: 2` while a join runs |
 | `POST /api/listen/{item}/progress` | Saves the Reader's place to Audiobookshelf as the Reader. The newer record wins. Form fields `position`, `duration`, `at` and `finished` |
