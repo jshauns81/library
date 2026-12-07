@@ -266,15 +266,16 @@ func TestTheReadersPageSharesWhatTheShareRoutesTake(t *testing.T) {
 	}
 	view := read()
 	want := []shareLibraryView{{absID, "lib-house", "Library lib-house"}, {grimmoryID, "1", "Books"}}
-	if !reflect.DeepEqual(view.Libraries, want) || view.CSRF == "" || len(view.Readers) != 2 {
+	if !reflect.DeepEqual(view.Libraries, want) || view.CSRF == "" || len(view.Readers) != 2 || view.Household == nil || *view.Household != 2 {
 		t.Fatalf("libraries = %+v, want %+v (the Reader's own and another Reader's Personal library are not the household's)", view.Libraries, want)
 	}
 	for _, library := range view.Libraries {
 		give(t, h, map[string]string{"reader": "reader-two", "kind": "library", "source": library.Source, "library": library.ID})
 	}
 	pass(t, h, fake)
+	// A Reader who holds every household library is offered none, and the page still knows two are marked.
 	view = read()
-	if len(view.Libraries) != 0 || len(view.Shares) != 2 {
+	if len(view.Libraries) != 0 || len(view.Shares) != 2 || view.Household == nil || *view.Household != 2 {
 		t.Fatalf("after both libraries: %+v", view)
 	}
 	for _, share := range view.Shares {
@@ -294,7 +295,8 @@ func TestTheReadersPageSharesWhatTheShareRoutesTake(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"'/api/share?reader='", "got.libraries", "got.shares", "s.state === 'pending'",
+	for _, want := range []string{"'/api/share?reader='", "got.libraries", "got.shares", "got.problems", "got.household", "s.state === 'pending'",
+		"No library is marked as the household\\u2019s yet", `<a href="/share/">`,
 		"post('/share/take', { share: button.dataset.share })", "post('/share/give', { reader, kind: 'all' })",
 		"post('/share/give', { reader, kind: 'library', source, library })"} {
 		if !strings.Contains(string(page), want) {

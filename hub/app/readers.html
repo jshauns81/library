@@ -11,15 +11,17 @@
 <link rel="preload" href="/assets/font-instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{asset "case.css"}}">
 <link rel="stylesheet" href="{{asset "readers.css"}}">
-<script src="{{asset "readers.js"}}" defer></script>
+{{if not .Off}}<script src="{{asset "readers.js"}}" defer></script>{{end}}
 </head>
 <body>
 <main id="readers" data-csrf="{{.CSRF}}">
 <header>
-<a class="back" href="/">Bookcase</a>
 <h1>Readers</h1>
+{{if .Sharing}}<a class="back" href="/share/">Sharing</a>{{end}}
+<a class="back" href="/">Bookcase</a>
 </header>
-<p id="notice" role="status" hidden></p>
+{{if .Off}}<p id="notice" role="status">{{.Off}}</p>
+{{else}}<p id="notice" role="status" hidden></p>
 <section aria-labelledby="h-requests">
 <h2 id="h-requests">Join requests</h2>
 <div id="requests" class="rows"></div>
@@ -33,7 +35,7 @@
 <div id="ready" class="rows"></div>
 </section>
 <noscript><p class="none">This page needs scripts switched on.</p></noscript>
-</main>
+{{end}}</main>
 </body>
 </html>
 {{end}}

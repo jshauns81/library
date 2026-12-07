@@ -107,7 +107,10 @@ type Server struct {
 	// vault seals what the hub keeps to act as a Reader; nil without HUB_SECRET_KEY.
 	vault *vault
 	// Each of these is nil while its part is off.
-	join    *joinHub
+	join *joinHub
+	// joinOff says in plain words why Join requests are off though their
+	// settings are given, for the Readers page. Empty otherwise.
+	joinOff string
 	sharing *shareHub
 	notices *noticeHub
 	read    *readHub

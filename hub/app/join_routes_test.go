@@ -299,7 +299,10 @@ func TestJoinPagesUseTheGlossary(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := joinPages.ExecuteTemplate(&pages, "readers", struct{ CSRF string }{"token"}); err != nil {
+	if err := joinPages.ExecuteTemplate(&pages, "readers", struct {
+		CSRF, Off string
+		Sharing   bool
+	}{"token", "", true}); err != nil {
 		t.Fatal(err)
 	}
 	for _, text := range []string{script, pages.String()} {
