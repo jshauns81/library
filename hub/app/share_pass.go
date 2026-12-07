@@ -147,7 +147,7 @@ func (p *sharePass) readAudiobookshelf() error {
 		}
 		for _, copy := range listed {
 			copies = append(copies, store.LibraryCopy{Source: absID, ItemID: copy.ID, Library: copy.Library, Folder: copy.Folder, Tags: copy.Tags,
-				Title: copy.Title, Author: copy.Author})
+				Title: copy.Title, Author: copy.Author, Explicit: copy.Explicit})
 		}
 	}
 	if err := p.h.db.ReplaceLibraryCopies(p.ctx, absID, copies, p.now); err != nil {
@@ -377,6 +377,12 @@ func (p *sharePass) applyAudiobookshelf() error {
 		entry := plans[item.share.Reader]
 		if entry == nil {
 			item.decide(store.ShareItemFailed, "", shareWhyAccount)
+			return
+		}
+		if entry.record.Young && item.copy.Explicit {
+			// Audiobookshelf hides it from them whatever it is tagged, so it
+			// gets no tag of theirs and is never said to be here.
+			item.decide(store.ShareItemFailed, "", shareWhyExplicit)
 			return
 		}
 		entry.libraries[item.copy.Library] = true
@@ -753,7 +759,9 @@ func (p *sharePass) finish() error {
 				state, readerItem, detail = store.ShareItemPending, "", shareWhyService
 			}
 		}
-		if state != store.ShareItemApplied {
+		if state == store.ShareItemFailed && detail == shareWhyExplicit {
+			// Hidden from a young Reader for good: the rest of the share is not kept waiting for it.
+		} else if state != store.ShareItemApplied {
 			open[key.share] = true
 		} else if !existed || was.State != store.ShareItemApplied {
 			fresh[key.share] = true

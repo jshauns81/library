@@ -522,6 +522,8 @@ func (h *Server) serveYoung(w http.ResponseWriter, r *http.Request, who reader) 
 		apiError(w, http.StatusServiceUnavailable, "busy")
 		return
 	}
+	// What is here for them changes with the mark: an explicit Book that is Shared.
+	h.sharePass()
 	w.WriteHeader(http.StatusNoContent)
 }
 

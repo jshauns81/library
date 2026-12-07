@@ -20,6 +20,9 @@ type ABSCopy struct {
 	ID, Library, Folder string
 	Tags                []string
 	Title, Author       string
+	// Explicit is Audiobookshelf's own mark: it hides such a Book from a
+	// user who is not shown explicit Books, whatever tags the Book carries.
+	Explicit bool
 }
 
 // LibraryCopies lists every Book of one library.
@@ -38,8 +41,9 @@ func (a *Audiobookshelf) LibraryCopies(ctx context.Context, library string) ([]A
 				Media   struct {
 					Tags     []string `json:"tags"`
 					Metadata struct {
-						Title  string `json:"title"`
-						Author string `json:"authorName"`
+						Title    string `json:"title"`
+						Author   string `json:"authorName"`
+						Explicit bool   `json:"explicit"`
 					} `json:"metadata"`
 				} `json:"media"`
 			} `json:"results"`
@@ -66,7 +70,7 @@ func (a *Audiobookshelf) LibraryCopies(ctx context.Context, library string) ([]A
 				tags = []string{}
 			}
 			copies = append(copies, ABSCopy{ID: entry.ID, Library: entry.Library, Folder: entry.Folder, Tags: tags,
-				Title: entry.Media.Metadata.Title, Author: entry.Media.Metadata.Author})
+				Title: entry.Media.Metadata.Title, Author: entry.Media.Metadata.Author, Explicit: entry.Media.Metadata.Explicit})
 		}
 		if len(listed.Results) < absCopyPage || len(copies) >= *listed.Total {
 			return copies, nil

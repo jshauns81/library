@@ -163,7 +163,9 @@ departs from them.
 - **Read** opens the app's own reader and saves the position to Grimmory as the Reader. BookBridge carries it to
   e-readers and to the audiobook, so a Reader can stop listening and read on from the same place.
 - **Notices** reach an installed app: a Book the Reader asked for is here, and for Admins a new Join request.
-- **Limits for a young Reader.** Audiobookshelf hides Books marked explicit, and they see only what is Shared.
+- **Limits for a young Reader.** Audiobookshelf hides Books marked explicit, and they see only what is Shared. An
+  explicit audiobook Shared with them is not put on their bookcase and they get no Notice of it; the Readers page
+  says why it is not Shared.
 
 Build order, each step released only when it works end to end with pictures of every screen:
 

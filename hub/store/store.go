@@ -396,6 +396,9 @@ var migrations = []string{`
 	ALTER TABLE shares ADD COLUMN item_id TEXT NOT NULL DEFAULT '';
 	DROP INDEX shares_live;
 	CREATE UNIQUE INDEX shares_live ON shares(reader, kind, format, book_id, series_id, source, library, item_id) WHERE ended_at = 0;
+`, `
+	-- Audiobookshelf's explicit mark on a copy: such a copy is never here for a young Reader.
+	ALTER TABLE library_copies ADD COLUMN explicit INTEGER NOT NULL DEFAULT 0;
 `}
 
 const LazyLibrarianID = "lazylibrarian"

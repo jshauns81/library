@@ -43,6 +43,9 @@ const (
 	shareWhyFolder   = "folder_shared"
 	shareWhyScanning = "scanning"
 	shareWhyTags     = "tag_collision"
+	// shareWhyExplicit: an audiobook Audiobookshelf marks explicit, wanted
+	// for a young Reader. It stays hidden until one of the two marks goes.
+	shareWhyExplicit = "explicit"
 )
 
 // shareTagKey derives the key the tags are made with from the vault's own,
