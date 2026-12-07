@@ -33,7 +33,8 @@ const mem = {
 };
 // What is remembered belongs to one Reader, so it is kept under their name: a
 // place one Reader has not sent yet is never sent as another.
-// each Book's place: p seconds, d duration, t when (ms), f finished, u not yet sent
+// each Book's place: p seconds, d duration, t when by this device's clock (ms), f finished,
+// u not yet sent, h when by the hub's clock, once the hub has taken it or sent it
 let who = mem.get('hoard.listen.reader') || '', POS = {}, speed = 1;
 function recall() {
   try { POS = JSON.parse(mem.get('hoard.listen.at:' + who) || '{}') || {}; } catch (e) { POS = {}; }
@@ -82,7 +83,10 @@ let hub = 'ask', asking = null;
 let M = null;                       // the Listen manifest being played
 let S = blank();
 let chapter = -1, queue = Promise.resolve(), pollTimer = 0;
-function blank() { return { item: '', href: '', title: '', state: '', pos: 0, dur: 0, want: null, drag: false, saved: false, again: false, buffering: false, sleep: 'off', sleepAt: 0, sleepEnd: 0, kept: 0, sent: 0 }; }
+// every opening, closing and asking again takes the next number: a load that finds a later one has been overtaken
+let turn = 0;
+// from: where the Book stood when it was opened; moved: the Reader has listened or moved since
+function blank() { return { item: '', href: '', title: '', state: '', pos: 0, dur: 0, want: null, drag: false, saved: false, again: false, buffering: false, sleep: 'off', sleepAt: 0, sleepEnd: 0, kept: 0, sent: 0, from: 0, moved: false }; }
 
 const clock = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
 const spoken = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + (h === 1 ? ' hour ' : ' hours ') : '') + m + (m === 1 ? ' minute ' : ' minutes ') + (h ? '' : s % 60 + ' seconds'); };
@@ -110,13 +114,16 @@ function hello() {
     else if (!r.ok || !r.body || !r.body.enabled) hub = 'off';
     else {
       hub = 'on'; csrf = r.body.csrf || csrf;
-      // another Reader on this device: the last one's places and Saved Books do not stay
       const now = String(r.body.reader || '');
       if (now && now !== who) {
+        // another Reader on this device: the last one's places are not theirs, nor the Book that was open
         const other = who !== '';
         who = now; mem.set('hoard.listen.reader', who); recall(); drawSets();
-        if (other) { if (S.item) quit(); if (SV) SV.clearAll(); }
+        if (other && S.item) quit();
       }
+      // the worker and the Saved Books go by what the hub says, not by what this device remembers
+      if (now && window.hoardShell) window.hoardShell.reader(now);
+      if (now && SV) await SV.as(now);
     }
     asking = null;
     return hub;
@@ -128,11 +135,27 @@ function hello() {
 function remember(finished) {
   if (S.state !== 'ready' || !M || S.want !== null) return;
   const last = POS[S.item], p = finished ? S.dur : Math.min(S.pos, S.dur);
+  // opening a Book and closing it is not listening: nothing is written until the place has moved,
+  // so a finished Book stays finished and a Book begun elsewhere is not set back
+  if (!finished && !S.moved && Math.abs(p - S.from) < 1) return;
   if (last && !finished && !last.f && Math.abs(last.p - p) < 1) return;
+  S.moved = true;
   POS[S.item] = { p: Math.round(p * 10) / 10, d: S.dur, t: Date.now(), f: finished ? 1 : 0, u: 1 };
   S.kept = Date.now(); keepPos();
 }
-const form = rec => new URLSearchParams({ csrf, position: String(rec.p), duration: String(rec.d), at: String(rec.t), finished: rec.f ? '1' : '0' });
+/* Is the place the hub holds the later one? The two clocks are never set side by side: this
+   device's stamp is first put into the hub's time, by how far apart the clocks stood when the
+   hub answered (skew). A place not yet sent stands unless the hub's is more than five seconds
+   later; one the hub already has gives way to anything it took after. A hub that does not say
+   the time (skew null) is believed as before. */
+function hubLater(local, at, skew) {
+  if (skew === null) return !(local.t > at);
+  if (local.u) return at > local.t + skew + 5000;
+  return !(local.h >= at);
+}
+const skewOf = m => m && typeof m.now === 'number' ? m.now - Date.now() : null;
+// age: how long ago the place was recorded, worked out as it is sent, so the hub can order places by its own clock
+const form = rec => new URLSearchParams({ csrf, position: String(rec.p), duration: String(rec.d), at: String(rec.t), age: String(Math.max(0, Math.round(Date.now() - rec.t))), finished: rec.f ? '1' : '0' });
 const progressURL = item => '/api/listen/' + encodeURIComponent(item) + '/progress';
 /* send one Book's place; how is '', 'keep' (the app is being hidden) or 'beacon' (the page is going away) */
 function push(item, how) {
@@ -162,10 +185,10 @@ async function send(item, keepalive) {
     const now = POS[item];
     if (r.ok) {
       let b = null; try { b = await r.json(); } catch (e) { /* sent all the same */ }
-      if (now && now.t === t) { now.u = 0; keepPos(); }
+      if (now && now.t === t) { now.u = 0; now.h = b && +b.updated || 0; keepPos(); }
       // the Reader has listened further somewhere else since: that place stands
       if (b && b.applied === false && typeof b.position === 'number' && now && now.t === t) {
-        POS[item] = { p: b.position, d: now.d, t: +b.updated || Date.now(), f: b.finished ? 1 : 0, u: 0 }; keepPos();
+        POS[item] = { p: b.position, d: now.d, t: +b.updated || Date.now(), h: +b.updated || 0, f: b.finished ? 1 : 0, u: 0 }; keepPos();
         if (S.item === item && S.state === 'ready' && A.paused) seekTo(b.position, true);
       }
       return;
@@ -185,7 +208,8 @@ function signedOut() {
 /* ───────── opening a Book ───────── */
 function open(item, href, title) {
   if (S.item === item && S.state === 'ready') { play(); return; }
-  leave();
+  // the Book that was playing is put down before the next is fetched: it does not play on under it
+  leave(); hush();
   S = blank(); M = null; refused = ''; S.item = item; S.href = href; S.title = title || '';
   S.state = 'loading';
   P.hidden = false; document.body.classList.add('listening');
@@ -193,28 +217,35 @@ function open(item, href, title) {
   load(true);
 }
 async function load(auto) {
-  const item = S.item;
+  const item = S.item, mine = ++turn, overtaken = () => mine !== turn;
   clearTimeout(pollTimer);
   if (hub !== 'on') await hello();
   if (SV) await SV.ready;
-  if (S.item !== item) return;
+  if (overtaken()) return;
   // the hub does not play Books itself: Listen is the link it always was
   if (hub === 'off') { const href = S.href; quit(); if (href) location.assign(href); return; }
+  // a Saved copy is looked over before it is played: one that has lost a piece is not played
+  if (SV && (SV.peek(item) || {}).complete) await SV.check(item);
+  if (overtaken()) return;
   const kept = SV && SV.peek(item), copy = kept && kept.complete ? kept.manifest : null;
   const r = hub === 'on' ? await ask('/api/listen/' + encodeURIComponent(item)) : hub === 'lapsed' ? { lapsed: true } : { away: true };
-  if (S.item !== item) return;
+  if (overtaken()) return;
   if (r.lapsed) hub = 'lapsed';
-  const m = r.ok && r.body && r.body.stream ? r.body : null;
+  const m = r.ok && r.body && r.body.stream ? r.body : null, skew = skewOf(m);
   if (m && m.csrf) csrf = m.csrf;
-  if (copy) {
+  // the files behind the Book changed after it was Saved: the hub's stream is the Book now
+  const stale = copy && m && m.stream.state === 'ready' && m.stream.url && m.stream.etag && m.stream.etag !== kept.etag;
+  if (copy && !stale) {
     // a Saved copy plays as it was saved; where the Reader is comes from the hub when it answers
     const where = m ? { position: m.position, updated: m.updated, finished: m.finished } : { position: copy.position, updated: 0, finished: false };
-    return start(Object.assign({}, copy, where), true, auto);
+    return start(Object.assign({}, copy, where), true, auto, skew);
   }
   if (m) {
     S.title = m.title || S.title;
-    if (m.stream.state === 'ready' && m.stream.url) return start(m, false, auto);
+    if (m.stream.state === 'ready' && m.stream.url) return start(m, false, auto, skew);
     if (m.stream.state === 'joining') return poll(auto);
+    // the hub has too many Books to join at once: nothing is held against this one, so it is asked for again, slowly
+    if (m.stream.state === 'failed' && m.stream.reason === 'busy') return poll(auto, 'busy');
     return notice(m.stream.state === 'unsupported' ? 'unsupported' : 'failed');
   }
   if (r.lapsed) return notice('signin');
@@ -228,23 +259,24 @@ async function load(auto) {
   if (r.status === 404) return notice('none');
   notice('service');
 }
-/* the hub is joining the Book's files into one: ask again every two seconds */
-function poll(auto) {
-  S.state = 'joining'; draw();
-  const item = S.item;
-  pollTimer = setTimeout(() => { if (S.item === item && S.state === 'joining') load(auto); }, 2000);
+/* the hub is joining the Book's files into one: ask again every two seconds, or every ten while it is too busy to begin */
+function poll(auto, state = 'joining') {
+  S.state = state; draw();
+  const mine = turn;
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(() => { if (mine === turn && S.state === state) load(auto); }, state === 'busy' ? 10000 : 2000);
 }
-function start(m, saved, auto) {
+function start(m, saved, auto, skew) {
   M = m; S.state = 'ready'; S.saved = saved; S.title = m.title || S.title;
   S.dur = Math.max(0, +m.duration || 0);
   const local = POS[S.item], at = +m.updated || 0;
   let pos = +m.position || 0, done = !!m.finished;
-  // the newer of the two places wins: this device's, or the one the hub holds
-  if (local && local.t > at) { pos = local.p; done = !!local.f; }
-  else { POS[S.item] = { p: pos, d: S.dur, t: at, f: done ? 1 : 0, u: 0 }; keepPos(); }
+  // the later of the two places wins: this device's, or the one the hub holds
+  if (local && !hubLater(local, at, skew)) { pos = local.p; done = !!local.f; }
+  else { POS[S.item] = { p: pos, d: S.dur, t: at, h: at, f: done ? 1 : 0, u: 0 }; keepPos(); }
   // a Book that was listened to the end starts again from the beginning
   if (done || pos > S.dur - 5) pos = 0;
-  S.pos = pos; S.want = pos; chapter = -1;
+  S.pos = S.from = pos; S.want = pos; chapter = -1;
   A.src = m.stream.url + (pos > 0 ? '#t=' + pos.toFixed(1) : '');
   A.defaultPlaybackRate = A.playbackRate = speed;
   range.max = String(Math.max(1, Math.floor(S.dur)));
@@ -253,11 +285,13 @@ function start(m, saved, auto) {
 }
 function notice(kind) {
   clearTimeout(pollTimer);
-  if (S.state === 'ready') { remember(); A.pause(); }
+  if (S.state === 'ready') remember();
   S.state = kind;
-  A.removeAttribute('src'); A.load();
+  hush();
   shut(); draw();
 }
+/* the sound stops and the stream is let go */
+function hush() { A.pause(); A.removeAttribute('src'); A.load(); }
 /* the Book that was playing is put down: its place is kept and sent */
 function leave() {
   clearTimeout(pollTimer);
@@ -265,8 +299,9 @@ function leave() {
 }
 function quit() {
   leave(); shut();
+  turn++;
   S = blank(); M = null;
-  A.pause(); A.removeAttribute('src'); A.load();
+  hush();
   P.hidden = true; document.body.classList.remove('listening');
   if (navigator.mediaSession) { try { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } catch (e) { /* not kept by this browser */ } }
 }
@@ -281,6 +316,8 @@ function seekTo(t, quiet) {
   if (S.state !== 'ready') return;
   t = Math.max(0, Math.min(S.dur ? S.dur - .25 : t, t));
   S.pos = t;
+  // a place taken from the hub is where the Book now stands; one the Reader chose is theirs to keep
+  if (quiet) { if (!S.moved) S.from = t; } else S.moved = true;
   if (A.readyState > 0) { S.want = null; try { A.currentTime = t; } catch (e) { S.want = t; } } else S.want = t;
   // a timer set to the end of the chapter follows the Reader to the chapter they moved to
   if (S.sleep === 'end') { const cs = chapters(), n = chapterAt(t); S.sleepEnd = n >= 0 && cs[n].end ? cs[n].end : S.dur; }
@@ -373,6 +410,7 @@ function place() {
 const SAY = {
   loading: ['Opening…'],
   joining: ['Getting this Book ready to play…'],
+  busy: ['Busy getting other Books ready. Trying again shortly…'],
   unsupported: ['This Book can’t play here yet.', 'abs'],
   failed: ['This Book couldn’t be made ready to play.', 'abs'],
   none: ['Couldn’t find this Book to play.', 'abs'],
@@ -442,23 +480,27 @@ function drawChapters() {
 }
 
 /* ───────── Save for offline ───────── */
-const WHY = { wait: 'Saving waits for a connection', held: 'Saving stopped', signin: 'Sign in again to go on saving', room: 'Not enough room on this device', error: 'Couldn’t save this Book' };
+const WHY = { wait: 'Saving waits for a connection', held: 'Saving stopped', signin: 'Sign in again to go on saving', room: 'Not enough room on this device', error: 'Couldn’t save this Book', lost: 'Part of the Saved copy is missing' };
+const STALE = 'The Saved copy is out of date';
 let refused = '';
 function drawSave(said) {
   const box = $('.l-save');
   if (!SV || S.state !== 'ready' || !M || !M.stream || !M.stream.size) { box.hidden = true; return; }
   const k = SV.peek(S.item), size = k ? k.size : M.stream.size;
   let live = said || '';
-  const mode = k && k.complete ? 'saved' : k && k.saving ? 'saving' : k ? 'stopped:' + k.why : 'none:' + refused;
+  // a whole copy of files that have since changed: the hub's stream is playing, and the copy can only be removed
+  const stale = k && k.complete && !S.saved && M.stream.etag && k.etag !== M.stream.etag;
+  const mode = stale ? 'stale' : k && k.complete ? 'saved' : k && k.saving ? 'saving' : k ? 'stopped:' + k.why : 'none:' + refused;
   if (box.dataset.mode !== mode) {
     const had = box.contains(document.activeElement);
     box.dataset.mode = mode;
     box.innerHTML = mode === 'saved' ? '<p><b>Saved</b> · <span class="l-sz"></span></p><button class="l-bn" type="button" data-l="unsave">Remove</button>'
+      : stale ? `<p>${STALE} · <span class="l-sz"></span></p><button class="l-bn" type="button" data-l="unsave">Remove</button>`
       : mode === 'saving' ? '<p>Saving · <span class="l-sz"></span></p><button class="l-bn" type="button" data-l="hold">Stop</button><i class="l-meter"><b></b></i>'
         : k ? `<p>${WHY[k.why] || WHY.held} · <span class="l-sz"></span></p><button class="l-bn" type="button" data-l="save">Resume</button><button class="l-bn" type="button" data-l="unsave">Remove</button><i class="l-meter"><b></b></i>`
           : `<p>${refused ? esc(refused) : '<span class="l-sz"></span>'}</p><button class="l-bn" type="button" data-l="save">Save for offline</button>`;
     if (had) { const b = $('button', box); if (b) b.focus({ preventScroll: true }); }
-    if (!live) live = mode === 'saved' ? 'Saved' : mode.startsWith('stopped') ? WHY[k.why] || '' : '';
+    if (!live) live = mode === 'saved' ? 'Saved' : stale ? STALE : mode.startsWith('stopped') ? WHY[k.why] || '' : '';
   }
   if (live) $('.l-live').textContent = live;
   box.hidden = false;
@@ -564,9 +606,9 @@ document.addEventListener('visibilitychange', async () => {
   const item = S.item, r = await ask('/api/listen/' + encodeURIComponent(item));
   if (S.item !== item || S.state !== 'ready' || !A.paused) return;
   if (r.lapsed) return signedOut();
-  const m = r.ok && r.body, local = POS[item];
-  if (m && typeof m.position === 'number' && (!local || +m.updated > local.t) && Math.abs(m.position - S.pos) > 1) {
-    POS[item] = { p: m.position, d: S.dur, t: +m.updated, f: m.finished ? 1 : 0, u: 0 }; keepPos();
+  const m = r.ok && r.body, local = POS[item], at = m && +m.updated || 0;
+  if (m && typeof m.position === 'number' && (!local || hubLater(local, at, skewOf(m))) && Math.abs(m.position - S.pos) > 1) {
+    POS[item] = { p: m.position, d: S.dur, t: at, h: at, f: m.finished ? 1 : 0, u: 0 }; keepPos();
     seekTo(m.position, true);
   }
 });
