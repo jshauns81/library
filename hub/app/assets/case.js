@@ -72,7 +72,7 @@ function state(b) {
   if (b.e === 'have' || b.a === 'have') return 'here';
   if (b.e === 'dl' || b.a === 'dl') return 'dl';
   if (b.e === 'look' || b.a === 'look') return 'look';
-  return D.admin ? 'offer' : 'gap';
+  return (D.admin || D.ask) ? 'offer' : 'gap';
 }
 /* which half is not here, when exactly one is */
 const half = b => b.finished || b.ask || b.fail || b.soon ? null : b.e === 'have' && b.a !== 'have' ? 'a' : b.a === 'have' && b.e !== 'have' ? 'e' : null;
@@ -226,6 +226,7 @@ function measure(host, ids, squeeze) {
 const endHTML = sh => `<div class="end">${sh.name ? `<span>${esc(sh.name)}</span>` : ''}</div>`;
 function fillBay(sh) {
   const bay = document.getElementById('b-' + sh.id); if (!bay) return;
+  drew();
   const run = $('.run', bay), tall = bay.classList.contains('tall'), ids = idsOf(sh), place = placeOf(ids), fw = wide() ? 43 : 39;
   const end = endHTML(sh), padR = parseFloat(getComputedStyle(run).paddingRight);
   if (!tall) {
@@ -275,6 +276,16 @@ let query = '', found = null, finding = 0;
 let mode = 'series';
 const modeHTML = () => `<span class="mode" role="group" aria-label="Look for">${['series', 'book'].map(m => `<button type="button" data-mode="${m}" aria-pressed="${m === mode}">${m === 'book' ? 'Book' : 'Series'}</button>`).join('')}</span>`;
 const onCase = () => D.shelves.filter(s => idsOf(s).length);
+/* The sheets beside the case (Notices, Share, the reader) draw from the same read model. It is
+   window.hoardCase, and hoard:case says once, after a burst of drawing, that the case, a bay or
+   the found row was drawn again. */
+let drewSoon = false;
+function drew() {
+  window.hoardCase = D;
+  if (drewSoon) return;
+  drewSoon = true;
+  queueMicrotask(() => { drewSoon = false; document.dispatchEvent(new CustomEvent('hoard:case', { detail: D })); });
+}
 function render() {
   SH = Object.fromEntries(D.shelves.map(s => [s.id, s])); if (found && found.shelf) SH[found.shelf.id] = SH[found.shelf.id] || found.shelf;
   const keep = {}; $$('.bay>.run').forEach(r => keep[r.parentNode.id] = r.scrollLeft);
@@ -296,6 +307,7 @@ function render() {
   results();
   $$('.bay>.run').forEach(r => { if (r.parentNode.id in keep) r.scrollLeft = keep[r.parentNode.id]; });
   void C.offsetWidth; C.classList.remove('nt'); JUST = null;
+  drew();
 }
 /* desktop: two bays beside the lair, then rows of three, then the empty shelf */
 function grid(n) {
@@ -325,6 +337,7 @@ const norm = s => String(s || '').toLowerCase().replace(/[’']/g, '').replace(/
 let lit = null;
 function results() {
   const box = $('#find'); if (!box) return;
+  drew();
   const row = $('.vrow', box), q = norm(query);
   box.classList.toggle('typed', !!query); $('#x').hidden = !query; box.classList.toggle('busy', finding > 0);
   box.setAttribute('aria-busy', finding > 0 ? 'true' : 'false');
@@ -354,7 +367,7 @@ function results() {
   box.classList.toggle('has', has); box.classList.toggle('none', none);
   if (wide() && has !== was) C.classList.toggle('squeeze', has);
   if (sh) {
-    const ids = sh.books.filter(i => B[i]), canAll = D.admin && ids.some(i => state(B[i]) === 'offer');
+    const ids = sh.books.filter(i => B[i]), canAll = (D.admin || D.ask) && ids.some(i => state(B[i]) === 'offer');
     const all = canAll ? `<button class="getall" data-getall="${esc(sh.id)}" aria-label="Get every missing book of ${esc(sh.name)}">${ICON.plus}</button>` : '';
     C.classList.add('nt');
     put(row, endHTML(sh) + ids.map(i => spine(B[i], { flat: true })).join('') + all);
@@ -432,17 +445,17 @@ document.addEventListener('keydown', e => {
 let openId = null, openEl = null;
 function mark(b, kind) {
   const st = b[kind], ic = ICON[kind === 'a' ? 'ear' : 'page'], word = kind === 'a' ? 'Listen' : 'Read', url = kind === 'a' ? b.listen : b.read;
-  if (st === 'have' && url) { const lead = b.lead ? b.lead === kind : (kind === 'a' || b.a !== 'have'); return `<a class="btn ${lead ? (b.reading ? 'gold' : '') : 'line'}" href="${esc(url)}" rel="noreferrer"${kind === 'a' && b.play ? ` data-listen="${esc(b.play)}"` : ''}>${ic}${word}</a>`; }
+  if (st === 'have' && url) { const lead = b.lead ? b.lead === kind : (kind === 'a' || b.a !== 'have'); return `<a class="btn ${lead ? (b.reading ? 'gold' : '') : 'line'}" href="${esc(url)}" rel="noreferrer"${kind === 'a' && b.play ? ` data-listen="${esc(b.play)}"` : ''}${kind === 'e' && b.open ? ` data-read="${esc(b.open)}"` : ''}>${ic}${word}</a>`; }
   if (st === 'have') return `<span class="mk here" aria-label="${word}: here">${ic}</span>`;
   if (st === 'dl') return `<span class="mk dl" data-s="--p:${b.dl || 30}%" aria-label="${word}: on its way">${ic}</span>`;
   if (st === 'look') return `<span class="mk" aria-label="${word}: being looked for">${ic}</span>`;
-  if (D.admin && !b.soon && b.id[0] !== 'c') return `<button class="mk no get" data-act="get" aria-label="Get ${kind === 'a' ? 'the audiobook' : 'the ebook'}">${ic}<i>${ICON.plus}</i></button>`;
+  if ((D.admin || D.ask) && !b.soon && b.id[0] !== 'c') return `<button class="mk no get" data-act="get" aria-label="Get ${kind === 'a' ? 'the audiobook' : 'the ebook'}">${ic}<i>${ICON.plus}</i></button>`;
   return `<span class="mk no" aria-label="${word}: not here">${ic}</span>`;
 }
 function panel(b) {
   const s = state(b), l = look(b), sh = D.shelves.concat(found && found.shelf ? [found.shelf] : []).find(x => x.name && x.books.includes(b.id));
   let where = '';
-  if (sh) where = `<p>${esc(sh.name)}${b.num && b.of ? `, ${esc(b.num)} of ${b.of}` : ''}</p>`;
+  if (sh) where = `<p>${esc(sh.name)}${b.num && b.of ? `, ${esc(b.num)} of ${b.of}` : ''}${D.share && /^\d+$/.test(sh.id) ? ` <button class="quiet" data-share-series="${esc(sh.id)}">Share</button>` : ''}</p>`;
   if (b.soon) where += `<p>${esc(b.soon)}</p>`;
   const row = sh ? sh.books.filter(i => B[i] && !B[i].gone) : [];
   const ticks = row.length > 1 && row.length <= 60 ? `<div class="ticks${row.length > 20 ? ' many' : ''}" data-s="--tc:${l.c}">${row.map(i => { const xs = state(B[i]); return `<i class="${i === b.id ? 'me ' : ''}${xs === 'fin' ? 'fin' : ['look', 'fail', 'soon', 'dl', 'offer', 'gap'].includes(xs) ? 'gap' : ''}"></i>`; }).join('')}</div>` : '';
@@ -453,7 +466,7 @@ function panel(b) {
   const ghost = ['look', 'fail', 'offer', 'gap', 'soon', 'dl'].includes(s);
   const link = sh && sh.connected ? `<a class="quiet" href="${esc(sh.connected)}">${ICON.web}Connected series</a>` : '';
   return `<div class="p-top"><div class="p-cv${ghost ? ' ghosted' : ''}${s === 'fail' ? ' failed' : ''}">${coverHTML(b)}${gauge(b, true)}</div>
-    <div class="p-id"><h2>${esc(b.title)}</h2><p>${esc(b.author || '')}</p>${where}</div></div>${ticks}${say}<div class="acts">${acts}</div>${link}`;
+    <div class="p-id"><h2>${esc(b.title)}</h2><p>${esc(b.author || '')}</p>${where}</div></div>${ticks}${say}<div class="acts">${acts}</div>${D.share ? `<button class="quiet" data-share="${esc(b.id)}">Share</button>` : ''}${link}`;
 }
 function pull(id, el) {
   const b = B[id] || D.pile.find(p => p.id === id); if (!b) return;
@@ -463,6 +476,8 @@ function pull(id, el) {
   openId = id; openEl = el;
   p.style.cssText = `--c:${l.c};--f:${l.f};--k:${l.k}`;
   put(p, panel(b));
+  // before the panel is measured, so a sheet may still change its words
+  document.dispatchEvent(new CustomEvent('hoard:pull', { detail: { id, book: b } }));
   const r = el.getBoundingClientRect(), W = p.offsetWidth, H = p.offsetHeight, vw = innerWidth, vh = innerHeight;
   const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
   const x = wide() ? Math.max(12, Math.min(vw - W - 12, cx - W / 2)) : (vw - W) / 2, y = Math.max(56, Math.min(vh - H - 14, cy - H / 2 + 10));
@@ -495,7 +510,7 @@ async function act(kind, id) {
   if (kind === 'get') {
     if (b.e === 'no') b.e = 'look'; if (b.a === 'no') b.a = 'look';
     putBack(); render();
-    ok = await post('/case/get', { book: id, series: b.series || '' });
+    ok = await post(D.admin ? '/case/get' : '/case/ask', { book: id, series: b.series || '' });
     if (!ok) { undo(); say('Couldn’t ask for ' + b.title + '.'); }
   } else if (kind === 'retry') {
     delete b.fail; putBack(); render();
@@ -518,7 +533,7 @@ async function getAll(seriesId) {
   const ids = sh.books.filter(i => B[i] && state(B[i]) === 'offer');
   ids.forEach(i => { B[i].e = B[i].a = 'look'; });
   results();
-  if (!await post('/case/get-series', { series: seriesId })) { ids.forEach(i => { B[i].e = B[i].a = 'no'; }); results(); say('Couldn’t ask for ' + sh.name + '.'); return; }
+  if (!await post(D.admin ? '/case/get-series' : '/case/ask-series', { series: seriesId })) { ids.forEach(i => { B[i].e = B[i].a = 'no'; }); results(); say('Couldn’t ask for ' + sh.name + '.'); return; }
   setTimeout(refresh, 2500);
 }
 function toggleFold(key) {

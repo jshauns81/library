@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -73,7 +74,7 @@ func TestLoadOptions(t *testing.T) {
 	for _, name := range []string{"HUB_LIBRARY_INTERVAL", "HUB_DOWNLOAD_INTERVAL", "HUB_ADAPTER_TIMEOUT",
 		"HUB_WANTED_LIMIT", "HUB_DOWNLOADING_LIMIT", "HUB_BOOKDROP_LIMIT", "GRIMMORY_BOOKDROP", "HUB_TRUSTED_PROXIES", "HUB_ALLOW_ANY_PEER",
 		"HUB_KEEPER_MODE", "HUB_KEEPER_REFILE_AFTER", "HUB_KEEPER_GIVE_UP_AFTER",
-		"HUB_SECRET_KEY", "HUB_LISTEN_JOIN_BYTES", "HUB_LISTEN_JOIN_KEEP"} {
+		"HUB_SECRET_KEY", "HUB_LISTEN_JOIN_BYTES", "HUB_LISTEN_JOIN_KEEP", "HUB_PUSH_SUBJECT"} {
 		t.Setenv(name, "")
 	}
 	opts, err := loadOptions()
@@ -121,7 +122,7 @@ func TestLoadOptions(t *testing.T) {
 	for _, name := range []string{"HUB_LIBRARY_INTERVAL", "HUB_DOWNLOAD_INTERVAL", "HUB_ADAPTER_TIMEOUT",
 		"HUB_WANTED_LIMIT", "HUB_DOWNLOADING_LIMIT", "HUB_BOOKDROP_LIMIT", "GRIMMORY_BOOKDROP", "HUB_TRUSTED_PROXIES", "HUB_ALLOW_ANY_PEER",
 		"HUB_KEEPER_MODE", "HUB_KEEPER_REFILE_AFTER", "HUB_KEEPER_GIVE_UP_AFTER",
-		"HUB_SECRET_KEY", "HUB_LISTEN_JOIN_BYTES", "HUB_LISTEN_JOIN_KEEP"} {
+		"HUB_SECRET_KEY", "HUB_LISTEN_JOIN_BYTES", "HUB_LISTEN_JOIN_KEEP", "HUB_PUSH_SUBJECT"} {
 		t.Run(name, func(t *testing.T) {
 			const value = "fixture-invalid-value"
 			t.Setenv(name, value)
@@ -175,6 +176,75 @@ func TestStartupLog(t *testing.T) {
 	if got := output.String(); !strings.Contains(got, "trusted_proxies=restricted") || strings.Contains(got, "Listen is off") ||
 		strings.Contains(got, "WARNING") || strings.Contains(got, "fixture") || strings.Contains(got, "192.0.2.1") {
 		t.Error("restricted startup exposed configuration details or warned incorrectly")
+	}
+}
+
+// The settings of Join requests, Sharing, Notices and Read are all optional:
+// none set leaves every one of them empty.
+func TestLoadFamilyOptions(t *testing.T) {
+	names := []string{"AUTHENTIK_URL", "AUTHENTIK_TOKEN", "HUB_READER_GROUP", "HUB_JOIN_PATH", "HUB_PERSONAL_EBOOK_ROOT", "HUB_PERSONAL_AUDIO_ROOT",
+		"GRIMMORY_ADMIN_USERNAME", "GRIMMORY_ADMIN_PASSWORD", "BOOKBRIDGE_ADMIN_TOKEN", "HUB_PUSH_SUBJECT", "HUB_SECRET_KEY"}
+	for _, name := range names {
+		t.Setenv(name, "")
+	}
+	opts, err := loadOptions()
+	if err != nil || opts.ReaderGroup != "" || opts.JoinPath != "" || opts.PersonalEbookRoot != "" || opts.PersonalAudioRoot != "" ||
+		opts.PushSubject != "" || opts.Upstreams.AuthentikURL != "" || opts.Upstreams.AuthentikToken != "" ||
+		opts.Upstreams.GrimmoryAdminUsername != "" || opts.Upstreams.GrimmoryAdminPassword != "" || opts.Upstreams.BookBridgeAdminToken != "" {
+		t.Fatalf("unset settings were not empty, error: %v", err)
+	}
+
+	t.Setenv("AUTHENTIK_URL", " http://authentik-server:9000 ")
+	t.Setenv("AUTHENTIK_TOKEN", "fixture-sso-token")
+	t.Setenv("HUB_READER_GROUP", " Family ")
+	t.Setenv("HUB_JOIN_PATH", "/book-hoard/join/")
+	t.Setenv("HUB_PERSONAL_EBOOK_ROOT", "/books/readers/")
+	t.Setenv("HUB_PERSONAL_AUDIO_ROOT", "/audiobooks/readers")
+	t.Setenv("GRIMMORY_ADMIN_USERNAME", "fixture-admin")
+	t.Setenv("GRIMMORY_ADMIN_PASSWORD", "fixture-password")
+	t.Setenv("BOOKBRIDGE_ADMIN_TOKEN", "fixture-bridge-token")
+	t.Setenv("HUB_PUSH_SUBJECT", "https://library.example.org")
+	opts, err = loadOptions()
+	if err != nil || opts.ReaderGroup != "Family" || opts.JoinPath != "book-hoard/join" || opts.PersonalEbookRoot != "/books/readers" ||
+		opts.PersonalAudioRoot != "/audiobooks/readers" || opts.PushSubject != "https://library.example.org" {
+		t.Fatalf("options = %+v %+v %+v %+v %+v, error: %v", opts.ReaderGroup, opts.JoinPath, opts.PersonalEbookRoot, opts.PersonalAudioRoot, opts.PushSubject, err)
+	}
+	if u := opts.Upstreams; u.AuthentikURL != "http://authentik-server:9000" || u.AuthentikToken != "fixture-sso-token" ||
+		u.GrimmoryAdminUsername != "fixture-admin" || u.GrimmoryAdminPassword != "fixture-password" || u.BookBridgeAdminToken != "fixture-bridge-token" {
+		t.Error("the admin connections were not loaded")
+	}
+	t.Setenv("HUB_PUSH_SUBJECT", "mailto:library@example.org")
+	if opts, err = loadOptions(); err != nil || opts.PushSubject != "mailto:library@example.org" {
+		t.Errorf("a mailto: subject: %q, %v", opts.PushSubject, err)
+	}
+}
+
+func TestStartupNamesEachPartThatIsOff(t *testing.T) {
+	var output bytes.Buffer
+	logger := log.New(&output, "", 0)
+	logParts(logger, []app.Part{{Name: "Join requests"}, {Name: "Sharing", On: true}, {Name: "Notices"}, {Name: "Read"}})
+	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("log = %q", output.String())
+	}
+	for i, part := range []string{"Join requests", "Notices", "Read"} {
+		if !strings.HasPrefix(lines[i], part+": off. Needs HUB_SECRET_KEY") || !strings.HasSuffix(lines[i], ".") {
+			t.Errorf("line %d = %q", i, lines[i])
+		}
+	}
+	if strings.Contains(output.String(), "Sharing") {
+		t.Error("a part that is on was logged as off")
+	}
+	// Every part the hub reports has its line.
+	handler, err := app.Open(t.Context(), app.Options{ConfigPath: filepath.Join(t.TempDir(), "missing.json"), DBPath: filepath.Join(t.TempDir(), "hub.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer handler.Close()
+	for _, part := range handler.Parts() {
+		if partNeeds[part.Name] == "" {
+			t.Errorf("no start-up line for %s", part.Name)
+		}
 	}
 }
 

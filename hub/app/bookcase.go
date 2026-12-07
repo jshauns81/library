@@ -77,6 +77,9 @@ type caseBook struct {
 	// Play is the Audiobookshelf item the app's own player opens for the
 	// Book's Owned audiobook. It is empty when Listen stays a link.
 	Play string `json:"play,omitempty"`
+	// Open is the Grimmory record the app's own reader opens for the Book's
+	// Owned ebook. It is empty when Read stays a link.
+	Open string `json:"open,omitempty"`
 }
 
 type caseAsk struct {
@@ -110,6 +113,10 @@ type caseView struct {
 	Down      []string             `json:"down,omitempty"`
 	Admin     bool                 `json:"admin,omitempty"`
 	Find      bool                 `json:"find,omitempty"`
+	// Ask is set for a Reader who is not an Admin and may ask for Books.
+	Ask bool `json:"ask,omitempty"`
+	// Share is set when the page offers an Admin the Share sheet.
+	Share bool `json:"share,omitempty"`
 }
 
 // caseMemory holds the short-lived effects of case actions that the Services
@@ -365,6 +372,9 @@ type caseBuilder struct {
 	heldRead bool
 	// play is set when this Reader can Listen in the app's own player.
 	play bool
+	// access says which copies are here for this Reader. Its zero value
+	// allows everything.
+	access readerAccess
 }
 
 // playItem names the Audiobookshelf item the player opens: the first Owned
@@ -486,12 +496,17 @@ func (b *caseBuilder) fill(book *caseBook, id int) {
 	if b.visiting && len(matches) == 0 && b.h.series != nil && !b.repeated[findKey(book.Title)] {
 		matches = b.h.series.owned.find(book.Title, strings.Split(book.Author, ", "))
 	}
+	// Asked again after the Keeper's copies are added, so none of them
+	// stands for a Reader it is not here for.
+	matches = b.access.here(matches)
 	matches, journeys = b.withHeld(matches, journeys)
+	matches = b.access.here(matches)
 	book.Ebook = caseFormat(journeyAvailability(matches, journeys, "ebook"))
 	book.Audio = caseFormat(journeyAvailability(matches, journeys, "audiobook"))
 	book.Stage = caseStage(journeys)
 	book.Listen, book.Read = formatLinks(matches, b.services)
 	book.Play = b.playItem(matches)
+	book.Open = b.openItem(matches)
 	book.Cover = "/covers/" + book.ID
 	position := b.reader.position(id)
 	book.Finished, book.Last = position.Finished, position.At
@@ -557,7 +572,7 @@ func caseSeriesLength(series store.CachedSeries) int {
 func (h *Server) bookcase(r *http.Request, cfg config, who reader, services []service) (caseView, error) {
 	ctx := r.Context()
 	b := caseBuilder{h: h, ctx: ctx, now: h.pageNow(), services: services, reading: make(map[int]continueCard),
-		play: h.canListen(cfg, who),
+		play: h.canListen(cfg, who), access: h.accessFor(ctx, cfg, who),
 		view: caseView{Books: make(map[string]*caseBook), Shelves: []caseShelf{}, Pile: []caseFinished{}}}
 	copies := h.personalCopies(cfg, who, services)
 	if h.series == nil {
@@ -582,7 +597,9 @@ func (h *Server) bookcase(r *http.Request, cfg config, who reader, services []se
 	}
 	b.admin = who.Admin && strings.TrimSpace(who.Username) != ""
 	b.view.Admin = b.admin
-	b.view.Find = b.admin && h.series.source != nil
+	b.view.Ask = h.canAsk(who)
+	b.view.Share = b.admin && h.sharing != nil
+	b.view.Find = (b.admin || b.view.Ask) && h.series.source != nil
 	var journeys []store.Journey
 	canonical := map[string]int{}
 	if b.admin && h.series.journeySource != "" {
@@ -608,7 +625,7 @@ func (h *Server) bookcase(r *http.Request, cfg config, who reader, services []se
 	for _, series := range followed {
 		shelf := caseShelf{ID: strconv.Itoa(series.ID), Name: caseSeriesName(series.Name), Style: caseStyle(series.ID)}
 		of := caseSeriesLength(series)
-		live, unfinished := false, false
+		live, unfinished, held := false, false, false
 		var members []*caseBook
 		for _, member := range series.Books {
 			if _, reading := b.reading[member.Book.ID]; member.Compilation && !reading || !member.Book.English() {
@@ -621,6 +638,10 @@ func (h *Server) bookcase(r *http.Request, cfg config, who reader, services []se
 			}
 			live = live || book.Reading > 0 || book.Fail != "" || (book.Soon == "" && book.arriving())
 			unfinished = unfinished || (!book.Finished && book.Soon == "")
+			held = held || book.Ebook == caseHave || book.Audio == caseHave
+		}
+		if !b.access.shelf(series.ID, held) {
+			continue
 		}
 		if !live && !(unfinished && !shelf.Last.IsZero() && b.now.Sub(shelf.Last) < caseQuietAfter) {
 			continue

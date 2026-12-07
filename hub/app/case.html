@@ -14,13 +14,19 @@
 <link rel="preload" href="/assets/font-instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{asset "case.css"}}">
 <link rel="stylesheet" href="{{asset "listen.css"}}">
+<link rel="stylesheet" href="{{asset "read.css"}}">
+<link rel="stylesheet" href="{{asset "notices.css"}}">
+<link rel="stylesheet" href="{{asset "sharing.css"}}">
 <script src="{{asset "case.js"}}" defer></script>
 <script src="{{asset "shell.js"}}" defer></script>
 <script src="{{asset "saved.js"}}" defer></script>
 <script src="{{asset "listen.js"}}" defer></script>
+<script src="{{asset "notices.js"}}" defer></script>
+<script src="{{asset "sharing.js"}}" defer></script>
+<script src="{{asset "read.js"}}" defer></script>
 </head>
 <body>
-<main id="case" data-version="{{.Version}}" data-csrf="{{.CSRF}}" data-dragon="{{asset "dragon.webp"}}" data-case="{{.JSON}}">
+<main id="case" data-version="{{.Version}}" data-csrf="{{.CSRF}}" data-admin="{{.Admin}}" data-dragon="{{asset "dragon.webp"}}" data-case="{{.JSON}}">
 <noscript>
 <section id="plain">
 <img src="{{asset "dragon.webp"}}" alt="The dragon on his hoard" width="150">
@@ -32,6 +38,10 @@
 <div id="veil"></div>
 <section id="pull" role="dialog" aria-modal="true" aria-hidden="true"></section>
 <section id="player" hidden></section>
+<div id="corner"></div>
+<section id="notices" hidden></section>
+<section id="share" hidden></section>
+<section id="reader" hidden></section>
 </body>
 </html>
 {{end}}

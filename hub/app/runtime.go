@@ -32,6 +32,32 @@ type Options struct {
 	// stays after it was last played.
 	ListenJoinBytes int64
 	ListenJoinKeep  time.Duration
+	// ReaderGroup is the sign-on group Approve adds a Reader to, and JoinPath
+	// the sign-on user path a Join request is filed under.
+	ReaderGroup, JoinPath string
+	// PersonalEbookRoot and PersonalAudioRoot hold each Reader's Personal
+	// library, as Grimmory and Audiobookshelf see the folders: a Reader's is
+	// <root>/<reader>.
+	PersonalEbookRoot, PersonalAudioRoot string
+	// PushSubject is the https: or mailto: address the hub names itself by
+	// to a phone's push service. Empty leaves Notices in the app only.
+	PushSubject string
+}
+
+// Part is one of the hub's parts that runs only when its settings are given.
+type Part struct {
+	Name string
+	On   bool
+}
+
+// Parts reports which of Join requests, Sharing, Notices and Read are on.
+func (h *Server) Parts() []Part {
+	return []Part{
+		{"Join requests", h.join != nil},
+		{"Sharing", h.sharing != nil},
+		{"Notices", h.notices != nil},
+		{"Read", h.read != nil},
+	}
 }
 
 func Open(ctx context.Context, opts Options) (*Server, error) {
@@ -56,6 +82,7 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 		db:            db,
 		intervals:     make(map[string]time.Duration),
 		journeyLimits: journeyLimits{opts.WantedLimit, opts.DownloadingLimit, opts.BookdropLimit},
+		vault:         secret,
 	}
 	clients := opts.Upstreams.connect()
 	h.series, err = newSeriesHub(startup, db, clients, clock)
@@ -109,6 +136,11 @@ func Open(ctx context.Context, opts Options) (*Server, error) {
 	runCtx, stop := context.WithCancel(ctx)
 	h.stop = stop
 	h.run = runCtx
+	// Each part decides from its settings whether it is on, and may start workers.
+	h.startNotices(opts, clock)
+	h.startJoin(opts, clients, clock)
+	h.startSharing(opts, clients, clock)
+	h.startRead(opts, clients, clock)
 	h.workers.Go(func() { h.series.run(runCtx, clock, opts.Upstreams.LibraryInterval) })
 	h.workers.Go(func() { h.keepCoversWarm(runCtx, clock) })
 	h.workers.Go(func() { h.reportHealth(runCtx, healthEvery) })

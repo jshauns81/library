@@ -1,4 +1,5 @@
 importScripts('/assets/sw-saved.js');
+importScripts('/assets/sw-read.js', '/assets/sw-notices.js');
 /* Book Hoard: the service worker of the installable shell. Hand-written, no build step.
 
    It keeps what the bookcase needs to open without a connection:
@@ -8,8 +9,9 @@ importScripts('/assets/sw-saved.js');
      /               from the network; the kept copy only when the network fails
                      or a proxy answers 502, 503 or 504 for a hub it cannot reach
    A redirect to the sign-on goes back to the browser untouched. /api/*, POSTs
-   and every other page are never handled here. The line above adds the part
-   that answers for Saved Books.
+   and every other page are never handled here. The lines above add the parts
+   that answer for Saved Books, for a Saved ebook's pages, and for a Notice
+   sent to this device.
 
    Nothing is kept unless it is what its address says: a script is a script and
    the bookcase is the bookcase. A sign-on that answers an ended session with
@@ -23,7 +25,6 @@ importScripts('/assets/sw-saved.js');
 
 const SHELL = 'shell-v1';
 const COVERS = 'covers-v1';
-const SAVED = 'saved-audio-v1';
 const MOST_COVERS = 900;
 const HOME = '/';
 // inside SHELL: the bookcase as it was last fetched, until the page says whose it is; and the Reader's name
@@ -88,7 +89,8 @@ async function named(name, event) {
     reader = name;
     await cache.delete(HOME);
     await caches.delete(COVERS);
-    await caches.delete(SAVED);
+    // every Saved Book, whichever Format: each kind is kept in a cache named saved-…
+    for (const kept of await caches.keys()) if (kept.startsWith('saved-')) await caches.delete(kept);
     await cache.put(READER, new Response(name));
   }
   // the bookcase that page was loaded from is this Reader's, and becomes the kept one

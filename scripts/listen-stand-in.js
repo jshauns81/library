@@ -106,7 +106,8 @@ function casePage(origin, csrf) {
   html = html.replace(/^\{\{define "case"\}\}/, '').replace(/\{\{end\}\}\s*$/, '');
   html = html.replace(/<noscript>[\s\S]*?<\/noscript>\n?/, '');
   html = html.replace(/\{\{asset "([^"]+)"\}\}/g, '/assets/$1');
-  html = html.replace('{{.Version}}', 'stand-in').replace('{{.CSRF}}', attr(csrf)).replace('{{.JSON}}', attr(JSON.stringify(bookcase(origin))));
+  const view = bookcase(origin);
+  html = html.replace('{{.Version}}', 'stand-in').replace('{{.CSRF}}', attr(csrf)).replace('{{.Admin}}', String(!!view.admin)).replace('{{.JSON}}', attr(JSON.stringify(view)));
   if (/\{\{/.test(html)) throw new Error('case.html has a template action the stand-in does not fill');
   // the shell registers the service worker on the real page; here a stand-in does, so Save for offline can be tried
   return html.replace('</head>', '<script src="/stand-in/register.js" defer></script>\n</head>');

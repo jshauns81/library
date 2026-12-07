@@ -8,7 +8,8 @@
 'use strict';
 if (!('serviceWorker' in navigator)) return;
 
-const SAVED_BOOKS = 'hoard.saved';
+// the lists of Saved Books: audiobooks, and ebooks
+const SAVED_BOOKS = ['hoard.saved', 'hoard.read'];
 
 async function ask(path) {
   const r = await fetch(path, { headers: { Accept: 'application/json' }, redirect: 'manual', cache: 'no-store' });
@@ -29,10 +30,10 @@ async function reader() {
 
 function forget() {
   if (!window.indexedDB) return Promise.resolve();
-  return new Promise((done) => {
-    const gone = indexedDB.deleteDatabase(SAVED_BOOKS);
+  return Promise.all(SAVED_BOOKS.map((name) => new Promise((done) => {
+    const gone = indexedDB.deleteDatabase(name);
     gone.onsuccess = gone.onerror = gone.onblocked = () => done();
-  });
+  })));
 }
 
 /* The first visit loads before the worker is in control, so nothing it fetched

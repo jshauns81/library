@@ -260,6 +260,131 @@ var migrations = []string{`
 		checked_at INTEGER NOT NULL,
 		PRIMARY KEY (reader, service)
 	);
+`, `
+	-- Readers and Approve. reader is the lowercased sign-on username; every time is in seconds, 0 for never.
+	CREATE TABLE readers (
+		reader TEXT PRIMARY KEY,
+		name TEXT NOT NULL DEFAULT '',
+		email TEXT NOT NULL DEFAULT '',
+		sso_id TEXT NOT NULL DEFAULT '',
+		state TEXT NOT NULL,                        -- asked | approving | ready | declined
+		young INTEGER NOT NULL DEFAULT 0,
+		abs_account TEXT NOT NULL DEFAULT '',
+		grimmory_account TEXT NOT NULL DEFAULT '',
+		abs_library TEXT NOT NULL DEFAULT '',       -- the Personal library in each Service
+		grimmory_library TEXT NOT NULL DEFAULT '',
+		asked_at INTEGER NOT NULL,
+		decided_at INTEGER NOT NULL DEFAULT 0,
+		decided_by TEXT NOT NULL DEFAULT ''
+	);
+	CREATE TABLE reader_steps (
+		reader TEXT NOT NULL,
+		step TEXT NOT NULL,
+		state TEXT NOT NULL,                        -- waiting | done | failed | choice
+		detail TEXT NOT NULL DEFAULT '',            -- a failure code, never text from a Service
+		attempts INTEGER NOT NULL DEFAULT 0,
+		updated_at INTEGER NOT NULL,
+		PRIMARY KEY (reader, step)
+	);
+	CREATE TABLE provisioning_log (
+		seq INTEGER PRIMARY KEY,
+		at INTEGER NOT NULL,
+		admin TEXT NOT NULL,
+		reader TEXT NOT NULL,
+		step TEXT NOT NULL,
+		outcome TEXT NOT NULL
+	);
+`, `
+	-- Sharing, asking and following. library_copies is where each Service keeps each household copy.
+	CREATE TABLE library_copies (
+		source TEXT NOT NULL,
+		item_id TEXT NOT NULL,
+		library TEXT NOT NULL,
+		folder TEXT NOT NULL,
+		file TEXT NOT NULL DEFAULT '',
+		tags TEXT NOT NULL DEFAULT '[]',
+		seen_at INTEGER NOT NULL,
+		PRIMARY KEY (source, item_id)
+	);
+	CREATE TABLE share_libraries (
+		id INTEGER PRIMARY KEY,
+		library TEXT NOT NULL UNIQUE,
+		parent TEXT NOT NULL,
+		folder TEXT NOT NULL UNIQUE,
+		kind TEXT NOT NULL,
+		series_id INTEGER NOT NULL DEFAULT 0,
+		created_at INTEGER NOT NULL,
+		scanned_at INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE TABLE shares (
+		id INTEGER PRIMARY KEY,
+		reader TEXT NOT NULL,
+		kind TEXT NOT NULL,                         -- book | series | library | all
+		format TEXT NOT NULL DEFAULT '',            -- ebook | audiobook
+		book_id INTEGER NOT NULL DEFAULT 0,
+		series_id INTEGER NOT NULL DEFAULT 0,
+		source TEXT NOT NULL DEFAULT '',
+		library TEXT NOT NULL DEFAULT '',
+		given_by TEXT NOT NULL,
+		reason TEXT NOT NULL,                       -- admin | asked
+		created_at INTEGER NOT NULL,
+		ended_at INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE UNIQUE INDEX shares_live ON shares(reader, kind, format, book_id, series_id, source, library) WHERE ended_at = 0;
+	-- source and item_id name the household copy; reader_item is the record the Reader opens:
+	-- Grimmory's second record of the file, or the same id.
+	CREATE TABLE share_items (
+		share_id INTEGER NOT NULL REFERENCES shares(id) ON DELETE CASCADE,
+		source TEXT NOT NULL,
+		item_id TEXT NOT NULL,
+		reader_item TEXT NOT NULL DEFAULT '',
+		state TEXT NOT NULL,                        -- pending | applied | failed | removed
+		detail TEXT NOT NULL DEFAULT '',
+		updated_at INTEGER NOT NULL,
+		PRIMARY KEY (share_id, source, item_id)
+	);
+	CREATE TABLE book_asks (
+		id INTEGER PRIMARY KEY,
+		reader TEXT NOT NULL,
+		book_id INTEGER NOT NULL,
+		series_id INTEGER NOT NULL DEFAULT 0,
+		asked_at INTEGER NOT NULL,
+		ebook_at INTEGER NOT NULL DEFAULT 0,
+		audio_at INTEGER NOT NULL DEFAULT 0,
+		UNIQUE (reader, book_id)
+	);
+	CREATE TABLE reader_follows (
+		reader TEXT NOT NULL,
+		series_id INTEGER NOT NULL,
+		at INTEGER NOT NULL,
+		PRIMARY KEY (reader, series_id)
+	);
+`, `
+	-- Notices. reader is a Reader, or '*admin' for one record every Admin shares.
+	CREATE TABLE notices (
+		id INTEGER PRIMARY KEY,
+		reader TEXT NOT NULL,
+		kind TEXT NOT NULL,                         -- book_here | shared | join_request | ready
+		subject TEXT NOT NULL,
+		title TEXT NOT NULL,
+		body TEXT NOT NULL,
+		url TEXT NOT NULL DEFAULT '/',
+		created_at INTEGER NOT NULL,
+		seen_at INTEGER NOT NULL DEFAULT 0,
+		pushed_at INTEGER NOT NULL DEFAULT 0,
+		UNIQUE (reader, kind, subject)
+	);
+	CREATE TABLE push_subscriptions (
+		id INTEGER PRIMARY KEY,
+		reader TEXT NOT NULL,
+		admin INTEGER NOT NULL DEFAULT 0,
+		endpoint TEXT NOT NULL UNIQUE,
+		p256dh TEXT NOT NULL,
+		auth TEXT NOT NULL,
+		created_at INTEGER NOT NULL,
+		last_ok INTEGER NOT NULL DEFAULT 0,
+		failures INTEGER NOT NULL DEFAULT 0
+	);
 `}
 
 const LazyLibrarianID = "lazylibrarian"

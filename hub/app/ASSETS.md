@@ -43,3 +43,19 @@ To draw them again after replacing the dragon: crop `dragon.webp` to its drawing
 icon's side, centre it on the ground, reduce it to a palette of 256 colours (the ground keeping its exact colour) and
 save as PNG with no metadata. `go test ./app/` checks the sizes, the solid
 ground and that the files carry no text, time or profile chunks.
+
+# The family app
+
+Hand-written, with no build step, like every other script and stylesheet here. The bookcase page (`case.html`) links
+the ones marked "case"; the service worker (`assets/sw.js`) imports the two named `sw-…`.
+
+| File | Used by | What it is |
+|---|---|---|
+| `readers.html`, `assets/readers.js`, `assets/readers.css` | the Readers page | Join requests, Approve and what is Shared with each Reader, for an Admin |
+| `setup.html`, `assets/setup.css` | the setup page | What a person sees until their library is ready |
+| `assets/sharing.js`, `assets/sharing.css` | case | The Share sheet, and asking for a Book |
+| `assets/notices.js`, `assets/notices.css` | case | The list of Notices |
+| `assets/sw-notices.js` | the service worker | Shows a Notice sent to the device |
+| `assets/read.js`, `assets/read.css` | case | The app's own reader, and Save for offline for an ebook |
+| `assets/read-page.css` | a chapter | The one stylesheet the hub adds to each chapter it serves |
+| `assets/sw-read.js` | the service worker | Answers for a Saved ebook |

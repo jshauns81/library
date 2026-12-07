@@ -36,7 +36,14 @@ type Upstreams struct {
 	OllamaURL, OllamaModel, OllamaEmbedModel   string
 	BLCatalogURL                               string
 	LazyHardcoverIDs                           bool
-	LibraryInterval, DownloadInterval, Timeout time.Duration
+	// AuthentikURL and AuthentikToken reach the sign-on's API, where Join
+	// requests wait. The Grimmory admin login makes users and libraries and
+	// assigns them; the hub's Service account, above, only reads.
+	// BookBridgeAdminToken is the token BookBridge is given as ADMIN_API_TOKEN.
+	AuthentikURL, AuthentikToken                 string
+	GrimmoryAdminUsername, GrimmoryAdminPassword string
+	BookBridgeAdminToken                         string
+	LibraryInterval, DownloadInterval, Timeout   time.Duration
 }
 
 type adapterJob struct {
@@ -54,6 +61,10 @@ type upstreamClients struct {
 	lazy      *adapters.LazyLibrarian
 	bridge    *adapters.BookBridge
 	bl        *adapters.BLCatalog
+	// Each of these is nil unless its address and its secret are both set.
+	sso           *adapters.Authentik
+	grimmoryAdmin *adapters.GrimmoryAdmin
+	bridgeAdmin   *adapters.BookBridgeAdmin
 }
 
 func (u Upstreams) connect() upstreamClients {
@@ -107,6 +118,27 @@ func (u Upstreams) connect() upstreamClients {
 			clients.bl = source
 		} else {
 			poll.LogFailure("configure BL Catalog", err)
+		}
+	}
+	if u.AuthentikURL != "" && u.AuthentikToken != "" {
+		if source, err := adapters.NewAuthentik(u.AuthentikURL, u.AuthentikToken, u.Timeout); err == nil {
+			clients.sso = source
+		} else {
+			poll.LogFailure("configure the sign-on", err)
+		}
+	}
+	if u.GrimmoryURL != "" && u.GrimmoryAdminUsername != "" && u.GrimmoryAdminPassword != "" {
+		if source, err := adapters.NewGrimmoryAdmin(u.GrimmoryURL, u.GrimmoryAdminUsername, u.GrimmoryAdminPassword, u.Timeout); err == nil {
+			clients.grimmoryAdmin = source
+		} else {
+			poll.LogFailure("configure Grimmory's admin", err)
+		}
+	}
+	if u.BookBridgeURL != "" && u.BookBridgeAdminToken != "" {
+		if source, err := adapters.NewBookBridgeAdmin(u.BookBridgeURL, u.BookBridgeAdminToken, u.Timeout); err == nil {
+			clients.bridgeAdmin = source
+		} else {
+			poll.LogFailure("configure BookBridge's admin", err)
 		}
 	}
 	return clients
