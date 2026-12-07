@@ -178,6 +178,24 @@ func TestAuthentikSwitchesASignInOn(t *testing.T) {
 	}
 }
 
+func TestAuthentikSwitchesASignInOff(t *testing.T) {
+	fake := newFakeSSO(t)
+	sso, err := NewAuthentik(fake.URL, "fixture-token", 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sso.Deactivate(t.Context(), 8); err != nil {
+		t.Fatal(err)
+	}
+	requests, bodies := fake.seen()
+	if !reflect.DeepEqual(requests, []string{"PATCH /api/v3/core/users/8/"}) || bodies[0] != `{"is_active":false}` {
+		t.Errorf("requests = %v %q", requests, bodies)
+	}
+	if sso.Deactivate(t.Context(), 0) == nil {
+		t.Error("a person with no id was accepted")
+	}
+}
+
 func TestAuthentikFailuresCarryNoText(t *testing.T) {
 	fake := newFakeSSO(t)
 	sso, err := NewAuthentik(fake.URL, "another-token", 5*time.Second)

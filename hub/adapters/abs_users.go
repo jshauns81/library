@@ -32,3 +32,21 @@ func (a *Audiobookshelf) CreateUser(ctx context.Context, username, email, passwo
 	_, err = a.request(ctx, http.MethodPost, "/api/users", a.token, body)
 	return err
 }
+
+// DeleteUser removes a user and what Audiobookshelf keeps for it. One that
+// is already gone is not an error.
+func (a *Audiobookshelf) DeleteUser(ctx context.Context, id string) error {
+	if a.token == "" {
+		return Failure{Code: "missing_credentials"}
+	}
+	if !validABSID(id) {
+		return Failure{Code: "invalid_request"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, a.timeout)
+	defer cancel()
+	_, err := a.request(ctx, http.MethodDelete, "/api/users/"+id, a.token, nil)
+	if statusIs(err, http.StatusNotFound) {
+		return nil
+	}
+	return err
+}

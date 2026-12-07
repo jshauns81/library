@@ -163,3 +163,117 @@ func TestGrimmoryAdminMakesAUser(t *testing.T) {
 		}
 	}
 }
+
+// grimmoryAccountsFake answers the three calls Approve uses to see who a
+// user is, to take the default-password mark off one and to remove one.
+func grimmoryAccountsFake(t *testing.T, users string) (*GrimmoryAdmin, *[]string) {
+	t.Helper()
+	var requests []string
+	passwords := map[string]string{"fixture-admin": "fixture-password", "new-reader": "first-fixture-password"}
+	marked := true
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		route := r.Method + " " + r.URL.Path
+		if route == "POST /api/v1/auth/login" {
+			var login map[string]string
+			if json.Unmarshal(raw, &login) != nil || login["password"] == "" || passwords[login["username"]] != login["password"] {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			fmt.Fprintf(w, `{"accessToken":%q}`, "session-of-"+login["username"])
+			return
+		}
+		who := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer session-of-")
+		requests = append(requests, who+" "+route+" "+string(raw))
+		switch {
+		case route == "GET /api/v1/users" && who == "fixture-admin":
+			fmt.Fprint(w, users)
+		case route == "GET /api/v1/users/me" && who == "new-reader":
+			fmt.Fprintf(w, `{"id":9,"username":"new-reader","name":"New Reader","email":"new-reader@example.org","permissions":{"admin":false},"defaultPassword":%v}`, marked)
+		case route == "PUT /api/v1/users/change-password" && who == "new-reader":
+			var change struct{ CurrentPassword, NewPassword string }
+			if json.Unmarshal(raw, &change) != nil || change.CurrentPassword != passwords[who] || len(change.NewPassword) < 6 {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			passwords[who], marked = change.NewPassword, false
+		case route == "DELETE /api/v1/users/9" && who == "fixture-admin":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodDelete && who == "fixture-admin":
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusForbidden)
+		}
+	}))
+	t.Cleanup(fake.Close)
+	admin, err := NewGrimmoryAdmin(fake.URL, "fixture-admin", "fixture-password", 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return admin, &requests
+}
+
+func TestGrimmoryAccountsSayWhoIsAnAdmin(t *testing.T) {
+	admin, _ := grimmoryAccountsFake(t, `[
+		{"id":1,"username":"fixture-admin","name":"Admin","email":"admin@example.org","permissions":{"admin":true,"canDownload":true},"defaultPassword":false},
+		{"id":9,"username":"new-reader","name":null,"email":null,"permissions":{"admin":false},"defaultPassword":true}]`)
+	accounts, err := admin.Accounts(t.Context())
+	want := []GrimmoryAccount{
+		{ID: 1, Username: "fixture-admin", Name: "Admin", Email: "admin@example.org", Admin: true},
+		{ID: 9, Username: "new-reader", DefaultPassword: true}}
+	if err != nil || !reflect.DeepEqual(accounts, want) {
+		t.Fatalf("accounts = %+v, %v", accounts, err)
+	}
+	// A user listed without its permissions could be an admin: the hub does not go on that answer.
+	for name, users := range map[string]string{
+		"no permissions": `[{"id":9,"username":"new-reader"}]`,
+		"no name":        `[{"id":9,"permissions":{"admin":false}}]`,
+		"not a list":     `null`,
+	} {
+		admin, _ := grimmoryAccountsFake(t, users)
+		if accounts, err := admin.Accounts(t.Context()); err == nil {
+			t.Errorf("%s: accepted as %+v", name, accounts)
+		}
+	}
+}
+
+func TestGrimmoryDefaultPasswordMarkIsTakenOff(t *testing.T) {
+	admin, requests := grimmoryAccountsFake(t, `[]`)
+	ctx := t.Context()
+	reader := admin.Login("new-reader", "first-fixture-password")
+	me, err := reader.Account(ctx)
+	if err != nil || me.ID != 9 || !me.DefaultPassword || me.Admin {
+		t.Fatalf("me = %+v, %v", me, err)
+	}
+	if err := reader.ChangePassword(ctx, "first-fixture-password", "second-fixture-password"); err != nil {
+		t.Fatal(err)
+	}
+	if got := (*requests)[len(*requests)-1]; got != `new-reader PUT /api/v1/users/change-password {"currentPassword":"first-fixture-password","newPassword":"second-fixture-password"}` {
+		t.Errorf("the password was changed with %s", got)
+	}
+	me, err = admin.Login("new-reader", "second-fixture-password").Account(ctx)
+	if err != nil || me.DefaultPassword {
+		t.Errorf("after the change me = %+v, %v", me, err)
+	}
+	// What Grimmory would refuse is not sent.
+	before := len(*requests)
+	if reader.ChangePassword(ctx, "", "second-fixture-password") == nil || reader.ChangePassword(ctx, "first-fixture-password", "short") == nil ||
+		reader.ChangePassword(ctx, "the-same-fixture-password", "the-same-fixture-password") == nil || len(*requests) != before {
+		t.Error("a change Grimmory would refuse was sent")
+	}
+}
+
+func TestGrimmoryAdminRemovesAUser(t *testing.T) {
+	admin, requests := grimmoryAccountsFake(t, `[]`)
+	ctx := t.Context()
+	if err := admin.DeleteUser(ctx, 9); err != nil {
+		t.Fatal(err)
+	}
+	// One who is already gone is not an error, and nobody is removed without an id.
+	if err := admin.DeleteUser(ctx, 99); err != nil {
+		t.Errorf("removing nobody answered %v", err)
+	}
+	if admin.DeleteUser(ctx, 0) == nil || len(*requests) != 2 || !strings.HasPrefix((*requests)[0], "fixture-admin DELETE /api/v1/users/9") {
+		t.Errorf("requests = %v", *requests)
+	}
+}
