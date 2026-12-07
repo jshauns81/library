@@ -38,6 +38,10 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
+            # A moving tag a deployment can follow: Dockhand only sees an update
+            # when the tag it runs points at a new digest. {{major}} is skipped
+            # while the major is 0, so this is the only tag that tracks every release.
+            type=raw,value=latest
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
