@@ -248,3 +248,60 @@ func TestGiveAndTakeRefuseWhatTheyCannotDo(t *testing.T) {
 		t.Error("a give did not ask for a pass")
 	}
 }
+
+// The Readers page shares a whole library and everything with what
+// /api/share?reader= answers, so the two must agree: each library it lists
+// is one /share/give takes, and one a Reader holds is no longer offered.
+func TestTheReadersPageSharesWhatTheShareRoutesTake(t *testing.T) {
+	h, _, fake := shareFixture(t)
+	settle(t, h, fake)
+	read := func() sharePageView {
+		t.Helper()
+		response := caseRequest(t, h, http.MethodGet, "/api/share?reader=reader-two", "test-admin", true, nil)
+		var view sharePageView
+		if err := json.Unmarshal(response.Body.Bytes(), &view); err != nil || response.Code != http.StatusOK {
+			t.Fatalf("/api/share?reader= = %d %s", response.Code, response.Body)
+		}
+		return view
+	}
+	view := read()
+	want := []shareLibraryView{{absID, "lib-house", "Library lib-house"}, {grimmoryID, "1", "Books"}}
+	if !reflect.DeepEqual(view.Libraries, want) || view.CSRF == "" || len(view.Readers) != 2 {
+		t.Fatalf("libraries = %+v, want %+v (the Reader's own and another Reader's Personal library are not the household's)", view.Libraries, want)
+	}
+	for _, library := range view.Libraries {
+		give(t, h, map[string]string{"reader": "reader-two", "kind": "library", "source": library.Source, "library": library.ID})
+	}
+	pass(t, h, fake)
+	view = read()
+	if len(view.Libraries) != 0 || len(view.Shares) != 2 {
+		t.Fatalf("after both libraries: %+v", view)
+	}
+	for _, share := range view.Shares {
+		if share.State != store.ShareItemApplied || share.Say != "" || share.Kind != store.ShareWholeLibrary || share.Title == "" {
+			t.Errorf("a library share: %+v", share)
+		}
+		take(t, h, share.ID)
+	}
+	give(t, h, map[string]string{"reader": "reader-two", "kind": "all"})
+	pass(t, h, fake)
+	if view = read(); len(view.Shares) != 1 || view.Shares[0].Kind != store.ShareAll || view.Shares[0].Format != "" || view.Shares[0].State != store.ShareItemApplied {
+		t.Errorf("everything: %+v", view.Shares)
+	}
+
+	// The page sends exactly these fields and reads exactly these states.
+	page, err := assets.ReadFile("assets/readers.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"'/api/share?reader='", "got.libraries", "got.shares", "s.state === 'pending'",
+		"post('/share/take', { share: button.dataset.share })", "post('/share/give', { reader, kind: 'all' })",
+		"post('/share/give', { reader, kind: 'library', source, library })"} {
+		if !strings.Contains(string(page), want) {
+			t.Errorf("readers.js lacks %q", want)
+		}
+	}
+	if strings.Contains(string(page), "view.libraries || []") {
+		t.Error("readers.js still offers the libraries of /api/readers, which Sharing may not call the household's")
+	}
+}
