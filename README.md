@@ -6,6 +6,8 @@ Admins search from the empty shelf, ask LazyLibrarian for missing Books with **G
 
 The installable app shipped in 0.18.0 and is always on: the bookcase can be added to a phone's home screen, and a device keeps the bookcase and its covers to open without a connection. **Listen** and **Save for offline** shipped with it and are off until `HUB_SECRET_KEY` is set, which should wait until the [sign-in trial](docs/trial-on-a-phone.md) passes on a real phone ([ADR 0024](docs/adr/0024-the-first-build-of-listen-narrows-earlier-decisions.md)).
 
+Join requests and Approve, Sharing, Notices and the app's own reader are built and not released. Each stays off until its settings are given; [operations](docs/operations.md#the-family-app) says which, and what has not been tried yet.
+
 | Connection | What it supplies |
 |---|---|
 | Audiobookshelf | Owned audiobooks, listening progress, and Read state |
@@ -42,7 +44,7 @@ These screenshots use a synthetic household and book catalogue.
 
 ## Hub configuration
 
-Defaults below are for the hub process. The supplied Compose stack defaults `HUB_TRUSTED_PROXIES` to `SSO_PROXY_IP/32` and supplies Service addresses from the deployment environment. Required settings for each optional connection apply only when you enable it. Durations use Go syntax such as `90m` or `72h`, must be above zero and may be at most 365 days. The hub refuses to start when a duration, `HUB_KEEPER_MODE`, `GRIMMORY_BOOKDROP`, `HUB_LISTEN_JOIN_BYTES` or `HUB_SECRET_KEY` has a value it cannot use. This table is the only list of hub settings; other docs link here.
+Defaults below are for the hub process. The supplied Compose stack defaults `HUB_TRUSTED_PROXIES` to `SSO_PROXY_IP/32` and supplies Service addresses from the deployment environment. Required settings for each optional connection apply only when you enable it. Durations use Go syntax such as `90m` or `72h`, must be above zero and may be at most 365 days. The hub refuses to start when a duration, `HUB_KEEPER_MODE`, `GRIMMORY_BOOKDROP`, `HUB_LISTEN_JOIN_BYTES`, `HUB_PUSH_SUBJECT` or `HUB_SECRET_KEY` has a value it cannot use. This table is the only list of hub settings; other docs link here.
 
 | Environment variable | Required? | Default | Purpose |
 |---|---|---|---|
@@ -62,17 +64,17 @@ Defaults below are for the hub process. The supplied Compose stack defaults `HUB
 | `HUB_KEEPER_MODE` | Optional | `off` | The Keeper's mode: `off`, `observe` (record decisions, write nothing) or `act`. In every mode it pauses an author that an earlier `act` run added and left active. See [the Keeper](docs/operations.md#the-keeper). |
 | `HUB_KEEPER_REFILE_AFTER` | Optional | `6h` | Time an ebook stays Wanted with no accepted download before the Keeper considers a Refile. |
 | `HUB_KEEPER_GIVE_UP_AFTER` | Optional | `72h` | Time a Format stays Wanted before the Keeper gives up and marks its Journey as Failed. |
-| `HUB_SECRET_KEY` | Required for Listen | Empty | 32 random bytes in base64 (`openssl rand -base64 32`). Seals the Audiobookshelf key the hub keeps for each Reader. Empty leaves Listen as a link to Audiobookshelf. See [Listen](docs/operations.md#listen-and-the-installable-app). |
+| `HUB_SECRET_KEY` | Required for Listen, Join requests, Sharing, Notices and Read | Empty | 32 random bytes in base64 (`openssl rand -base64 32`). Seals the keys and logins the hub keeps for each Reader. Empty leaves Listen as a link to Audiobookshelf and the other parts off. See [Listen](docs/operations.md#listen-and-the-installable-app) and [the family app](docs/operations.md#the-family-app). |
 | `HUB_LISTEN_JOIN_BYTES` | Optional | `4294967296` | Most space, in bytes, that joined audiobooks may take beside the database. |
 | `HUB_LISTEN_JOIN_KEEP` | Optional | `168h` | A joined audiobook nobody has played for this long is removed. |
 | `AUTHENTIK_URL` | Required for Join requests | Empty | Base URL of the sign-on's API, reachable from the hub. |
-| `AUTHENTIK_TOKEN` | Required for Join requests | Empty | A sign-on API token that may read, switch on and remove users and add them to the Reader group. |
+| `AUTHENTIK_TOKEN` | Required for Join requests | Empty | A sign-on API token that may read, switch on, switch off and remove users and add them to the Reader group. |
 | `HUB_READER_GROUP` | Required for Join requests | Empty | The sign-on group Approve adds a Reader to. It must not be `HUB_ADMIN_GROUP`: while it is, Join requests stay off and the Readers page says so. |
 | `HUB_JOIN_PATH` | Required for Join requests | Empty | The sign-on user path the public page files a Join request under. |
 | `HUB_PERSONAL_EBOOK_ROOT` | Optional | Empty | Folder, as Grimmory sees it, that holds each Reader's Personal library at `<root>/<reader>`. Empty makes no Personal library for ebooks. |
 | `HUB_PERSONAL_AUDIO_ROOT` | Optional | Empty | The same folder as Audiobookshelf sees it, for audiobooks. |
-| `GRIMMORY_ADMIN_USERNAME` | Required for Sharing | Empty | A Grimmory admin, apart from the hub's read-only Service account. Approve and Sharing make users and libraries with it. |
-| `GRIMMORY_ADMIN_PASSWORD` | Required for Sharing | Empty | Password for that Grimmory admin. |
+| `GRIMMORY_ADMIN_USERNAME` | Required for Sharing and for a Grimmory user in Approve | Empty | A Grimmory admin, apart from the hub's read-only Service account. Approve and Sharing make users and libraries with it. |
+| `GRIMMORY_ADMIN_PASSWORD` | Required for Sharing and for a Grimmory user in Approve | Empty | Password for that Grimmory admin. |
 | `BOOKBRIDGE_ADMIN_TOKEN` | Optional | Empty | Token for BookBridge's admin API (`openssl rand -hex 32`), given to BookBridge as `ADMIN_API_TOKEN`. With it Approve sets up a BookBridge reader. |
 | `HUB_PUSH_SUBJECT` | Optional | Empty | `https://<HUB_HOST>` or a `mailto:` address the hub names itself by to a phone's push service. Empty leaves Notices in the app only. |
 | `ABS_URL` | Required for Audiobookshelf | Empty | Audiobookshelf base URL reachable from the hub. |
