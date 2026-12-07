@@ -107,3 +107,43 @@ What each release of the hub shipped, oldest first. Annotated `vX.Y.Z` tags mark
     connection is unproven in WebKit at the time of writing. Leave `HUB_SECRET_KEY` unset until the trial passes.
 - **0.18.1** changes nothing in the hub. Each release now also publishes the image as `latest`, so a deployment
   that follows `latest` takes every release without a hand edit.
+- **Unreleased** builds the rest of the family app: Join requests and Approve, Sharing and asking for Books, Notices,
+  and Read in the app's own reader ([ADR 0019](docs/adr/0019-readers-ask-to-join.md),
+  [ADR 0023](docs/adr/0023-a-shared-ebook-is-a-share-library.md),
+  [ADR 0025](docs/adr/0025-read-is-the-hubs-own-reader.md)). Every part is off until its settings are given.
+  [Operations](docs/operations.md#the-family-app) says what switches each part on.
+  - **Join requests and Approve.** A person asks to join on the sign-on's public page, or with Ask to join when they
+    are signed in already. An Admin Approves or Declines on the Readers page at `/readers`. Approve sets the person
+    up in Audiobookshelf, Grimmory and BookBridge one step at a time, with a Personal library in each, and switches
+    their sign-in on last. An account a Service already holds under the person's name is shown before Approve and
+    linked only on the Admin's word, never an admin's account. Grimmory does not make the folder of a Personal
+    library, so the Admin makes it by hand. `HUB_READER_GROUP` must differ from the admin group or Join requests
+    stay off. With Join requests on, a household member is known by their Audiobookshelf username only, never by
+    email address, so a member whose sign-on username differs needs a line under `identity_mappings` first.
+  - **Sharing.** An Admin Shares a Book, a Series, a whole library or everything with a Reader the hub has set up,
+    and Stop sharing ends it. Books are Shared only from libraries an Admin has marked as the household's on the
+    Sharing page at `/share/`; until one is marked, nothing is Shared. A Reader the hub has set up sees only their
+    Personal library and what is Shared with them. In Audiobookshelf the hub writes tags that start `hoard:` and
+    sets each such Reader's libraries and allowed tags, so a tag added to that user by hand is removed. In Grimmory
+    it makes Share libraries and keeps a library assigned by hand. It also keeps one empty library there, "Book
+    Hoard: nothing Shared", because Grimmory refuses a user with none. A library that lists no Books is doubted for
+    two minutes before anything is withdrawn. A Reader whose Audiobookshelf user is an administrator is left as it
+    is and shown as Not narrowed.
+  - **Asking for Books.** A Reader the hub has set up, and who is not young, can ask for a Book or a Series from the
+    bookcase. It is Shared with them when it arrives. An ask for a Book the household already holds waits on the
+    Sharing page for an Admin, who is told by a Notice. A Reader may have 30 asks open and make 20 in a day.
+  - **Notices** are listed on the bookcase. With `HUB_PUSH_SUBJECT` set they are also sent to a phone that asked to
+    be told; without it push is off. A Notice counts as sent once one device's push service took it. A Reader can
+    send themselves a test Notice once a minute.
+  - **Read** opens an EPUB in the app's own reader for a Reader the hub has set up, saves their place to Grimmory
+    and can keep the Book on the device with Save for offline. Chapters are rebuilt by the hub and shown in a frame
+    that runs no script. A Book's own fonts are not used, and a PDF or any other kind of ebook keeps its link to
+    Grimmory, as does every Reader the hub has not set up.
+  - **`HUB_SECRET_KEY` does more.** Set for Listen, it also switches on the list of Notices and Read's routes, which
+    change nothing for the Readers a household has today. Changing or losing it now also loses the Grimmory and
+    BookBridge logins the hub keeps for each Reader it set up, renames the tags Sharing writes in Audiobookshelf at
+    the next pass and ends every phone's subscription to Notices until its Reader next opens the app.
+  - **Unverified.** Join requests ran against a stand-in for the sign-on only, and `authentik/join.py` has never
+    run. Nothing has been tried on a real phone or in Safari, no Notice has been handed to a real push service, and
+    asking was not tried with a real LazyLibrarian or Hardcover. Leave Join requests, Sharing and Notices to phones
+    off on a household stack until they are.

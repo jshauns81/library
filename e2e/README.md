@@ -239,11 +239,33 @@ BROWSERS=webkit READERS=reader-one e2e/shots.sh    # one browser, one Reader
 PLAYWRIGHT=/path/to/node_modules/playwright-core BROWSERS=chromium node e2e/shots.js   # on the host
 ```
 
+Admins and `reader-one` are also pictured on the Workshop (`workshop`).
+
 To picture another page, add a function to `steps` in `shots.js` and name it in a Reader's `steps` list. Each step
 gets one picture per size, scheme and browser.
 
 One message is ignored: while WebKit takes a picture, Playwright adds a stylesheet of its own and the hub's
 `style-src 'self'` policy refuses it. The page does not log that message when it loads.
+
+## Checks that need no stack
+
+CI runs neither this stack nor the browser checks in [`scripts/`](../scripts). Each of these starts a stand-in hub
+of its own on a loopback port, serves the real page assets and needs only the pinned Playwright image:
+
+| Script | Drives | Against |
+|---|---|---|
+| `listen-click-test.js` | the player and Save for offline | `listen-stand-in.js` |
+| `read-click-test.js` | the reader and a Saved ebook | `read-stand-in.js` |
+| `readers-click-test.js` | the Readers page: Join requests, Approve, Link, Decline | `readers-stand-in.js` |
+| `sharing-click-test.js` | the Share sheet and asking for a Book | `sharing-stand-in.js` |
+| `notices-click-test.js` | the list of Notices and turning them on for a device | a stand-in inside the script |
+
+```sh
+PLAYWRIGHT=/tmp/node_modules/playwright-core BROWSERS=webkit node scripts/read-click-test.js
+```
+
+`BROWSERS` is `chromium` (the default) or `webkit`, one browser a run. `bookcase-click-test.js` and `shell-check.js`
+take the address of a running hub instead, such as port 18101 here. Run the ones that cover what you changed.
 
 ## Checking a running hub
 
