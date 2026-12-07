@@ -1,8 +1,10 @@
 package app
 
 import (
+	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -428,5 +430,78 @@ func TestAServiceThatDoesNotAnswerLeavesTheOtherItsShares(t *testing.T) {
 	}
 	if item := itemsOf(t, db, 1)["grimmory 13"]; item.State != store.ShareItemPending {
 		t.Errorf("ebook = %+v", item)
+	}
+}
+
+func TestABookTheHubHasNotMatchedIsSharedByItsCopy(t *testing.T) {
+	h, db, fake := shareFixture(t)
+	// The household holds an audiobook the hub has tied to no Hardcover
+	// Book, under the title Grimmory gives ebook 13.
+	fake.absItems = append(fake.absItems, &fakeABSItem{id: "loose-audio", library: "lib-house", folder: "Other/Loose", title: "Ebook 13"})
+	settle(t, h, fake)
+
+	var view sharePageView
+	response := caseRequest(t, h, http.MethodGet, "/api/share?book=cabs:loose-audio", "test-admin", true, nil)
+	if err := json.Unmarshal(response.Body.Bytes(), &view); err != nil || response.Code != http.StatusOK {
+		t.Fatalf("the Share sheet of a copy = %d %s", response.Code, response.Body)
+	}
+	if view.Title != "Ebook 13" || view.Can == nil || view.Can.Audiobook != "book" || view.Can.Ebook != "book" {
+		t.Errorf("the Share sheet of a copy: %+v %+v", view, view.Can)
+	}
+	for _, id := range []string{"cabs:nothing", "clazylibrarian:1", "cabs:", "c:13"} {
+		if _, code, _ := tryGive(t, h, map[string]string{"reader": "reader-two", "kind": "book", "format": "audiobook", "book": id}); code != http.StatusConflict && code != http.StatusBadRequest {
+			t.Errorf("give %q = %d", id, code)
+		}
+	}
+	// reader-one's own copy is not the household's to share.
+	if _, code, why := tryGive(t, h, map[string]string{"reader": "reader-two", "kind": "book", "format": "audiobook", "book": "cabs:one-audio"}); code != http.StatusConflict || !strings.Contains(why, "no_copy") {
+		t.Errorf("give a Personal copy = %d %s", code, why)
+	}
+
+	// Both Formats, named by the audiobook: its copy, and the ebook that carries its title.
+	audio := give(t, h, map[string]string{"reader": "reader-two", "kind": "book", "format": "both", "book": "cabs:loose-audio"})
+	shares, err := db.Shares(t.Context())
+	if err != nil || len(shares) != 2 || shares[0].ItemID != "13" || shares[0].Source != grimmoryID || shares[0].BookID != 0 ||
+		shares[1].ItemID != "loose-audio" || shares[1].Source != absID || shares[1].ID != audio+1 && shares[0].ID != audio {
+		t.Fatalf("shares = %+v, error = %v", shares, err)
+	}
+	if again := give(t, h, map[string]string{"reader": "reader-two", "kind": "book", "format": "ebook", "book": "cgrimmory:13"}); again != shares[0].ID {
+		t.Errorf("the same copy Shared twice made share %d beside %d", again, shares[0].ID)
+	}
+	for range 3 {
+		pass(t, h, fake)
+	}
+	if again := pass(t, h, fake); len(again) != 0 {
+		t.Errorf("a pass with nothing new wrote %v", again)
+	}
+	if items := itemsOf(t, db, shares[1].ID); items["abs loose-audio"].State != store.ShareItemApplied {
+		t.Errorf("the audiobook's copy: %+v", items)
+	}
+	ebook := itemsOf(t, db, shares[0].ID)["grimmory 13"]
+	if ebook.State != store.ShareItemApplied || ebook.ReaderItem == "" || ebook.ReaderItem == "13" {
+		t.Errorf("the ebook's copy: %+v", ebook)
+	}
+	if !noticed(t, db, "reader-two", "shared", "share:"+strconv.FormatInt(shares[1].ID, 10)) {
+		t.Error("the Reader was not told")
+	}
+	notices, err := db.Notices(t.Context(), "reader-two", false, 10)
+	if err != nil || len(notices) == 0 || !strings.HasPrefix(notices[0].Title, "Ebook 13 was Shared") {
+		t.Errorf("notices = %+v, error = %v", notices, err)
+	}
+
+	// The audiobook stands on the Reader's case under its copy; the ebook is
+	// a Book the hub knows, and stands as that.
+	if got := shelvesOf(caseModel(t, h, "reader-two", false)); !slices.Equal(got, []string{"loose: h900 cabs:loose-audio"}) && !slices.Equal(got, []string{"loose: cabs:loose-audio h900"}) {
+		t.Errorf("shelves = %q", got)
+	}
+	response = caseRequest(t, h, http.MethodGet, "/api/share?book=cgrimmory:13", "test-admin", true, nil)
+	view = sharePageView{}
+	if err := json.Unmarshal(response.Body.Bytes(), &view); err != nil || len(view.Shares) != 2 || view.Shares[0].Title != "Ebook 13" || view.Shares[0].State != store.ShareItemApplied {
+		t.Errorf("the Share sheet afterwards = %s", response.Body)
+	}
+	take(t, h, shares[0].ID)
+	take(t, h, shares[1].ID)
+	if got := shelvesOf(caseModel(t, h, "reader-two", false)); len(got) != 0 {
+		t.Errorf("shelves after the take = %q", got)
 	}
 }

@@ -248,7 +248,7 @@ func (p *sharePass) expand() error {
 func (p *sharePass) shareCopies(share store.Share) []store.LibraryCopy {
 	switch share.Kind {
 	case store.ShareBook:
-		return p.w.bookCopies(share.BookID, share.Format)
+		return p.w.shareOf(share)
 	case store.ShareSeries:
 		_, books, err := p.h.seriesBooks(p.ctx, share.SeriesID)
 		if err != nil {
@@ -675,7 +675,7 @@ func (p *sharePass) applyGrimmory() error {
 		}
 		same := map[string]bool{item.copy.ItemID: true}
 		if item.share.Kind == store.ShareBook {
-			same = itemIDs(p.w.bookCopies(item.share.BookID, formatEbook))
+			same = itemIDs(p.w.shareOf(item.share))
 		}
 		if !p.w.alone(item.copy, same) {
 			item.decide(store.ShareItemFailed, "", shareWhyFolder)
@@ -781,14 +781,14 @@ func (p *sharePass) finish() error {
 	slices.SortFunc(shares, func(a, b store.Share) int { return cmp.Compare(a.ID, b.ID) })
 	for _, share := range shares {
 		if fresh[share.ID] && !open[share.ID] && share.EndedAt.IsZero() {
-			p.h.notify(p.ctx, p.h.shareNotice(p.ctx, share))
+			p.h.notify(p.ctx, p.h.shareNotice(p.ctx, p.w, share))
 		}
 	}
 	return nil
 }
 
 // shareNotice words the Notice a Reader gets when something is theirs to open.
-func (h *Server) shareNotice(ctx context.Context, share store.Share) store.Notice {
+func (h *Server) shareNotice(ctx context.Context, world *shareWorld, share store.Share) store.Notice {
 	what := "The ebook"
 	if share.Format == formatAudiobook {
 		what = "The audiobook"
@@ -796,7 +796,7 @@ func (h *Server) shareNotice(ctx context.Context, share store.Share) store.Notic
 	notice := store.Notice{Reader: share.Reader, Kind: "shared", Subject: "share:" + strconv.FormatInt(share.ID, 10), URL: "/"}
 	switch share.Kind {
 	case store.ShareBook:
-		title := cmp.Or(h.bookTitle(ctx, share.BookID), "A Book")
+		title := h.shareTitle(ctx, world, share)
 		notice.Title, notice.Body = title+" was Shared with you", what+" is on your bookcase."
 		if share.Reason == store.ShareAsked {
 			notice.Kind, notice.Subject = "book_here", "h"+strconv.Itoa(share.BookID)+":"+share.Format
