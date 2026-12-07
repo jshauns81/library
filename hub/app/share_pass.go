@@ -122,6 +122,7 @@ func (h *Server) runSharePass(ctx context.Context) error {
 	if err := p.expand(); err != nil {
 		return err
 	}
+	p.tellOfAsks()
 	// 3. Audiobookshelf, then Grimmory. A Service that could not be read is left as it is.
 	if absErr == nil {
 		absErr = p.applyAudiobookshelf()
@@ -268,6 +269,25 @@ func (p *sharePass) readGrimmory() error {
 	p.records = records
 	p.s.know(grimmoryID, known)
 	return nil
+}
+
+// tellOfAsks tells the Admins of each ask that waits for one of them: a
+// Book the household held before the Reader asked. An ask is told of once.
+// The Notice is kept under the ask's own number, so a later pass, or a hub
+// that starts again, keeps none beside it.
+func (p *sharePass) tellOfAsks() {
+	waiting, err := p.h.waitingAsks(p.ctx, p.w)
+	if err != nil {
+		poll.LogFailure("read the Books Readers asked for", err)
+		return
+	}
+	for _, ask := range waiting {
+		if !p.s.tellOnce(ask.ID) {
+			continue
+		}
+		p.h.notify(p.ctx, store.Notice{Reader: store.NoticeAdmins, Kind: "ask_waiting", Subject: strconv.FormatInt(ask.ID, 10),
+			Title: ask.Name + " asked for " + ask.Title, Body: "The household has it already. Open Sharing to share it with them.", URL: "/share/"})
+	}
 }
 
 // expand shares the asked Books that have arrived, then lists the copies

@@ -143,6 +143,30 @@ func TestAnAskForABookTheHouseholdHoldsWaitsForAnAdmin(t *testing.T) {
 		t.Error("the Reader was told the Book is here")
 	}
 
+	// The Admins are told once, whatever number of passes has run, and the Notice opens the Sharing page.
+	notices, err := db.Notices(t.Context(), store.NoticeAdmins, false, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var waits []store.Notice
+	for _, notice := range notices {
+		if notice.Kind == "ask_waiting" {
+			waits = append(waits, notice)
+		}
+	}
+	if len(waits) != 1 || waits[0].Title != "Reader Two asked for "+h.bookTitle(t.Context(), 104) || waits[0].URL != "/share/" {
+		t.Fatalf("the Admins' Notices of the ask = %+v", waits)
+	}
+	// A hub that starts again remembers nothing of having told, and still keeps no second Notice.
+	h.sharing.toldAsks = nil
+	pass(t, h, fake)
+	if again, _ := db.Notices(t.Context(), store.NoticeAdmins, false, 100); len(again) != len(notices) {
+		t.Errorf("a later pass told the Admins again: %d Notices, then %d", len(notices), len(again))
+	}
+	if told(t, db, "reader-two", "ask_waiting", waits[0].Subject) != 0 {
+		t.Error("the Reader who asked was sent the Admins' Notice")
+	}
+
 	// An Admin sees who asked: on the Sharing page, on the Book's Share sheet and under the Reader.
 	want := waitingAsk{Reader: "reader-two", Name: "Reader Two", Book: "h104", Title: h.bookTitle(t.Context(), 104), Format: formatEbook}
 	if want.Title == "" {
