@@ -26,12 +26,16 @@ done
   { echo "up: the hub did not answer through the sign-on stand-in" >&2; exit 1; }
 compose logs hub 2>&1 | grep 'library-hub started' | tail -1
 
+# What an Admin does next: household libraries marked, new-reader Approved, two Books Shared.
+PYTHONDONTWRITEBYTECODE=1 python3 "$E2E_DIR/household.py"
+
 cat <<TXT
 up: ready
   Book Hoard as admin-reader (Admin)   http://127.0.0.1:${E2E_ADMIN_PORT:-18101}/
   Book Hoard as reader-one             http://127.0.0.1:${E2E_READER_ONE_PORT:-18102}/
   Book Hoard as reader-two             http://127.0.0.1:${E2E_READER_TWO_PORT:-18103}/
   Book Hoard as young-reader           http://127.0.0.1:${E2E_YOUNG_READER_PORT:-18104}/
+  Book Hoard as new-reader             http://127.0.0.1:${E2E_NEW_READER_PORT:-18105}/
   Audiobookshelf                       http://127.0.0.1:${E2E_ABS_PORT:-18378}/
   Grimmory                             http://127.0.0.1:${E2E_GRIMMORY_PORT:-18060}/
   BookBridge                           http://127.0.0.1:${E2E_BRIDGE_PORT:-18081}/

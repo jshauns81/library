@@ -32,10 +32,13 @@ HERE = Path(__file__).resolve().parent
 GEN = HERE / ".generated"
 PROJECT = "bookhoard-e2e"
 
-# Invented names. The sign-on stand-ins (sso/nginx.conf, sso/admin.py) use the same five.
+# Invented names. The sign-on stand-ins (sso/nginx.conf, sso/admin.py) use the same people.
 ADMIN, READER_ONE = "admin-reader", "reader-one"
 JOIN_LATER = ["reader-two", "young-reader"]  # no Service accounts yet, on purpose
 NEW_READER = "new-reader"  # waits in sso/admin.py to be Approved; nothing is made for them here
+# Waits in sso/admin.py too, and has an Audiobookshelf account from before the
+# hub: their Join request shows an account that an Admin may link.
+EARLY_READER = "early-reader"
 ADMIN_GROUP = "e2e admins"
 READER_GROUP = "readers"  # the group sso/nginx.conf gives every Reader
 JOIN_PATH = "book-hoard/join"  # where sso/admin.py files a Join request
@@ -233,6 +236,17 @@ def seed_audiobookshelf(base: str, creds: dict, built: dict, old_token: str) -> 
             root.call("POST", "/api/users", {"username": username, "email": f"{username}@example.org",
                                               "isActive": True, **spec})
             log(f"audiobookshelf: created {spec['type']} {username}")
+    # An account from before the hub, with a password nobody keeps: the hub
+    # gives it a key of its own if an Admin links it.
+    if EARLY_READER not in users:
+        root.call("POST", "/api/users", {"username": EARLY_READER, "email": f"{EARLY_READER}@example.org",
+                                          "isActive": True, "type": "user", "password": secrets.token_urlsafe(24),
+                                          "librariesAccessible": [ids["household"]],
+                                          "permissions": {"download": True, "update": False, "delete": False,
+                                                          "upload": False, "accessAllLibraries": False,
+                                                          "accessAllTags": True, "accessExplicitContent": False,
+                                                          "selectedTagsNotAccessible": False}})
+        log(f"audiobookshelf: created user {EARLY_READER}, who has not joined Book Hoard yet")
 
     # Listening progress, written by each Reader as themselves and only once.
     progress = {
@@ -500,7 +514,7 @@ def main() -> None:
     check_sso_admin(os.environ.get("E2E_SSO_ADMIN_PORT", "18110"), creds)
     write_hub_settings(ports, creds, abs_token, secret_key)
     log(f"done. Readers: {ADMIN} (Admin), {READER_ONE} (existing), {', '.join(JOIN_LATER)} (no Service accounts), "
-        f"{NEW_READER} (asked to join)")
+        f"{NEW_READER} and {EARLY_READER} (asked to join)")
 
 
 if __name__ == "__main__":
