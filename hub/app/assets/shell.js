@@ -1,14 +1,14 @@
 /* Book Hoard: the installable shell. Hand-written, no build step.
-   It registers the service worker, and empties what this device keeps when a
-   different Reader signs in, because the kept bookcase opens without sign-in. */
+   It registers the service worker and tells it who is signed in. The worker
+   keeps a bookcase, covers and Saved Books for one Reader, whose name it writes
+   in Cache Storage beside them, because the kept bookcase opens without
+   sign-in. When another Reader is named it empties them, and this script
+   empties the list of Saved Books. */
 (() => {
 'use strict';
 if (!('serviceWorker' in navigator)) return;
 
-const READER = 'hoard.reader';
 const SAVED_BOOKS = 'hoard.saved';
-const recall = () => { try { return localStorage.getItem(READER); } catch (e) { return null; } };
-const remember = (name) => { try { localStorage.setItem(READER, name); } catch (e) { /* private mode */ } };
 
 async function ask(path) {
   const r = await fetch(path, { headers: { Accept: 'application/json' }, redirect: 'manual', cache: 'no-store' });
@@ -20,16 +20,16 @@ async function ask(path) {
 async function reader() {
   try {
     let a = await ask('/api/listen');
-    if (a.body && a.body.reader) return String(a.body.reader).trim().toLowerCase();
+    if (a.body && a.body.reader) return String(a.body.reader);
     if (a.status !== 404 && a.status !== 503) return '';
     a = await ask('/api/status');
-    return a.body && a.body.user && a.body.user.username ? String(a.body.user.username).trim().toLowerCase() : '';
+    return a.body && a.body.user && a.body.user.username ? String(a.body.user.username) : '';
   } catch (e) { return ''; }
 }
 
-async function forget() {
-  if (window.caches) for (const name of await caches.keys()) await caches.delete(name);
-  if (window.indexedDB) await new Promise((done) => {
+function forget() {
+  if (!window.indexedDB) return Promise.resolve();
+  return new Promise((done) => {
     const gone = indexedDB.deleteDatabase(SAVED_BOOKS);
     gone.onsuccess = gone.onerror = gone.onblocked = () => done();
   });
@@ -48,13 +48,32 @@ async function keep() {
   for (const u of new Set(seen)) { try { await fetch(u); } catch (e) { /* kept on a later visit */ } }
 }
 
+/* Tell the worker who is signed in, each time the hub says. The worker answers whether that is
+   another Reader than the one the device was kept for; it has then emptied what it kept, and
+   what this page showed is fetched again so it is kept for the Reader who is here now. */
+let line = Promise.resolve();
+function named(name) {
+  name = String(name || '').trim().toLowerCase();
+  if (!name) return line;
+  line = line.then(async () => {
+    const worker = (await navigator.serviceWorker.ready).active;
+    if (!worker) return;
+    const said = await new Promise((done) => {
+      const pipe = new MessageChannel();
+      pipe.port1.onmessage = (e) => done(e.data || {});
+      setTimeout(() => done({}), 5000);
+      worker.postMessage({ reader: name }, [pipe.port2]);
+    });
+    if (said.other) { await forget(); keep().catch(() => {}); }
+  }).catch(() => { /* told again the next time the hub says */ });
+  return line;
+}
+window.hoardShell = { reader: named };
+
 (async () => {
   const controlled = !!navigator.serviceWorker.controller;
   try { await navigator.serviceWorker.register('/assets/sw.js', { scope: '/', updateViaCache: 'none' }); } catch (e) { return; }
-  const now = await reader(), before = recall();
-  let emptied = false;
-  if (now && before && now !== before) { try { await forget(); emptied = true; } catch (e) { /* try again next visit */ return; } }
-  if (now) remember(now);
-  if (!controlled || emptied) keep().catch(() => {});
+  await named(await reader());
+  if (!controlled) keep().catch(() => {});
 })();
 })();

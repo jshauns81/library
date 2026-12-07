@@ -10,8 +10,10 @@
 // It fails unless: the worker registers for the whole site without the HTTP
 // cache and takes control; the bookcase reloads from the kept copy when the
 // network is gone; a lapsed sign-in reaches the sign-on page and leaves the kept
-// copy alone; another Reader signing in empties what the device kept; and the
-// trial page says "still signed in", "sign-in lapsed" and "no connection" at
+// copy alone, whether the sign-on redirects or answers 200 with its own page;
+// the kept bookcase is marked with the Reader's name; another Reader signing in
+// empties what the device kept, even when localStorage no longer says who was
+// here; and the trial page says "still signed in", "sign-in lapsed" and "no connection" at
 // the right times.
 //
 // Usage:
@@ -31,12 +33,14 @@ const front = `http://127.0.0.1:${frontPort}`;
 const SIGN_ON = '/sign-on-stand-in';
 
 // ───────── the sign-on stand-in ─────────
-const door = { reader: 'reader-one', lapsed: false, dark: false };
+const door = { reader: 'reader-one', lapsed: false, page: false, dark: false };
 const proxy = http.createServer((req, res) => {
   if (door.dark) { req.socket.destroy(); return; }
   if (req.url === SIGN_ON) { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<!doctype html><title>Sign-on stand-in</title><h1 id="sign-on">Sign in</h1>'); return; }
   // like the sign-on proxy: static files need no session, everything else does
   if (door.lapsed && !req.url.startsWith('/assets/')) { res.writeHead(302, { Location: SIGN_ON }); res.end(); return; }
+  // a sign-on that answers an ended session in place, with its page and 200
+  if (door.page && !req.url.startsWith('/assets/')) { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<!doctype html><title>Sign-on stand-in</title><h1 id="sign-on">Sign in</h1>'); return; }
   const headers = { ...req.headers, host: new URL(hub).host };
   for (const name of Object.keys(headers)) if (name.startsWith('x-authentik-')) delete headers[name];
   if (!req.url.startsWith('/assets/')) Object.assign(headers, { 'x-authentik-username': door.reader, 'x-authentik-name': door.reader === 'reader-one' ? 'Reader One' : 'Reader Two' });
@@ -50,7 +54,9 @@ const check = (ok, what) => { if (!ok) { failed++; console.log(`FAIL ${what}`); 
 const until = async (page, fn, arg, what) => {
   try { await page.waitForFunction(fn, arg, { timeout: 15000 }); check(true, what); return true; } catch (e) { check(false, `${what} (waited 15 s)`); return false; }
 };
-const kept = (page) => page.evaluate(async () => !!(await (await caches.open('shell-v1')).match('/')));
+const kept = (page) => page.evaluate(async () => { const r = await (await caches.open('shell-v1')).match('/'); return !!r && (await r.text()).includes(' data-case="'); });
+// whose bookcase the device keeps, as the worker wrote it in Cache Storage
+const whose = (page) => page.evaluate(async () => { const r = await (await caches.open('shell-v1')).match('/'); return r ? r.headers.get('X-Hoard-Reader') : null; });
 
 async function shell(browser) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
@@ -66,7 +72,7 @@ async function shell(browser) {
     `the worker is /assets/sw.js for the whole site, checked past the HTTP cache (${JSON.stringify(reg)})`);
   await until(page, async () => !!(await (await caches.open('shell-v1')).match('/')), null, 'the first visit keeps the bookcase');
   await until(page, async () => (await (await caches.open('shell-v1')).keys()).some((r) => r.url.includes('/assets/case.js?v=')), null, 'the first visit keeps the versioned files');
-  check(await page.evaluate(() => localStorage.getItem('hoard.reader')) === 'reader-one', 'the device remembers which Reader it keeps a bookcase for');
+  await until(page, async () => { const r = await (await caches.open('shell-v1')).match('/'); return !!r && r.headers.get('X-Hoard-Reader') === 'reader-one'; }, null, 'the kept bookcase is marked with the Reader it is kept for');
   const live = await page.evaluate(() => document.getElementById('case').dataset.case);
 
   // no network: the kept bookcase opens, with its script and styles
@@ -89,6 +95,13 @@ async function shell(browser) {
   await page.goto(front + '/assets/app.webmanifest');
   check(await kept(page), 'the sign-on page did not replace the kept bookcase');
   door.lapsed = false;
+  door.page = true;
+  await page.goto(front + '/');
+  check(page.url() === front + '/' && await page.locator('#sign-on').count() === 1, 'a sign-on that answers 200 in place shows its page');
+  await page.waitForTimeout(500);
+  await page.goto(front + '/assets/app.webmanifest');
+  check(await kept(page), 'a sign-on page answered with 200 did not replace the kept bookcase');
+  door.page = false;
 
   // another Reader: everything the device kept goes, and the bookcase is kept again
   await page.goto(front + '/');
@@ -96,12 +109,14 @@ async function shell(browser) {
     await (await caches.open('saved-audio-v1')).put('/_saved/fixture/0', new Response('fixture'));
     await new Promise((done, fail) => { const open = indexedDB.open('hoard.saved'); open.onupgradeneeded = () => open.result.createObjectStore('books'); open.onsuccess = () => { open.result.close(); done(); }; open.onerror = fail; });
   });
+  // nothing in localStorage says who was here: the worker's own record does
+  await page.evaluate(() => localStorage.clear());
   door.reader = 'reader-two';
   await page.reload();
-  await until(page, () => localStorage.getItem('hoard.reader') === 'reader-two', null, 'the device notices the other Reader');
+  await until(page, async () => { const r = await (await caches.open('shell-v1')).match('/'); return !!r && r.headers.get('X-Hoard-Reader') === 'reader-two'; }, null, 'the device notices the other Reader');
   await until(page, async () => !(await caches.has('saved-audio-v1')), null, "the other Reader does not inherit the last Reader's Saved Books");
   check(await page.evaluate(async () => !(await indexedDB.databases()).some((d) => d.name === 'hoard.saved')), 'the list of Saved Books is gone too');
-  await until(page, async () => !!(await (await caches.open('shell-v1')).match('/')), null, "the other Reader's bookcase is kept in its place");
+  check(await kept(page) && await whose(page) === 'reader-two', "the other Reader's bookcase is kept in its place");
   door.reader = 'reader-one';
 
   check(errors.length === 0, `no script errors (${errors.join(' | ')})`);

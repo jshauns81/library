@@ -3,7 +3,9 @@
    A Saved audiobook is kept by saved.js as pieces in Cache Storage, with a
    marker written once every piece is there. A request for that Book's stream
    is answered here from the pieces, whole or as one byte range, so it plays
-   and seeks without a connection. Any other request is left to the hub. */
+   and seeks without a connection. The marker names the Reader the Book was
+   Saved for, and it is answered only while that is the Reader this device is
+   kept for (sw.js knows who). Any other request is left to the hub. */
 (() => {
 'use strict';
 const CACHE = 'saved-audio-v1';
@@ -18,6 +20,7 @@ async function saved(request, item, version) {
   if (!marker) return null;
   const meta = await marker.json();
   if (!meta || meta.etag !== version || !(meta.size > 0) || !(meta.piece > 0)) return null;
+  if (!meta.reader || meta.reader !== await self.hoardReader()) return null;
   const size = meta.size, headers = {
     'Accept-Ranges': 'bytes', 'Content-Type': meta.type || 'audio/mpeg', 'ETag': '"' + meta.etag + '"', 'Cache-Control': 'private, no-store'
   };
