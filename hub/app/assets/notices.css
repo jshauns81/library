@@ -1,1 +1,65 @@
-/* Book Hoard: placeholder. Package C replaces this file. */
+/* Book Hoard: Notices. Hand-written, no build step.
+   Colours and fonts are the bookcase's own, from case.css. The corner sits
+   on the wall above the case, never over a Book: words, and the number of
+   Notices not yet seen, in gold because gold is what there is to press. The
+   sheet is paper and ink, as the player's sheet is, and slides as it does.
+   Nothing else moves. */
+
+/* ───────── the corner ───────── */
+#corner:empty{display:none}
+#corner{--on-wall:#efe6ee;position:absolute;z-index:2;top:env(safe-area-inset-top,0px);left:8px;right:8px;height:52px;display:flex;align-items:center;justify-content:flex-end;gap:8px}
+/* the strip of wall the corner stands on */
+body.has-corner{padding-top:calc(52px + env(safe-area-inset-top,0px))}
+.n-open,.n-link{flex:none;display:inline-flex;align-items:center;gap:8px;height:44px;min-width:44px;padding:0 16px;border-radius:22px;font:600 14.500px/1 var(--ui);color:var(--on-wall);white-space:nowrap;box-shadow:inset 0 0 0 1.500px color-mix(in srgb,var(--on-wall) 42%,transparent)}
+.n-count{min-width:22px;height:22px;margin-right:-6px;padding:0 6px;border-radius:11px;display:inline-grid;place-items:center;background:var(--gold);color:var(--gold-ink);font:600 13px/1 var(--ui);font-variant-numeric:tabular-nums}
+.n-count[hidden]{display:none}
+@media (hover:hover){.n-open:hover,.n-link:hover{box-shadow:inset 0 0 0 1.500px var(--on-wall)}}
+
+/* ───────── the sheet ───────── */
+#notices[hidden]{display:none}
+/* no box of its own: the veil and the sheet are fixed to the screen, so the case's layout never counts them */
+#notices{display:contents}
+.n-veil{position:fixed;inset:0;z-index:26;background:var(--veil);opacity:0;pointer-events:none;transition:opacity .22s ease}
+#notices.open .n-veil{opacity:1;pointer-events:auto}
+.n-sheet{position:fixed;z-index:27;left:0;right:0;bottom:0;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:6px 16px calc(22px + env(safe-area-inset-bottom,0px));background:var(--paper);color:var(--ink);border-radius:14px 14px 0 0;box-shadow:0 -24px 50px -12px rgba(0,0,0,.55);transform:translateY(100%);visibility:hidden;transition:transform .3s cubic-bezier(.2,.9,.25,1),visibility 0s .3s}
+#notices.open .n-sheet{transform:none;visibility:visible;transition:transform .3s cubic-bezier(.2,.9,.25,1)}
+.n-head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px;margin:0 -4px 6px 2px}
+.n-head h2{margin:0;font:400 22px/1.08 var(--serif);letter-spacing:-.005em}
+.n-bn{flex:none;height:44px;min-width:44px;padding:0 16px;border-radius:22px;display:inline-flex;align-items:center;justify-content:center;font:600 14.500px/1 var(--ui);color:var(--ink);white-space:nowrap;box-shadow:inset 0 0 0 1.500px var(--ghost)}
+.n-bn.gold{background:linear-gradient(rgba(255,255,255,.3),rgba(255,255,255,0) 46%,rgba(0,0,0,.1)),var(--gold);color:var(--gold-ink);box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 5px 9px -4px var(--shade)}
+.n-bn:disabled{opacity:.55;cursor:default}
+
+.n-list{list-style:none;margin:0;padding:0}
+.n-item a{display:flex;flex-direction:column;gap:4px;min-height:56px;padding:11px 6px 12px 14px;border-top:1px solid var(--ghost-2)}
+.n-t{font:500 15.500px/1.25 var(--ui);text-wrap:pretty;overflow-wrap:anywhere}
+.n-b{font:400 14.500px/1.35 var(--ui);color:var(--quiet);text-wrap:pretty;overflow-wrap:anywhere}
+.n-when{font:500 12.500px/1.2 var(--ui);color:var(--quiet);font-variant-numeric:tabular-nums}
+/* not yet seen: a gold edge, heavier words and the word New, so it does not rest on colour alone */
+.n-item.new a{box-shadow:inset 4px 0 0 var(--gold)}
+.n-item.new .n-t{font-weight:600}
+.n-when b{font-weight:600;color:var(--ink)}
+@media (hover:hover){.n-item a:hover .n-t{text-decoration:underline;text-underline-offset:3px}}
+.n-none{margin:0;padding:16px 2px 20px 14px;border-top:1px solid var(--ghost-2);font:400 17px/1.3 var(--serif);color:var(--quiet)}
+.n-none[hidden],.n-tell[hidden]{display:none}
+
+/* telling this device: what is so, and the one or two things to press */
+.n-tell{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:62px;padding:9px 0 0;border-top:1px solid var(--ghost-2)}
+.n-say{flex:1 1 180px;margin:0 4px 0 14px;font:400 14.500px/1.35 var(--ui);text-wrap:pretty}
+.n-say:empty{display:none}
+.n-do{display:flex;flex-wrap:wrap;gap:8px}
+.n-do:empty{display:none}
+
+@media (prefers-reduced-motion:reduce){.n-veil,.n-sheet,#notices.open .n-sheet{transition:none}}
+
+/* ───────── desktop: the corner on the wall above the case ───────── */
+@media (min-width:900px){
+  /* the case gives up as much wall above and below as the corner is tall */
+  body.has-corner{padding-top:0}
+  body.has-corner:not(.grow) #case{height:min(calc(100vh - 104px),900px)}
+  #corner{position:fixed;top:0;left:auto;right:max(22px,calc((100vw - 1396px)/2));height:calc((100vh - min(100vh - 104px,900px))/2)}
+  /* a case that has grown past the screen scrolls, and the corner goes with it */
+  body.grow.has-corner{padding-top:max(52px,calc((100vh - 900px)/2))}
+  body.grow #corner{position:absolute;height:52px}
+  .n-sheet{left:50%;right:auto;width:430px;margin-left:-215px;max-height:min(calc(100vh - 44px),860px);padding:8px 24px 24px;border-radius:10px 10px 0 0}
+  .n-head h2{font-size:26px}
+}
