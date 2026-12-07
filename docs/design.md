@@ -200,6 +200,12 @@ before they reach Audiobookshelf.
 - **0.17.3** asks Hardcover for a title starting with "The" both with and without it, and joins the answers.
   Hardcover's search can leave the novel out of "the eye of the world" and put it first for "eye of the world",
   so a full title typed with its article now opens the novel's Series too.
+- **0.17.4** shows one portrait Book cover for each Book
+  ([ADR 0022](adr/0022-every-cover-is-a-portrait-book-cover.md)) and never an audiobook's square one. A cover that
+  could not be fetched is asked for again and is no longer remembered as missing. The hub fetches every matched
+  Book's cover in the background and reports the totals on the Workshop page for Admins, at `/api/health` and in a
+  `health` log line, which `scripts/live-check.sh` reads after a release. A Reader's recent Books come only from
+  libraries their own account opens.
 
 ## What's next
 
