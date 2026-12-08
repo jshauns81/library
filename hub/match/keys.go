@@ -151,7 +151,7 @@ const sequenceLabel = "(?:book|vol(?:ume)?\\.?|part)[[:space:]]*#?[[:space:]]*"
 
 var (
 	seriesNumber        = regexp.MustCompile(`(?i)[[:space:]]+(?:(?:` + sequenceLabel + `|#[[:space:]]*)` + sequenceNumber + `|[0-9]+(?:\.[0-9]+)?)$`)
-	formatTag           = regexp.MustCompile(`(?i)[(\[][[:space:]]*(?:unabridged|abridged|dramatized|dramatised|full cast|audiobook|audio edition|graphic audio)(?:[[:space:]]+(?:edition|adaptation|audiobook))?[[:space:]]*[)\]]`)
+	formatTag           = regexp.MustCompile(`(?i)[(\[][[:space:]]*(?:unabridged|abridged|dramatized|dramatised|full[[:space:]-]cast|audiobook|audio edition|graphic audio)(?:[[:space:]]+(?:edition|adaptation|audiobook))?[[:space:]]*[)\]]`)
 	narratorCredit      = regexp.MustCompile(`(?i)[[:space:][:punct:]–—]+(?:narrated by|read by|performed by|narrator[[:space:]]*:)[[:space:]]*.*$`)
 	leadingNumber       = regexp.MustCompile(`(?i)^(?:[^:–—]+?[[:space:]]+)?(?:` + sequenceLabel + `|#[[:space:]]*)` + sequenceNumber + `[[:space:]]*[-:–—.][[:space:]]*`)
 	leadingSeriesNumber = regexp.MustCompile(`(?i)^.+?[[:space:]]+[0-9]+(?:\.[0-9]+)?[[:space:]]+[-–—][[:space:]]*`)

@@ -25,6 +25,9 @@ func TestNormalisedSeriesTitles(t *testing.T) {
 		{"The Moth Gate (Unabridged)", "Example Writer", 4, TitleAuthor},
 		{"Cipher Tide — Narrated by Sample Performer", "Example Writer", 5, NormalizedTitleAuthor},
 		{"#3 – Cipher Tide [Dramatized]", "Example Writer", 5, NormalizedTitleAuthor},
+		{"Cipher Tide (Full Cast)", "Example Writer", 5, NormalizedTitleAuthor},
+		{"Cipher Tide (Full-Cast)", "Example Writer", 5, NormalizedTitleAuthor},
+		{"Harbor Cycle: Signal at Dusk [Full-Cast Audiobook]", "Example Writer", 2, NormalizedTitleAuthor},
 		{"Vol. 2 Cipher Tide", "Example Writer", 5, NormalizedTitleAuthor},
 	} {
 		t.Run(tc.title+"/"+tc.author, func(t *testing.T) {
