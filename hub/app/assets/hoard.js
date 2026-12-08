@@ -186,7 +186,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const disclosure = id === 'continue' ? '[data-recent]' : 'details';
         const details = next.querySelector(disclosure);
         if (details) details.open = current.querySelector(disclosure)?.open ?? details.open;
-        if (id === 'continue' && current.querySelector('[data-match-picks][open]')) continue;
+        if (current.querySelector('[data-match-picks][open]')) continue;
         if (!current.isEqualNode(next)) current.replaceWith(next);
 
       }

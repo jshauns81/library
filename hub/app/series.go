@@ -472,6 +472,9 @@ func (h *seriesHub) refreshMatches(ctx context.Context, catalog seriesCatalog, i
 				modelEvaluations = append(modelEvaluations, evaluated)
 			}
 		}
+		if library && decision.ID == 0 && len(decision.Candidates) == 0 && !modelWaiting {
+			decision = authorOnly(index, entry.Authors, rule)
+		}
 		copy := store.BookMatch{BookID: decision.ID, Source: catalog.id, ItemID: entry.ID,
 			Ebook: entry.Ebook, Audiobook: entry.Audiobook, Provenance: decision.Provenance}
 		if decision.ID != 0 {

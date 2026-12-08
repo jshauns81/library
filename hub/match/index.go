@@ -15,6 +15,9 @@ const (
 	NormalizedTitleAuthor = "normalized_title_author"
 	Confirmed             = "confirmed"
 	ModelAccepted         = "model_accepted"
+	// AuthorOnly marks a Proposal that rests only on the copy's author: the
+	// rules found no candidate, so every Book by that author is offered.
+	AuthorOnly = "author_only"
 
 	Ambiguous = "ambiguous"
 	Conflict  = "failed"
@@ -79,7 +82,7 @@ type Index[K comparable] struct {
 	fullNames        map[titleAuthor]map[K]bool
 	shortNames       map[titleAuthor]map[K]bool
 	surnames         map[titleAuthor]map[K]bool
-	authorLasts      map[string]bool
+	byAuthor         map[string]map[K]bool
 	normalized       map[titleAuthor]map[normalizedCandidate[K]]bool
 	seriesNames      map[string]bool
 	seriesNormalized map[seriesTitleAuthor]map[normalizedCandidate[K]]bool
@@ -89,7 +92,8 @@ func NewIndex[K comparable]() *Index[K] {
 	return &Index[K]{
 		books: make(map[K]int), hardcover: make(map[int]map[K]bool), editions: make(map[string]map[K]bool),
 		fullNames: make(map[titleAuthor]map[K]bool), shortNames: make(map[titleAuthor]map[K]bool),
-		surnames: make(map[titleAuthor]map[K]bool), authorLasts: make(map[string]bool),
+		surnames:    make(map[titleAuthor]map[K]bool),
+		byAuthor:    make(map[string]map[K]bool),
 		seriesNames: make(map[string]bool), normalized: make(map[titleAuthor]map[normalizedCandidate[K]]bool),
 		seriesNormalized: make(map[seriesTitleAuthor]map[normalizedCandidate[K]]bool),
 	}
@@ -121,7 +125,7 @@ func (x *Index[K]) Add(id K, book Identity) {
 		if name.last == "" {
 			continue
 		}
-		x.authorLasts[name.last] = true
+		add(x.byAuthor, name.last, id)
 		if title == "" {
 			continue
 		}
@@ -159,7 +163,21 @@ func (x *Index[K]) IDs() []K {
 	return ids
 }
 
-func (x *Index[K]) IncludesAuthor(author string) bool { return x.authorLasts[authorKey(author).last] }
+func (x *Index[K]) IncludesAuthor(author string) bool {
+	return len(x.byAuthor[authorKey(author).last]) != 0
+}
+
+// ByAuthor returns every indexed Book whose author shares a surname with one
+// of authors. It is evidence for a question, never for a Match.
+func (x *Index[K]) ByAuthor(authors ...string) map[K]bool {
+	ids := make(map[K]bool)
+	for _, author := range authors {
+		for id := range x.byAuthor[authorKey(author).last] {
+			ids[id] = true
+		}
+	}
+	return ids
+}
 
 func provenance(score strength) string {
 	switch score {

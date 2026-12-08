@@ -246,6 +246,7 @@
 {{if .Since}}<p class="detail">Stale since {{template "time" (pageTime .Since $.Now)}}</p>{{end}}
 {{if .Problem}}<p class="detail">{{.Problem}}</p>{{end}}
 {{if .Fix.URL}}<a href="{{.Fix.URL}}">{{.Fix.Name}}</a>{{end}}
+{{with .Question}}{{template "match-question" .}}{{end}}
 </li>
 {{end}}
 </ul>

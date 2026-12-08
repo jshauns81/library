@@ -1,13 +1,16 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/jshauns81/library/hub/adapters"
+	"github.com/jshauns81/library/hub/match"
 	"github.com/jshauns81/library/hub/poll"
 	"github.com/jshauns81/library/hub/store"
 )
@@ -70,6 +73,7 @@ type attentionItem struct {
 	Title, Problem, URL, Category, Class string
 	Since                                *time.Time
 	Fix                                  bookLink
+	Question                             *continueQuestion
 }
 
 type journeyTimeline struct {
@@ -319,7 +323,81 @@ func (h *Server) journeyOverview(ctx context.Context, services []dashboardTile) 
 		}
 		attention = append(attention, attentionItem{Title: book.Title, Problem: problem, URL: book.URL, Category: "Match", Class: "match", Fix: serviceFix(tile, "")})
 	}
-	return cards, attention, nil
+	unmatched, err := h.unmatchedCopies(ctx, followed, tiles)
+	return cards, append(attention, unmatched...), err
+}
+
+// unmatchedCopies asks an Admin which Book a library copy is when only its
+// author tied it to a Followed series. Candidates sharing title words with
+// the copy come first; the order is a hint, never an answer.
+func (h *Server) unmatchedCopies(ctx context.Context, followed []store.CachedSeries, tiles map[string]service) ([]attentionItem, error) {
+	proposals, err := h.series.db.MatchProposals(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byCopy := make(map[copyKey][]store.MatchProposal)
+	var keys []copyKey
+	for _, proposal := range proposals {
+		key := copyKey{proposal.Source, proposal.ItemID}
+		if proposal.Provenance != match.AuthorOnly || tiles[key.source].Name == "" {
+			continue
+		}
+		if byCopy[key] == nil {
+			keys = append(keys, key)
+		}
+		byCopy[key] = append(byCopy[key], proposal)
+	}
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	directory, err := h.series.db.ReadingBooks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	titles := titlesByBook(followed, directory)
+	var items []attentionItem
+	for _, key := range keys {
+		candidates := byCopy[key]
+		copyTitle := candidates[0].Title
+		slices.SortStableFunc(candidates, func(a, b store.MatchProposal) int {
+			return cmp.Compare(sharedTitleWords(copyTitle, titles[b.BookID].Title), sharedTitleWords(copyTitle, titles[a.BookID].Title))
+		})
+		format := "ebook"
+		if candidates[0].Audiobook == "owned" {
+			format = "audiobook"
+		}
+		copy := readingCopy{dashboardItem: dashboardItem{Item: adapters.Item{ID: key.id, Title: copyTitle, Kind: formatName(format)}}, Key: key}
+		question := questionForCopy(copy, candidates, titles)
+		if question == nil {
+			continue
+		}
+		by := ""
+		if author := candidates[0].Author; author != "" {
+			by = " by " + author
+		}
+		tile := tiles[key.source]
+		items = append(items, attentionItem{Title: copyTitle, Category: "Match", Class: "match", Question: question,
+			Problem: "A copy in " + tile.Name + by + " matches no Book by name. Which Book in a Followed series is it?",
+			Fix:     serviceFix(tile, "")})
+	}
+	return items, nil
+}
+
+func sharedTitleWords(a, b string) int {
+	words := make(map[string]bool)
+	for _, word := range strings.Fields(strings.ToLower(a)) {
+		if word = strings.Trim(word, ".,:;!?()[]’'\"-"); len(word) > 2 {
+			words[word] = true
+		}
+	}
+	shared := 0
+	for _, word := range strings.Fields(strings.ToLower(b)) {
+		if word = strings.Trim(word, ".,:;!?()[]’'\"-"); words[word] {
+			shared++
+			delete(words, word)
+		}
+	}
+	return shared
 }
 
 func serviceFix(tile service, path string) bookLink {

@@ -36,6 +36,8 @@ func matchReason(provenance string) string {
 		return "Title and author"
 	case match.NormalizedTitleAuthor:
 		return "Normalised title and author"
+	case match.AuthorOnly:
+		return "Author only"
 	case match.Ambiguous:
 		return "Several candidates"
 	case match.Conflict:
@@ -158,7 +160,21 @@ func (h *Server) serveMatchAction(w http.ResponseWriter, r *http.Request, who re
 			h.renderPageError(w, who, http.StatusServiceUnavailable)
 			return
 		}
-		if title.Title == "" || !h.mayAnswer(cfg, who, key) {
+		proposals, err := h.series.db.MatchProposals(ctx)
+		if err != nil {
+			h.renderPageError(w, who, http.StatusServiceUnavailable)
+			return
+		}
+		var proposal *store.MatchProposal
+		for i := range proposals {
+			if candidate := &proposals[i]; candidate.Source == key.source && candidate.ItemID == key.id && candidate.BookID == bookID {
+				proposal = candidate
+				break
+			}
+		}
+		// Needs attention asks Admins about copies nobody is reading.
+		adminQuestion := who.Admin && proposal != nil && proposal.Provenance == match.AuthorOnly
+		if title.Title == "" || !adminQuestion && !h.mayAnswer(cfg, who, key) {
 			h.renderPageError(w, who, http.StatusNotFound)
 			return
 		}
@@ -167,16 +183,8 @@ func (h *Server) serveMatchAction(w http.ResponseWriter, r *http.Request, who re
 			h.finishMatchAction(w, r, who, err, confirmation.Cancel)
 			return
 		}
-		proposals, err := h.series.db.MatchProposals(ctx)
-		if err != nil {
-			h.renderPageError(w, who, http.StatusServiceUnavailable)
-			return
-		}
-		for _, proposal := range proposals {
-			if proposal.Source == key.source && proposal.ItemID == key.id && proposal.BookID == bookID {
-				confirmation.Label, confirmation.Heading, confirmation.Description = matchConfirmation(action, proposal.Title, title.Title)
-				break
-			}
+		if proposal != nil {
+			confirmation.Label, confirmation.Heading, confirmation.Description = matchConfirmation(action, proposal.Title, title.Title)
 		}
 	case "undo-model":
 		if !who.Admin || title.URL == "" {
