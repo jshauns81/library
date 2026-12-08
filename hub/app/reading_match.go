@@ -277,3 +277,18 @@ func (h *seriesHub) discoverReading(ctx context.Context, followed []store.Cached
 	}
 	return prepared, discovered, errors.Join(failures...)
 }
+
+// authorOnly turns a library copy the rules could not place into a question
+// when its author wrote a Book in a Followed series. Each of that author's
+// Books the copy has not been rejected for becomes a candidate; none is ever
+// accepted without a Reader's answer.
+func authorOnly(index matchIndex, authors []string, rule copyRules) match.Decision[int] {
+	candidates := index.ByAuthor(authors...)
+	for id := range rule.rejected {
+		delete(candidates, id)
+	}
+	if len(candidates) == 0 {
+		return match.Decision[int]{}
+	}
+	return match.Decision[int]{Candidates: candidates, Evidence: match.AuthorOnly}
+}

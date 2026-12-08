@@ -107,3 +107,5 @@ What each release of the hub shipped, oldest first. Annotated `vX.Y.Z` tags mark
     connection is unproven in WebKit at the time of writing. Leave `HUB_SECRET_KEY` unset until the trial passes.
 - **0.18.1** changes nothing in the hub. Each release now also publishes the image as `latest`, so a deployment
   that follows `latest` takes every release without a hand edit.
+- **Unreleased** asks an Admin in Needs attention which Book a Grimmory or Audiobookshelf copy is when no rule
+  matches it but its author wrote a Book in a Followed series. Before, such a copy was dropped without a trace.

@@ -27,7 +27,10 @@ rules below still hold there.
   similar tags, subtitles after a colon and narrator credits before comparing titles, and uses the Hardcover Series as
   the candidate set. What the rules cannot settle becomes a Proposal for the local model
   ([ADR 0013](adr/0013-local-model-proposes.md)). What neither settles becomes one question on the Continue card;
-  the card keeps showing the Format the hub is sure of. Answers become Confirmed Matches or Rejected pairings
+  the card keeps showing the Format the hub is sure of. A Grimmory or Audiobookshelf copy that no rule can place,
+  but whose author wrote a Book in a Followed series, becomes a Proposal for each of that author's Books and an Admin
+  question in Needs attention; titles that share words with the copy come first, and nothing is accepted without an
+  answer. Answers become Confirmed Matches or Rejected pairings
   ([ADR 0012](adr/0012-confirmed-match-outranks-evidence.md)). Book pages show Admins how each Match was made, with
   Undo.
 - **Following** happens when a Reader starts a Book, for its most specific Series
@@ -78,8 +81,8 @@ describes what stands on the case and the Admin's requests from it.
 
 **The Workshop** at `/workshop` is the earlier Home, kept for Service and Journey detail. Nothing links to it.
 Readers see Continue there; Admins also see Next in your series, On the way, Needs attention and the Service tiles.
-Needs attention lists Stuck and Failed Journeys, conflicting identity evidence, ambiguous acquisition Matches, an
-overdue Bookdrop queue and Stale or Unavailable Services, with a recovery hint for each.
+Needs attention lists Stuck and Failed Journeys, conflicting identity evidence, ambiguous acquisition Matches, library
+copies only their author ties to a Followed series, an overdue Bookdrop queue and Stale or Unavailable Services, with a recovery hint for each.
 
 **Series and Book pages.** Readers see Reading order, Owned Formats, links to Services that hold the Book and their
 own read state. Admins also see acquisition states and Journey history. Book pages are reached from the bookcase, a
