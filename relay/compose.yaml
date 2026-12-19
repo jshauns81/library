@@ -5,7 +5,7 @@ name: seedbox-relay
 
 services:
   seedbox-relay:
-    image: nginx:1.31.0-alpine@sha256:2f07d83bf561b506400dc183b1b2003803e39efbd22451f848adaba14d28c7c7
+    image: nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
     container_name: seedbox-relay
     user: "101:101"
     cap_drop: [ALL]
